@@ -2,9 +2,10 @@
 // (gzip-compressed ink layers and recording, and a JPEG thumbnail). Where they are kept is the
 // host's business (IndexedDB in a browser, see host/).
 import { decodeRecording, encodeRecording, isReplayable, newArtwork, type Artwork, type GuideConfig, type InkRecording, type PaperSize, type WorkFolder } from '@hanmo/core';
+import { isAway } from './activity';
 import { EMBED, firstEngaged } from './embed';
 import { host } from './host';
-import { inkPicture, rebuildInk } from './rebuild';
+import { inkPicture, InkContext, rebuildInk } from './rebuild';
 
 /** Everything a work keeps in the blob store, by key suffix. */
 const BLOBS = ['ink', 'fine', 'strokes', 'thumb', 'copybook'];
@@ -33,6 +34,11 @@ export class ArtworkStore {
   /** Samples shown by their thumbnails only, on the home page: their recordings are fetched once
    *  the visitor uses the app, and until then they cannot be opened (and show no progress). */
   deferred = new Set<string>();
+  /** Works waiting for their ink, in the order they will get it. */
+  private queue: Artwork[] = [];
+  /** The work the visitor tapped while its ink was being written: it goes next, and until it is
+   *  done the ink is written at full speed. */
+  private wanted: string | null = null;
   private listeners = new Set<Listener>();
   private version = 0;
   private saveSeq = 0;
@@ -280,6 +286,7 @@ export class ArtworkStore {
       return this.preparingRun;
     }
     this.preparingRun = (async () => {
+      const context = new InkContext();
       try {
         if (this.deferredEmbedSamples.length) {
           const batch = this.deferredEmbedSamples.splice(0);
@@ -307,16 +314,24 @@ export class ArtworkStore {
         }
         for (const w of todo) if (!this.preparing.has(w.id)) this.preparing.set(w.id, 0);
         this.emit();
-        for (const w of todo) {
+        this.queue = todo;
+        this.wantedFirst();
+        // Quickly while a work is waited on, be it this one or one queued behind it; but never
+        // while the desk is up.
+        const urgent = () => this.wanted !== null && !isAway();
+        for (let w = this.queue.shift(); w; w = this.queue.shift()) {
           try {
-            await this.rebuild(w);
+            await this.rebuild(w, undefined, urgent, context);
           } catch (e) {
             console.warn('Could not write the ink of', w.title, e);
           }
           this.preparing.delete(w.id);
+          if (this.wanted === w.id) this.wanted = null;
           this.emit();
         }
       } finally {
+        context.release();
+        if (!this.prepareAgain) this.wanted = null;
         this.preparingRun = null;
         if (this.prepareAgain) {
           this.prepareAgain = false;
@@ -327,7 +342,19 @@ export class ArtworkStore {
     return this.preparingRun;
   }
 
-  private async rebuild(work: Artwork, progress?: (p: number) => void, urgent = false) {
+  /** The visitor wants a work whose ink is still being written: it is written next, and quickly. */
+  hurry(id: string) {
+    if (!this.preparing.has(id)) return;
+    this.wanted = id;
+    this.wantedFirst();
+  }
+
+  private wantedFirst() {
+    const i = this.queue.findIndex((w) => w.id === this.wanted);
+    if (i > 0) this.queue.unshift(...this.queue.splice(i, 1));
+  }
+
+  private async rebuild(work: Artwork, progress?: (p: number) => void, urgent?: () => boolean, context?: InkContext) {
     const recording = await this.loadRecording(work);
     if (!recording) return;
     let shown = 0;
@@ -345,6 +372,7 @@ export class ArtworkStore {
       },
       gone,
       urgent,
+      context,
     );
     if (!result || gone()) return;
     // The fine layer first: the ink is what says the work is ready.
@@ -600,7 +628,8 @@ export class ArtworkStore {
     this.preparing.set(work.id, 0);
     this.emit();
     try {
-      await this.rebuild(fresh, progress, true);
+      // In a context of its own: the samples' ink may be half written in theirs, on hold meanwhile.
+      await this.rebuild(fresh, progress, () => true);
     } finally {
       this.preparing.delete(work.id);
       this.emit();
