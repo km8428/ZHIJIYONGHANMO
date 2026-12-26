@@ -229,6 +229,8 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         var began: TimeInterval
         var press = SealPress()
         var stamping = SealStamping()
+        /// The hand has felt it go down: once for each press, however it rocks after that.
+        var sunk = false
     }
     private var sealJob: SealJob?
     /// What the seal would leave, faint, where it is held; and the top of the stone as it comes down.
@@ -265,8 +267,13 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
     private let sealShadeHold = UIView()
     /// Where it last stood on the sheet, and how.
     private var sealPressed: (at: CGPoint, height: CGFloat, down: Float, tilt: SIMD2<Float>) = (.zero, 1, 0, .zero)
+    /// The seal touching the paper, lightly; then the knock of it being pressed down, as if the
+    /// glass gave under the hand; then its coming off again.
     private let sealTap = UIImpactFeedbackGenerator(style: .soft)
+    private let sealSink = UIImpactFeedbackGenerator(style: .heavy)
     private let sealLift = UIImpactFeedbackGenerator(style: .rigid)
+    /// How hard the hand presses, 0…1, when the seal is felt to go down.
+    private static let sinkAt: Float = 0.35
 
     /// What a touch on the sheet does to the copybook while it is being placed.
     private enum Grip { case move, size, turn }
@@ -875,8 +882,8 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         var job = SealJob(touch: touch, down: p, at: p, from: sealAt ?? .zero, began: touch.timestamp)
         job.press.begin(touch)
         sealJob = job
-        sealTap.impactOccurred()
-        sealLift.prepare()
+        sealTap.impactOccurred(intensity: 0.4)
+        sealSink.prepare()
         placeSeal()
         wake(full: false)
     }
@@ -904,6 +911,11 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         let p = job.press.step(dt: Float(dt), now: ProcessInfo.processInfo.systemUptime)
         let offset = SIMD2(Float(job.at.x - job.down.x), Float(job.at.y - job.down.y))
         job.stamping.press(p, dt: Float(dt), offset: offset)
+        if !job.sunk, p >= Self.sinkAt {
+            job.sunk = true
+            sealSink.impactOccurred()
+            sealLift.prepare()
+        }
         sealJob = job
         placeSeal(down: p, tilt: SealStamping.tilt(offset))
     }
