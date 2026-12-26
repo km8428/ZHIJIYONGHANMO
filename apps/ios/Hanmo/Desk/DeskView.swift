@@ -795,8 +795,9 @@ struct DeskView: View {
 
     /// 砚台，右下角换墨色。
     /// With a seal in the hand the paste box stands in its place.
+    /// `arrowEdge`: the side of the ink's panel its arrow is on, as for the brushes'.
     @ViewBuilder
-    private func inkstone(side: CGFloat, rim: CGFloat) -> some View {
+    private func inkstone(side: CGFloat, rim: CGFloat, arrowEdge: Edge = .top) -> some View {
         if sealing {
             SealDish(hand: sealHand).frame(width: side, height: side)
         } else {
@@ -804,7 +805,7 @@ struct DeskView: View {
                 .frame(width: side, height: side)
                 .overlay(alignment: .bottomTrailing) {
                     rimButton("paintpalette", label: "墨：颜色、浓淡、风干速度") { panel = .ink }
-                        .popover(isPresented: panelBinding(.ink)) { InkPanel(session: session).panelBackground() }
+                        .popover(isPresented: panelBinding(.ink), arrowEdge: arrowEdge) { InkPanel(session: session).panelBackground() }
                         .offset(x: rim, y: 4)
                 }
         }
@@ -853,14 +854,14 @@ struct DeskView: View {
         return stack {
             // In landscape the dock is wider than a bowl by 12 a side, and the gauge below fills
             // it: the rim buttons reach out to the gauge's right end.
-            inkstone(side: bowl, rim: landscape ? 12 : 4)
+            inkstone(side: bowl, rim: landscape ? 12 : 4, arrowEdge: onLeft ? .leading : .top)
             waterBowl(side: bowl, rim: landscape ? 12 : 4)
             gauge(vertical: !landscape)
                 .frame(width: landscape ? nil : gaugeWidth, height: landscape ? nil : bowl)
                 .padding(.top, landscape ? 6 : 0)
             Spacer(minLength: 0)
             if landscape {
-                brushDock(count: sideBrushes(height: size.height), margin: onLeft ? 12 : 0)
+                brushDock(count: sideBrushes(height: size.height), margin: onLeft ? 12 : 0, arrowEdge: onLeft ? .leading : .trailing)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, -14)
                     .touchesInside()
@@ -933,7 +934,11 @@ struct DeskView: View {
     }
 
     /// `margin`: how far in from the layer's left edge the dock itself starts.
-    private func brushDock(count: Int, margin: CGFloat = 12) -> some View {
+    /// `arrowEdge`: the side of a panel its arrow is on. The panel opens the other way, so it is
+    /// the trailing one but where the dock is down the left, and the panels open to the right.
+    private func brushDock(count: Int, margin: CGFloat = 12, arrowEdge: Edge = .trailing) -> some View {
+        // Opening to the right, a panel stands off the dock's edge.
+        let panelEnd = arrowEdge == .leading && dockFrame.width > 1 ? dockFrame.maxX : nil
         var dock = BrushDock(session: session, meter: session.meter, scale: dockScale, count: count, sealing: sealing) { kind in
             if sealing {
                 // Taking a brush puts the seal down.
@@ -967,6 +972,8 @@ struct DeskView: View {
             }
         }
         dock.sealPanel = panelBinding(.seal)
+        dock.arrowEdge = arrowEdge
+        dock.panelEnd = panelEnd
         dock.leading = dockFrame.width > 1 ? dockFrame.minX + margin : nil
         dock.onSealFrame = { canvas.setSealRest($0) }
         dock.sealSolid = SealArt.solid
@@ -979,15 +986,11 @@ struct DeskView: View {
             wantsSealMaker = false
             makingSeal = true
         })
+        dock.brushPanel = panelBinding(.brush)
+        dock.brushChoices = AnyView(BrushPanel(session: session).panelBackground())
+        dock.rubberPanel = panelBinding(.eraser)
+        dock.rubberChoices = AnyView(EraserPanel(session: session, hasGuides: artwork.guide.style != .none).panelBackground())
         return dock
-        .popover(isPresented: panelBinding(.brush), arrowEdge: .trailing) { BrushPanel(session: session).panelBackground() }
-        // On a view of its own: two popovers on one view do not both present.
-        .background {
-            Color.clear.popover(isPresented: panelBinding(.eraser), arrowEdge: .trailing) {
-                EraserPanel(session: session, hasGuides: artwork.guide.style != .none).panelBackground()
-            }
-        }
-
     }
 
     private func paperCorner(landscape: Bool) -> some View {

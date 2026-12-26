@@ -198,8 +198,17 @@ struct BrushDock: View {
     let onPick: (BrushKind) -> Void
     let onRubber: () -> Void
     let onSeal: () -> Void
+    /// The settings of the brush in use and of the rubber, each shown level with its own row.
+    var brushPanel: Binding<Bool> = .constant(false)
+    var brushChoices: AnyView?
+    var rubberPanel: Binding<Bool> = .constant(false)
+    var rubberChoices: AnyView?
     /// The seals to choose from, shown from the seal itself.
     var sealPanel: Binding<Bool> = .constant(false)
+    /// The side of these panels their arrow is on.
+    var arrowEdge: Edge = .trailing
+    /// Where the dock ends, in the window, for a panel that opens past it: see `restPopover`.
+    var panelEnd: CGFloat?
     var sealChoices: AnyView?
     /// Where the seal's picture lies, in the window; and whether the stone itself is shown
     /// there in its place, to fly to the sheet and back.
@@ -213,6 +222,16 @@ struct BrushDock: View {
     @State private var first: Int?
     /// Where each brush's row starts, in the window, drawn out as far as it goes.
     @State private var rowStart: [String: CGFloat] = [:]
+    /// How far down the window each brush's row lies, and the rubber's.
+    @State private var rowSpan: [String: ClosedRange<CGFloat>] = [:]
+    private static let rubberRow = "rubber"
+    /// The brush its panel was opened from: another picked there does not move the panel.
+    @State private var panelBrush: String?
+
+    private static func span(_ geo: GeometryProxy) -> ClosedRange<CGFloat> {
+        let frame = geo.frame(in: .global)
+        return frame.minY.rounded()...max(frame.minY, frame.maxY).rounded()
+    }
 
     /// How far back the brush in use stays, for its name to keep clear of the dock's edge.
     private func held(_ id: String) -> CGFloat {
@@ -271,6 +290,12 @@ struct BrushDock: View {
             }
             rest
         }
+        // Each on a view of its own: two popovers on one view do not both present.
+        .restPopover(isPresented: brushPanel, arrowEdge: arrowEdge, end: panelEnd,
+                     beside: rowSpan[panelBrush ?? session.brush.id]) { brushChoices }
+        .restPopover(isPresented: rubberPanel, arrowEdge: arrowEdge, end: panelEnd,
+                     beside: rowSpan[Self.rubberRow]) { rubberChoices }
+        .onChanged(of: brushPanel.wrappedValue) { panelBrush = $0 ? session.brush.id : nil }
     }
 
     private var rest: some View {
@@ -314,6 +339,7 @@ struct BrushDock: View {
                 .buttonStyle(.plain)
                 // The button's own frame: where the row lies before it is slid either way.
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX.rounded() } action: { rowStart[kind.id] = $0 }
+                .onGeometryChange(for: ClosedRange<CGFloat>.self) { Self.span($0) } action: { rowSpan[kind.id] = $0 }
                 .accessibilityLabel("毛笔 \(kind.localizedName)")
                 .transition(.opacity)
             }
@@ -327,6 +353,27 @@ struct BrushDock: View {
         .animation(.spring(duration: 0.35, bounce: 0.25), value: session.brush.id)
         .animation(.spring(duration: 0.35, bounce: 0.25), value: session.erasing)
         .animation(.spring(duration: 0.35, bounce: 0.25), value: sealing)
+    }
+}
+
+extension View {
+    /// A popover for something on the brush rest, hung on a view behind it. What lies on the rest
+    /// runs on past the dock's edge, unseen: `end` is where that edge is, in the window, so a
+    /// panel opening that way stands against the dock and not off the end of a hidden handle.
+    /// `beside`: how far down the window the row lies that the arrow points at; nil for all of it.
+    func restPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge, end: CGFloat?,
+                                    beside: ClosedRange<CGFloat>? = nil,
+                                    @ViewBuilder content: @escaping () -> Content) -> some View {
+        background {
+            GeometryReader { geo in
+                let frame = geo.frame(in: .global)
+                Color.clear
+                    .frame(width: end.map { min(frame.width, max(1, $0 - frame.minX)) } ?? frame.width,
+                           height: beside.map { max(1, $0.upperBound - $0.lowerBound) } ?? frame.height)
+                    .popover(isPresented: isPresented, arrowEdge: arrowEdge, content: content)
+                    .padding(.top, beside.map { $0.lowerBound - frame.minY } ?? 0)
+            }
+        }
     }
 }
 
@@ -364,7 +411,7 @@ private extension BrushDock {
         .buttonStyle(.plain)
         .accessibilityLabel("印章")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .popover(isPresented: sealPanel, arrowEdge: .trailing) { sealChoices }
+        .restPopover(isPresented: sealPanel, arrowEdge: arrowEdge, end: panelEnd) { sealChoices }
     }
 
     var rubber: some View {
@@ -389,6 +436,7 @@ private extension BrushDock {
             .offset(x: selected ? 0 : slide)
         }
         .buttonStyle(.plain)
+        .onGeometryChange(for: ClosedRange<CGFloat>.self) { Self.span($0) } action: { rowSpan[Self.rubberRow] = $0 }
         .accessibilityLabel(selected ? "橡皮：擦除方式、大小" : "橡皮")
     }
 }
