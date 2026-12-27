@@ -344,11 +344,10 @@ a:hover { text-decoration-color: currentColor; }
   font-size: 19px;
 }
 .actions {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
+  display: grid;
   gap: 12px;
-  margin-top: 32px;
+  width: fit-content;
+  margin: 32px auto 0;
 }
 .btn {
   display: inline-block;
@@ -359,6 +358,15 @@ a:hover { text-decoration-color: currentColor; }
   font-size: 15px;
 }
 .btn.primary { background: var(--fg); color: var(--bg); }
+.btn.quiet { border-color: color-mix(in srgb, var(--muted) 45%, transparent); color: var(--muted); }
+.btn.quiet:hover { color: var(--fg); }
+.btn svg {
+  width: 17px;
+  height: 17px;
+  margin-right: 8px;
+  fill: currentColor;
+  vertical-align: -2.5px;
+}
 .btn:hover { opacity: .85; }
 .note { margin-top: 14px; color: var(--muted); font-size: 13px; }
 
