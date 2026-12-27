@@ -8,7 +8,7 @@
 // snow lies on each cell that is the top of a stroke, and `mask` is the picture of all that snow
 // which the shader smooths, cuts out and lights. Only the handful of cells a flake lands on are
 // repainted and sent to the GPU.
-import { formats, FULLSCREEN_VS, NOISE_GLSL, Program, Target, drawFullscreen, type GL } from './gl';
+import { fence, formats, FULLSCREEN_VS, NOISE_GLSL, Program, Target, drawFullscreen, type GL } from './gl';
 import type { Box, PaperRenderer } from './paper';
 
 const HEAD = /* glsl */ `#version 300 es
@@ -653,8 +653,7 @@ export class SnowLayer {
     gl.readPixels(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0, gl.RGBA, gl.UNSIGNED_BYTE, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
+    const sync = fence(gl);
     this.reading = { grid, box, buffer: this.pbo, sync, settled };
   }
 

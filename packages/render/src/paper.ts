@@ -1,7 +1,7 @@
 // WebGL2 port of apps/ios/Hanmo/Ink/PaperRenderer.swift: owns the ink/water textures of one
 // sheet and runs the simulation on them.
 import { guideCellAt, guideIndex, guideLayout, PAPERS, STAMP_FLOATS, type GuideLayout, type Copybook, type GuideConfig, type PaperKind, type StampList } from '@hanmo/core';
-import { copyRect, drawFullscreen, floatsToHalves, formats, FULLSCREEN_VS, maxTextureSize, Pair, Program, Target, type GL } from './gl';
+import { copyRect, drawFullscreen, fence, floatsToHalves, formats, FULLSCREEN_VS, maxTextureSize, Pair, Program, Target, type GL } from './gl';
 import * as S from './shaders/paper';
 
 export type Box = { x0: number; y0: number; x1: number; y1: number };
@@ -55,6 +55,9 @@ export const paperShaders = (): [string, string][] => [
 ];
 
 const FINE_MAGIC = 0x31464d48; // "HMF1"
+
+/** Whether contexts hand half floats back as they are: the browser's answer, asked once a page. */
+let readsHalves: boolean | null = null;
 
 export class PaperRenderer {
   private stampLayer: Program;
@@ -1053,9 +1056,6 @@ export class PaperRenderer {
 
   // MARK: Saving & loading
 
-  /** Whether this context hands half floats back as they are (asked once: the answer is a wait). */
-  private readsHalves: boolean | null = null;
-
   /**
    * Reads a rectangle of `t` as RGBA16F without holding the page up: the pixels are copied into a
    * buffer on the GPU's side now, as the target is at this moment, and fetched once the GPU has
@@ -1064,11 +1064,11 @@ export class PaperRenderer {
    */
   private async readHalves(t: Target, x: number, y: number, w: number, h: number): Promise<Uint16Array> {
     const gl = this.gl;
-    if (this.readsHalves === null) {
+    if (readsHalves === null) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
-      this.readsHalves = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT) === gl.RGBA && gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE) === gl.HALF_FLOAT;
+      readsHalves = gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT) === gl.RGBA && gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE) === gl.HALF_FLOAT;
     }
-    const halves = this.readsHalves;
+    const halves = readsHalves;
     const out = halves ? new Uint16Array(w * h * 4) : new Float32Array(w * h * 4);
     await this.readLater(t, x, y, w, h, halves ? gl.HALF_FLOAT : gl.FLOAT, out);
     return out instanceof Uint16Array ? out : floatsToHalves(out);
@@ -1084,8 +1084,7 @@ export class PaperRenderer {
     gl.readPixels(x, y, w, h, gl.RGBA, type, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
+    const sync = fence(gl);
     if (sync) {
       for (let tries = 0; tries < 2000; tries++) {
         await new Promise((resolve) => setTimeout(resolve, 4));
