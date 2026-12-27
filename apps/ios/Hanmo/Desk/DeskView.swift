@@ -326,8 +326,6 @@ struct DeskView: View {
         .padding(padding)
         .frame(width: width - 24, height: height.map { $0 - 12 })
         .dockSurface(radii: dockRadii, fallback: corner, light: desk.isLight)
-        // The seal lying on the rest is drawn over the dock, and is cut off where the dock ends.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.setSealDock($0) }
         .environment(\.colorScheme, desk.isLight ? .light : .dark)
         .padding([.horizontal, .bottom], 12)
     }
@@ -827,6 +825,10 @@ struct DeskView: View {
     private func waterBowl(side: CGFloat, rim: CGFloat) -> some View {
         if sealing {
             SealFaceView(hand: sealHand).frame(width: side, height: side)
+                // The stone itself is shown from here while it is away at the sheet.
+                .opacity(canvas.sealAway ? 0 : 1)
+                .animation(.linear(duration: PaperCanvasView.sealFade), value: canvas.sealAway)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.setSealHome($0) }
         } else {
             InkstoneCanvas(brush: session.brushState, ink: session.ink, brushKind: session.brush, water: true, epoch: session.waterEpoch)
                 .frame(width: side, height: side)
@@ -886,8 +888,6 @@ struct DeskView: View {
         .fixedSize(horizontal: false, vertical: !landscape)
         .frame(maxWidth: landscape ? nil : size.width - 24)
         .dockSurface(radii: dockRadii, fallback: corner, light: desk.isLight)
-        // The seal lying on the rest is drawn over the dock, and is cut off where the dock ends.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.setSealDock($0) }
         .environment(\.colorScheme, desk.isLight ? .light : .dark)
         .padding(landscape ? EdgeInsets(top: 12, leading: onLeft ? 12 : 0, bottom: 12, trailing: onLeft ? 0 : 12)
                            : EdgeInsets(top: 0, leading: 12, bottom: 12, trailing: 12))
@@ -927,8 +927,6 @@ struct DeskView: View {
         .padding(12)
         .frame(width: size.width - 24)
         .dockSurface(radii: dockRadii, fallback: corner, light: desk.isLight)
-        // The seal lying on the rest is drawn over the dock, and is cut off where the dock ends.
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.setSealDock($0) }
         .environment(\.colorScheme, desk.isLight ? .light : .dark)
         .padding([.horizontal, .bottom], 12)
     }
@@ -975,8 +973,6 @@ struct DeskView: View {
         dock.arrowEdge = arrowEdge
         dock.panelEnd = panelEnd
         dock.leading = dockFrame.width > 1 ? dockFrame.minX + margin : nil
-        dock.onSealFrame = { canvas.setSealRest($0) }
-        dock.sealSolid = SealArt.solid
         dock.sealChoices = AnyView(SealPanel(hand: sealHand, onPick: { panel = nil }, onMake: {
             wantsSealMaker = true
             panel = nil

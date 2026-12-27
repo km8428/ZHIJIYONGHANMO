@@ -16,11 +16,14 @@ struct SealTipView: View {
             if let tip = hand.tip {
                 Text(tip.text)
                     .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
+                    // What to do on the sheet takes two lines in most languages, on a phone.
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.8)
                     .padding(.horizontal, 14)
-                    .frame(height: 30)
-                    .background(.regularMaterial, in: Capsule())
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 30)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                     .transition(.opacity)
                     .id(tip)
             }
@@ -261,13 +264,13 @@ struct SealPanel: View {
 private extension SealHand.Tip {
     var text: LocalizedStringKey {
         switch self {
-        case .pat: "先在印泥上拍一下"
-        case .uneven: "有一边没沾上，换个位置再拍一下"
+        case .pat: "先到印泥上按一下"
+        case .uneven: "有一边没沾上，换个位置再按一下"
         case .thick: "泥太厚了，盖出来会糊"
-        case .ready: "泥上匀了，在纸上按下去"
-        case .bare: "印面上没有泥，先去拍印泥"
+        case .ready: "在纸上轻按可拖动调整位置，放稳后用力按下"
+        case .press: "已放稳，用力按下"
+        case .bare: "印面上没有泥，先去印泥上按一下"
         case .pale: "印色偏淡：按得太轻，或者太短"
-        case .slipped: "手滑了，印走了位"
         }
     }
 }
@@ -470,7 +473,7 @@ private struct PatReader: UIViewRepresentable {
         private var press = SealPress()
         private var began: TimeInterval = 0
         private var peak: Float = 0
-        private let tap = UIImpactFeedbackGenerator(style: .soft)
+        private lazy var haptics = SealHaptics(view: self)
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard touch == nil, let first = touches.first else { return }
@@ -478,7 +481,7 @@ private struct PatReader: UIViewRepresentable {
             began = first.timestamp
             peak = 0
             press.begin(first)
-            tap.impactOccurred(intensity: 0.6)
+            haptics.knock(.pat, at: first.location(in: self))
             onDown(place(first))
         }
 
@@ -493,6 +496,9 @@ private struct PatReader: UIViewRepresentable {
             press.feed(t)
             // A pat is over in a moment: read the pressure as it stands, not eased in.
             peak = max(peak, press.step(dt: 1, now: t.timestamp))
+            #if DEBUG
+            SealProbe.show(press.readout, in: self)
+            #endif
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {

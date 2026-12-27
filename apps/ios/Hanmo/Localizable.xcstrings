@@ -46256,7 +46256,7 @@
         }
       }
     },
-    "先在印泥上拍一下" : {
+    "先到印泥上按一下" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -46363,12 +46363,12 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "先在印泥上拍一下"
+            "value" : "先到印泥上按一下"
           }
         }
       }
     },
-    "有一边没沾上，换个位置再拍一下" : {
+    "有一边没沾上，换个位置再按一下" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -46475,7 +46475,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "有一邊沒沾上，換個位置再拍一下"
+            "value" : "有一邊沒沾上，換個位置再按一下"
           }
         }
       }
@@ -46592,119 +46592,231 @@
         }
       }
     },
-    "泥上匀了，在纸上按下去" : {
+    "已放稳，用力按下" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gleichmäßig eingefärbt – jetzt aufs Papier drücken"
+            "value" : "Liegt ruhig – jetzt fest drücken"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Evenly coated. Press it on the paper"
+            "value" : "Steady. Now press hard"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pasta uniforme: presiona sobre el papel"
+            "value" : "Ya está quieto: presiona fuerte"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bien enduit : pressez sur le papier"
+            "value" : "Bien en place : appuyez fort"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "लेई समान लगी है, अब काग़ज़ पर दबाएँ"
+            "value" : "स्थिर है। अब ज़ोर से दबाएँ"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tinta sudah rata. Tekan pada kertas"
+            "value" : "Sudah mantap. Sekarang tekan kuat"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pasta uniforme: premi sulla carta"
+            "value" : "È fermo: ora premi forte"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "むらなくつきました。紙に押しましょう"
+            "value" : "位置が定まりました。強く押します"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "고르게 묻었어요. 종이에 눌러 찍으세요"
+            "value" : "자리를 잡았어요. 힘주어 누르세요"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gelijkmatig bedekt. Druk het op het papier"
+            "value" : "Ligt stil. Druk nu stevig"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pasta równo nałożona. Dociśnij do papieru"
+            "value" : "Stoi pewnie. Teraz mocno dociśnij"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pasta uniforme: pressione no papel"
+            "value" : "Está firme: pressione com força"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Паста легла ровно — прижмите к бумаге"
+            "value" : "Стоит ровно — теперь сильно прижмите"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ชาดติดสม่ำเสมอแล้ว กดลงบนกระดาษ"
+            "value" : "วางนิ่งแล้ว กดแรง ๆ ได้เลย"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Macun eşit yayıldı. Kâğıda bastırın"
+            "value" : "Yerine oturdu. Şimdi güçlüce bastırın"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Паста лягла рівно — притисніть до паперу"
+            "value" : "Стоїть рівно — тепер сильно притисніть"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mực đã đều, ấn xuống giấy"
+            "value" : "Đã đặt yên. Giờ hãy ấn mạnh"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "泥上勻了，在紙上按下去"
+            "value" : "已放穩，用力按下"
           }
         }
       }
     },
-    "印面上没有泥，先去拍印泥" : {
+    "在纸上轻按可拖动调整位置，放稳后用力按下" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf dem Papier leicht auflegen und zum Platzieren ziehen; ruhig halten, dann fest drücken"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On the paper, touch lightly and drag to place it; hold still, then press hard"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sobre el papel, toca suavemente y arrastra para colocarlo; mantenlo quieto y presiona fuerte"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur le papier, posez légèrement et faites glisser pour placer ; immobilisez, puis appuyez fort"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "काग़ज़ पर हल्के से छूकर खींचें और जगह तय करें; स्थिर रखें, फिर ज़ोर से दबाएँ"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sentuh kertas dengan ringan lalu seret untuk mengatur posisi; diamkan, lalu tekan kuat"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sulla carta, tocca leggermente e trascina per posizionarlo; tienilo fermo, poi premi forte"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紙の上で軽く触れ、ドラッグして位置を調整。止めてから強く押します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "종이에 가볍게 대고 끌어 위치를 맞춘 뒤, 멈춘 채 힘주어 누르세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Raak het papier licht aan en sleep om te plaatsen; houd stil en druk dan stevig"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dotknij lekko papieru i przeciągnij, by ustawić; zatrzymaj, a potem mocno dociśnij"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No papel, toque de leve e arraste para posicionar; mantenha parado e pressione com força"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слегка коснитесь бумаги и перетащите на место; остановитесь и сильно прижмите"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แตะเบา ๆ บนกระดาษแล้วลากเพื่อจัดตำแหน่ง วางให้นิ่งแล้วกดแรง ๆ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kâğıda hafifçe dokunup sürükleyerek yerleştirin; sabit tutun, sonra güçlüce bastırın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Легко торкніться паперу й перетягніть на місце; зупиніться й сильно притисніть"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chạm nhẹ lên giấy rồi kéo để chỉnh vị trí; giữ yên rồi ấn mạnh"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在紙上輕按可拖動調整位置，放穩後用力按下"
+          }
+        }
+      }
+    },
+    "印面上没有泥，先去印泥上按一下" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -46811,7 +46923,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "印面上沒有泥，先去拍印泥"
+            "value" : "印面上沒有泥，先去印泥上按一下"
           }
         }
       }
@@ -46924,118 +47036,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "印色偏淡：按得太輕，或者太短"
-          }
-        }
-      }
-    },
-    "手滑了，印走了位" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abgerutscht – der Abdruck ist verwischt"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The seal slipped and the print shifted"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "El sello resbaló y la estampa se corrió"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le sceau a glissé, l’empreinte a bougé"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "हाथ फिसल गया, छाप खिसक गई"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tangan tergelincir, capnya bergeser"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il sigillo è scivolato e l’impronta si è spostata"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "手がすべって、印がずれました"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "손이 미끄러져 인영이 밀렸어요"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Het zegel gleed weg, de afdruk is verschoven"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pieczęć się ześlizgnęła, odcisk się przesunął"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O selo escorregou e a marca deslocou-se"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Печать соскользнула — оттиск сместился"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "มือลื่น รอยประทับเคลื่อน"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mühür kaydı, baskı yerinden oynadı"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Печатка зісковзнула — відбиток змістився"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trượt tay, dấu bị lệch"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "手滑了，印走了位"
           }
         }
       }

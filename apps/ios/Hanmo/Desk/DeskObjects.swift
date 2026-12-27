@@ -210,10 +210,6 @@ struct BrushDock: View {
     /// Where the dock ends, in the window, for a panel that opens past it: see `restPopover`.
     var panelEnd: CGFloat?
     var sealChoices: AnyView?
-    /// Where the seal's picture lies, in the window; and whether the stone itself is shown
-    /// there in its place, to fly to the sheet and back.
-    var onSealFrame: (CGRect) -> Void = { _ in }
-    var sealSolid = false
 
     private var slide: CGFloat { 46 * scale }
 
@@ -390,15 +386,8 @@ private extension BrushDock {
                     .shadow(color: desk.textShadow, radius: 1, y: 1)
                     .fixedSize()
                 SealStone(scale: scale)
-                    .opacity(sealSolid ? 0 : 1)
                     // Its head runs off the end of the rest, as the brushes' handles do.
                     .frame(width: m.bare + 43 * scale + slide, height: m.thickness + 8)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                        // The picture lies at the leading edge, this high and as wide as it is drawn.
-                        let high = m.thickness * 1.24
-                        let wide = high * (SealArt.side.map { $0.size.width / max($0.size.height, 1) } ?? 2.27)
-                        onSealFrame(CGRect(x: frame.minX, y: frame.midY - high / 2, width: wide, height: high))
-                    }
                     .shadow(color: .black.opacity(selected ? 0.5 : 0.6), radius: selected ? 7 : 2.5, x: selected ? 5 : 2, y: selected ? 10 : 3)
             }
             .frame(height: max(30, m.thickness + 10))

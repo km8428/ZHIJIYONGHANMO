@@ -99,14 +99,17 @@ struct OnboardingTrial: View {
         .ignoresSafeArea()
         .task {
             lay()
-            // The stone comes to lie on the dock once the page has come up under it: it is
-            // drawn over the whole window, and takes no part in the page's fading in.
+            // The stone can be shown once the page has come up under it: it is drawn over the
+            // whole window, and takes no part in the page's fading in.
             try? await Task.sleep(for: .seconds(0.7))
             stoneOut = SealArt.solid
         }
         .onChanged(of: slot) { _ in lay() }
         .onChanged(of: paper) { canvas.setPaper($0) }
-        .onChanged(of: sealing) { canvas.setSeal($0 ? hand : nil) }
+        .onChanged(of: sealing) { on in
+            if on { hand.takeUp() }
+            canvas.setSeal(on ? hand : nil)
+        }
         .onReceive(reading) { _ in
             let load = Double(brush.load)
             if abs(load - meter.value) > 0.004 { meter.value = load }
@@ -213,6 +216,9 @@ struct OnboardingTrial: View {
                 ZStack {
                     if sealing {
                         SealFaceView(hand: hand)
+                            .opacity(canvas.sealAway ? 0 : 1)
+                            .animation(.linear(duration: PaperCanvasView.sealFade), value: canvas.sealAway)
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.setSealHome($0) }
                     } else {
                         InkstoneCanvas(brush: brush, ink: Self.ink, brushKind: Self.kind, water: true, epoch: waterEpoch)
                     }
@@ -225,26 +231,7 @@ struct OnboardingTrial: View {
         .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(.white))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.black.opacity(0.06), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.12), radius: 14, y: 6)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { dockFrame = $0 }
-        .onChanged(of: stoneOut) { _ in say() }
-        .onChanged(of: rest) { _ in say() }
-        .onChanged(of: dockFrame) { _ in say() }
-    }
-    @State private var rest = CGRect.zero
-    @State private var dockFrame = CGRect.zero
-
-    /// Tells the canvas where the stone lies, which it draws there and flies to the sheet; or,
-    /// while its picture stands in for it, that there is nowhere for it to show.
-    private func say() {
-        guard stoneOut, rest.width > 1, dockFrame.width > 1 else {
-            canvas.setSealDock(.zero)
-            canvas.setDeskUp(false)
-            return
-        }
-        // The canvas makes the stone only for a desk that is up: this page is its desk.
-        canvas.setDeskUp(true)
-        canvas.setSealDock(dockFrame)
-        canvas.setSealRest(rest)
+        .onChanged(of: stoneOut) { canvas.setDeskUp($0) }
     }
 
     private func tools(high: CGFloat, wide: CGFloat, stacked: Bool) -> some View {
@@ -264,8 +251,6 @@ struct OnboardingTrial: View {
                 let wide = tall * (SealArt.side.map { $0.size.width / max($0.size.height, 1) } ?? 2.27)
                 SealStone(scale: tall / 1.24 / SealStone.metrics().thickness)
                     .frame(width: wide, height: tall)
-                    .opacity(stoneOut ? 0 : 1)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rest = $0 }
                     .shadow(color: .black.opacity(0.35), radius: 3, x: 2, y: 4)
             }
         }
