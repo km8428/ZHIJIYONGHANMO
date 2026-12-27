@@ -1,4 +1,5 @@
 import SceneKit
+import SwiftUI
 import UIKit
 
 /// 印章: pictures of the seal and its paste as things, rendered ahead of time by
@@ -78,6 +79,55 @@ enum SealArt {
 }
 
 extension SealArt {
+    /// A picture read into memory, to take colours from.
+    final class Pixels {
+        let width: Int, height: Int
+        private let rgba: [UInt8]
+
+        fileprivate init?(_ image: UIImage) {
+            guard let cg = image.cgImage else { return nil }
+            let width = cg.width, height = cg.height
+            self.width = width
+            self.height = height
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            let drawn: Bool = bytes.withUnsafeMutableBytes { raw in
+                guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return true
+            }
+            guard drawn else { return nil }
+            rgba = bytes
+        }
+
+        /// The colour at x, y, each 0…1 from the top left, 0…255, and how much of it is there.
+        func read(_ x: Float, _ y: Float) -> (color: SIMD3<Float>, alpha: Float) {
+            let px = min(Float(width) - 1, max(0, x * Float(width) - 0.5)), py = min(Float(height) - 1, max(0, y * Float(height) - 0.5))
+            let x0 = Int(px), y0 = Int(py), x1 = min(width - 1, x0 + 1), y1 = min(height - 1, y0 + 1)
+            let fx = px - Float(x0), fy = py - Float(y0)
+            func at(_ x: Int, _ y: Int) -> SIMD4<Float> {
+                let o = (y * width + x) * 4
+                return SIMD4(Float(rgba[o]), Float(rgba[o + 1]), Float(rgba[o + 2]), Float(rgba[o + 3]))
+            }
+            let p = (at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) + (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy
+            // Kept with its colour already thinned by how much of it there is.
+            let a = p.w / 255
+            return (a > 0.001 ? SIMD3(p.x, p.y, p.z) / a : .zero, a)
+        }
+    }
+
+    static func pixels(_ image: UIImage) -> Pixels? {
+        let key = ObjectIdentifier(image)
+        if let kept = read[key] { return kept }
+        guard let made = Pixels(image) else { return nil }
+        read[key] = made
+        return made
+    }
+    private static var read: [ObjectIdentifier: Pixels] = [:]
+}
+
+extension SealArt {
     /// Whether there is a stone with sides to show, rather than pictures of one.
     static let solid = Bundle.main.url(forResource: "stone-model", withExtension: "bin", subdirectory: "Seals") != nil
 }
@@ -112,8 +162,6 @@ extension SealArt {
 /// its face: it leaves there as the picture has it, turns to stand on its face under the eye
 /// on the sheet, and comes back the same way.
 final class SealStoneView: SCNView {
-    /// How long the stone looks in its picture, for what it would be seen flat on.
-    private static let heldLength: Float = 0.86
     private let stone = SCNNode()
     private let eye = SCNNode()
     private let lens = SCNCamera()
@@ -151,6 +199,23 @@ final class SealStoneView: SCNView {
     override func layoutSubviews() {
         super.layoutSubviews()
         lens.orthographicScale = Double(max(bounds.height, 1) / 2)
+        rest()
+    }
+
+    /// Where the corners of its face fall when this view only holds it to show its face and
+    /// it goes nowhere: in shares of a square in the middle of the view, `room` of the view
+    /// across, with the rest left for the stone to run out into.
+    var resting: [CGPoint]? {
+        didSet { rest() }
+    }
+    static let room: CGFloat = 0.7
+
+    private func rest() {
+        guard let resting, bounds.width > 1 else { return }
+        let side = min(bounds.width, bounds.height) * Self.room
+        let from = CGPoint(x: bounds.midX - side / 2, y: bounds.midY - side / 2)
+        pose(corners: resting.map { CGPoint(x: from.x + $0.x * side, y: from.y + $0.y * side) },
+             at: .zero, height: 1, tilt: .zero, down: 0, fly: 0)
     }
 
     /// Whether there is a stone of this shape to show.
@@ -166,6 +231,7 @@ final class SealStoneView: SCNView {
             stuff.diffuse.contents = footShown
             plane.materials = [stuff]
             foot.geometry = plane
+            rest()
         }
         return stone.geometry != nil
     }
@@ -227,8 +293,21 @@ final class SealStoneView: SCNView {
         let lift = 1 + 0.25 * sin(.pi * e)
         stone.simdOrientation = simd_slerp(held.turn, standing, e)
         stone.simdPosition = simd_mix(held.at, to, SIMD3(repeating: e))
-        let scale = (held.scale + (standingScale - held.scale) * e) * lift
-        // The picture, taken from nearer, has the stone shorter as it runs away from the eye.
-        stone.simdScale = SIMD3(scale, scale, scale * (Self.heldLength + (1 - Self.heldLength) * e))
+        stone.simdScale = SIMD3(repeating: (held.scale + (standingScale - held.scale) * e) * lift)
+    }
+}
+
+/// The stone held to show its face, where it stays: the same stone that goes to the sheet, as
+/// it is before it sets out, so that nothing changes when it does.
+struct SealStoneFace: UIViewRepresentable {
+    let face: UIImage
+    let corners: [CGPoint]
+
+    func makeUIView(context: Context) -> SealStoneView { SealStoneView() }
+
+    func updateUIView(_ view: SealStoneView, context: Context) {
+        view.take(aspect: Double(face.size.width / max(1, face.size.height)))
+        view.show(face: face)
+        if view.resting != corners { view.resting = corners }
     }
 }

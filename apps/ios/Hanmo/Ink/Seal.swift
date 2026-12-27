@@ -504,28 +504,54 @@ final class SealHand: ObservableObject {
             pasteMap = nil
             return
         }
-        let side = 120
+        // The foot of the stone itself, for when it is turned in the hand: cut out of the
+        // pictures of the seal held to show its face, laid flat again, so that it is the face
+        // those pictures have and no other.
+        guard let art = SealArt.face(of: face.seal), let bare = SealArt.pixels(art.bare),
+              let pasted = SealArt.pixels(art.pasted), art.corners.count == 4 else {
+            faceImage = nil
+            pasteMap = nil
+            return
+        }
+        let side = 256
         let k = Float(side) / Float(max(face.width, face.height))
         let w = max(1, Int(Float(face.width) * k)), h = max(1, Int(Float(face.height) * k))
+        // Where a place on the print (u across, v down, each 0…1) falls in the picture, in
+        // shares of it: the print's corners are seen in perspective.
+        let q = art.corners.map { SIMD2(Float($0.x), Float($0.y)) }
+        let d1 = q[1] - q[2], d2 = q[3] - q[2], d3 = q[0] - q[1] + q[2] - q[3]
+        let den = d1.x * d2.y - d2.x * d1.y
+        let g = abs(den) > 1e-9 ? (d3.x * d2.y - d2.x * d3.y) / den : 0
+        let e = abs(den) > 1e-9 ? (d1.x * d3.y - d3.x * d1.y) / den : 0
+        let across = q[1] - q[0] + g * q[1], down = q[3] - q[0] + e * q[3]
+        let frame = art.pastedFrame
+        let shade = SIMD3<Float>(0.2, 0.23, 0.2) * 255
         var rgba = [UInt8](repeating: 255, count: w * h * 4)
-        // As it looks on the stone, in the shade of the hand: deeper than on the paper.
-        let red = Seal.pasteColor * 255 * 0.8
         for y in 0..<h {
             let v = (Float(y) + 0.5) / Float(h)
             for x in 0..<w {
                 // Mirrored: this is the stone itself, not its print.
                 let u = 1 - (Float(x) + 0.5) / Float(w)
-                let m = face.mask[min(face.height - 1, Int(v * Float(face.height))) * face.width + min(face.width - 1, Int(u * Float(face.width)))]
-                let stands = m > 127
-                let on = SealGrid.read(paste, u, v)
-                let stone: SIMD3<Float> = stands ? SIMD3(150, 141, 120) : SIMD3(66, 62, 52)
-                let t: Float = stands ? min(1, on * 1.15) : 0
-                let thick: Float = stands ? 1 - 0.3 * min(1, max(0, (on - 1.05) / 0.4)) : 1
-                let c = (stone + (red - stone) * t) * thick
+                let at = (across * u + down * v + q[0]) / (g * u + e * v + 1)
+                var c = bare.read(at.x, at.y).color
+                let mx = min(Float(face.width) - 1, max(0, u * Float(face.width) - 0.5))
+                let my = min(Float(face.height) - 1, max(0, v * Float(face.height) - 0.5))
+                let x0 = Int(mx), y0 = Int(my), x1 = min(face.width - 1, x0 + 1), y1 = min(face.height - 1, y0 + 1)
+                let fx = mx - Float(x0), fy = my - Float(y0)
+                func m(_ x: Int, _ y: Int) -> Float { Float(face.mask[y * face.width + x]) / 255 }
+                let stands = (m(x0, y0) * (1 - fx) + m(x1, y0) * fx) * (1 - fy) + (m(x0, y1) * (1 - fx) + m(x1, y1) * fx) * fy
+                // Nothing is cut in this picture: what is cut in the seal lies in shadow.
+                if art.plain { c += (shade - c) * 0.62 * (1 - stands) }
+                // Paste takes only on what stands.
+                let on = min(1, max(0, SealGrid.read(paste, u, v) * 1.15)) * (art.plain ? stands : 1)
+                if on > 0 {
+                    let red = pasted.read((at.x - Float(frame.minX)) / Float(frame.width), (at.y - Float(frame.minY)) / Float(frame.height))
+                    c += (red.color - c) * on * red.alpha
+                }
                 let o = (y * w + x) * 4
-                rgba[o] = UInt8(c.x)
-                rgba[o + 1] = UInt8(c.y)
-                rgba[o + 2] = UInt8(c.z)
+                rgba[o] = UInt8(min(255, max(0, c.x)))
+                rgba[o + 1] = UInt8(min(255, max(0, c.y)))
+                rgba[o + 2] = UInt8(min(255, max(0, c.z)))
             }
         }
         faceImage = SealFace.image(rgba: rgba, width: w, height: h).map { UIImage(cgImage: $0) }

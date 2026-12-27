@@ -265,11 +265,10 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
     private var sealHome = CGRect.zero
     /// The desk the canvas lies on is up: faded in, and not on its way out.
     private var deskUp = false
-    /// How much longer the stone stays where it is held once it is back, and how long it has
-    /// been showing since it left, in seconds: it fades out over the one and in over the other.
+    /// How much longer the stone stays where it is held once it is back, in seconds.
     private var sealLinger = 0.0
-    private var sealShown = 0.0
-    static let sealFade = 0.12
+    /// How many frames the stone has been drawn over the one that is held, before it sets out.
+    private var sealWarm = 0
     /// The shape of the seal last taken up: which stone it is.
     private var sealShape = 1.0
     private var sealSolid = false
@@ -743,28 +742,29 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         // the print was made) moves the stone no further than an ordinary one: it does not jump.
         let dt = min(dt, 1.0 / 60)
         if pressing {
-            sealFly = min(1, sealFly + Float(dt / 0.28))
+            // The stone drawn here is a frame or two in coming. Until it has, it stays where
+            // the one that is held there is, and that one stays too: the place is never empty.
+            if sealWarm < 4 {
+                sealWarm += 1
+            } else {
+                sealFly = min(1, sealFly + Float(dt / 0.28))
+            }
         } else if sealFly > 0 {
             sealFly = max(0, sealFly - Float(dt / 0.36))
         }
         // Its picture takes its place once it is back, and is a frame or two in coming: the
         // stone stays that long, so the place is never empty.
         let away = pressing || sealFly > 0
-        saySealAway(away)
-        // The picture is taken from nearer than the stone is drawn from, so the two are not
-        // quite alike: the one fades into the other, both ways.
+        saySealAway(away && sealWarm >= 4)
         if away {
-            sealLinger = Self.sealFade
-            sealShown = min(Self.sealFade, sealShown + dt)
+            sealLinger = 0.12
         } else if sealLinger > 0 {
             sealLinger = max(0, sealLinger - dt)
-            sealShown = 0
         } else {
             model.isHidden = true
-            sealShown = 0
+            sealWarm = 0
             return
         }
-        model.alpha = away ? CGFloat(sealShown / Self.sealFade) : CGFloat(sealLinger / Self.sealFade)
         let all = window?.bounds ?? .zero
         if sealHolder.frame != all { sealHolder.frame = all }
         if model.frame != all { model.frame = all }

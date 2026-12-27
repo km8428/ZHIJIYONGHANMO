@@ -217,7 +217,6 @@ struct OnboardingTrial: View {
                     if sealing {
                         SealFaceView(hand: hand)
                             .opacity(canvas.sealAway ? 0 : 1)
-                            .animation(.linear(duration: PaperCanvasView.sealFade), value: canvas.sealAway)
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.setSealHome($0) }
                     } else {
                         InkstoneCanvas(brush: brush, ink: Self.ink, brushKind: Self.kind, water: true, epoch: waterEpoch)

@@ -43,6 +43,14 @@ struct SealFaceView: View {
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
+            if SealArt.solid, let art = SealArt.face(of: hand.seal), let face = hand.faceImage {
+                // The stone itself, as it is when it leaves for the sheet.
+                SealStoneFace(face: face, corners: art.corners)
+                    .frame(width: side / SealStoneView.room, height: side / SealStoneView.room)
+                    .shadow(color: .black.opacity(0.2), radius: side * 0.1, x: side * 0.015, y: side * 0.06)
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                    .allowsHitTesting(false)
+            } else {
             ZStack(alignment: .topLeading) {
                 if let art = SealArt.face(of: hand.seal) {
                     Image(uiImage: art.bare).resizable().interpolation(.high)
@@ -96,6 +104,7 @@ struct SealFaceView: View {
             .frame(width: side, height: side, alignment: .topLeading)
             .shadow(color: .black.opacity(0.2), radius: side * 0.1, x: side * 0.015, y: side * 0.06)
             .frame(width: geo.size.width, height: geo.size.height)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("印面")

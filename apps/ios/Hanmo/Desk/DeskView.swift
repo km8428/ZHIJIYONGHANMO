@@ -827,7 +827,6 @@ struct DeskView: View {
             SealFaceView(hand: sealHand).frame(width: side, height: side)
                 // The stone itself is shown from here while it is away at the sheet.
                 .opacity(canvas.sealAway ? 0 : 1)
-                .animation(.linear(duration: PaperCanvasView.sealFade), value: canvas.sealAway)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.setSealHome($0) }
         } else {
             InkstoneCanvas(brush: session.brushState, ink: session.ink, brushKind: session.brush, water: true, epoch: session.waterEpoch)
