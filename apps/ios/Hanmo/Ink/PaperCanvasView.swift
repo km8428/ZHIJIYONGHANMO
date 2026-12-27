@@ -749,11 +749,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         }
         // Its picture takes its place once it is back, and is a frame or two in coming: the
         // stone stays that long, so the place is never empty.
-        var away = pressing || sealFly > 0
-        #if DEBUG
-        // To set the stone against its picture: SEAL_STONE_HOME keeps it shown where it is held.
-        if ProcessInfo.processInfo.environment["SEAL_STONE_HOME"] != nil { away = true }
-        #endif
+        let away = pressing || sealFly > 0
         saySealAway(away)
         // The picture is taken from nearer than the stone is drawn from, so the two are not
         // quite alike: the one fades into the other, both ways.
@@ -834,9 +830,6 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         job.press.begin(touch)
         sealJob = job
         sealHaptics.begin(at: p)
-        #if DEBUG
-        SealProbe.began()
-        #endif
         placeSeal()
         wake(full: false)
     }
@@ -899,10 +892,6 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         let offset = job.planted ? SIMD2(Float(job.at.x - job.down.x), Float(job.at.y - job.down.y)) : .zero
         if job.planted { job.stamping.press(p, dt: Float(dt), offset: offset) }
         sealHaptics.press(job.planted ? max(p, job.press.aim) : 0, at: job.at)
-        #if DEBUG
-        SealProbe.show(job.press.readout, in: self)
-        SealProbe.trace(now, at: job.at, press: job.press, planted: job.planted, carried: job.moved == now)
-        #endif
         sealJob = job
         placeSeal(down: job.planted ? p : min(p, SealHaptics.sinkAt), tilt: SealStamping.tilt(offset))
     }
@@ -912,9 +901,6 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         guard let job = sealJob else { return }
         sealJob = nil
         sealHand?.steady(false)
-        #if DEBUG
-        SealProbe.ended()
-        #endif
         // A touch that was gone before any weight came down was not a press.
         guard job.stamping.sum > 0.01, let hand = sealHand, let renderer, let at = sealAt, let size = sealSize else {
             sealHaptics.end(printed: false, at: job.at)

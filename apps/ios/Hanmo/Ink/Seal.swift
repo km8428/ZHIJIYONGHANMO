@@ -197,41 +197,7 @@ struct SealPress {
             Self.patches.insert(Int((r * 4).rounded()))
             if Self.patches.count >= 3 { Self.reads = true }
         }
-        #if DEBUG
-        radius = r
-        tolerance = Float(touch.majorRadiusTolerance)
-        low = min(low, r)
-        high = max(high, r)
-        #endif
     }
-
-    #if DEBUG
-    private var radius: Float = 0
-    private var tolerance: Float = 0
-    private var low = Float.infinity
-    private var high: Float = 0
-    private var peak: Float = 0
-
-    /// The same, as a row of `SealProbe`'s trace: radius, tolerance, base radius, ratio, pressure,
-    /// whether it has come to rest.
-    var traced: String {
-        String(format: "%.2f,%.2f,%.2f,%.3f,%.3f,%d", radius, tolerance, base.squareRoot(),
-               base > 0 ? patch / base : 0, value, settled == nil ? 0 : 1)
-    }
-
-    /// What is being read of the hand, for setting the numbers above by a real screen.
-    @MainActor var readout: String {
-        let light = Self.usualPatch ?? 0
-        return String(format: """
-            半径 %.2f ±%.2f　本次 %.2f–%.2f
-            惯常放稳 %.2f　本次基准 %.2f%@　面积比 %.2f
-            压力 %.2f　峰值 %.2f　来源 %@
-            已见档位 %d　可读 %@
-            """, radius, tolerance, low.isFinite ? low : 0, high,
-            light.squareRoot(), base.squareRoot(), settled == nil ? "（未稳）" : "", base > 0 ? patch / base : 0,
-            value, peak, "\(source)", Self.patches.count, Self.reads ? "是" : "否")
-    }
-    #endif
 
     /// The finger has come to rest, so that pressing can be told from lying there. A pen
     /// says how hard it presses from the first, and has nothing to wait for.
@@ -278,54 +244,9 @@ struct SealPress {
         }
         aim = target
         value += (target - value) * (1 - exp(-dt / 0.06))
-        #if DEBUG
-        peak = max(peak, value)
-        #endif
         return value
     }
 }
-
-#if DEBUG
-/// Shows `SealPress.readout` at the top of the window, where it stays after the hand has gone.
-@MainActor
-enum SealProbe {
-    private static let label: UILabel = {
-        let label = UILabel()
-        label.numberOfLines = 0
-        label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        label.textColor = .white
-        label.backgroundColor = UIColor.black.withAlphaComponent(0.65)
-        label.isUserInteractionEnabled = false
-        return label
-    }()
-
-    /// Every frame of every press, kept in the app's Documents as seal-trace.csv: what the
-    /// screen really gives, to set the rules by.
-    private static var rows = ["t,touch,x,y,radius,tolerance,base,ratio,pressure,settled,planted,carried"]
-    private static var touch = 0
-
-    static func began() { touch += 1 }
-
-    static func trace(_ now: TimeInterval, at: CGPoint, press: SealPress, planted: Bool, carried: Bool) {
-        rows.append(String(format: "%.4f,%d,%.1f,%.1f,", now, touch, at.x, at.y) + press.traced + ",\(planted ? 1 : 0),\(carried ? 1 : 0)")
-    }
-
-    static func ended() {
-        guard let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        try? rows.joined(separator: "\n").write(to: folder.appendingPathComponent("seal-trace.csv"), atomically: true, encoding: .utf8)
-    }
-
-    static func show(_ text: String, in view: UIView) {
-        guard let window = view.window else { return }
-        if label.superview !== window { window.addSubview(label) }
-        window.bringSubviewToFront(label)
-        label.text = text
-        let size = label.sizeThatFits(CGSize(width: window.bounds.width - 24, height: .greatestFiniteMagnitude))
-        label.frame = CGRect(x: (window.bounds.width - size.width) / 2, y: window.safeAreaInsets.top + 6,
-                             width: size.width, height: size.height)
-    }
-}
-#endif
 
 // MARK: - Stamping
 

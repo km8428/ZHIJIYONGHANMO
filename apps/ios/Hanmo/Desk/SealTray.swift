@@ -496,9 +496,6 @@ private struct PatReader: UIViewRepresentable {
             press.feed(t)
             // A pat is over in a moment: read the pressure as it stands, not eased in.
             peak = max(peak, press.step(dt: 1, now: t.timestamp))
-            #if DEBUG
-            SealProbe.show(press.readout, in: self)
-            #endif
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
