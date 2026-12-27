@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- 标题层：1080×1920 的坐标系和 App Store 的竖版宣传片一致，由 title.mjs 移进 16:9 的画面 -->
+<style>
+html, body { margin: 0; background: transparent; overflow: hidden }
+#stage { position: absolute; left: 740px; top: -378px; width: 1080px; height: 1920px; color: #fff; -webkit-font-smoothing: antialiased }
+#stage > * { position: absolute; white-space: nowrap; line-height: 1 }
+#title { left: 0; width: 1080px; top: 556px; text-align: center; font: 700 74px/1 "SF Pro Display", "PingFang SC"; letter-spacing: 1.5px; text-indent: 1.5px }
+#subtitle { left: -.5px; width: 1080px; top: 668.6px; text-align: center; font: 600 47.5px/1 "SF Pro Text", "PingFang SC"; word-spacing: -2.6px; letter-spacing: 1.4px; text-indent: 1.35px; color: rgba(255, 255, 255, .9) }
+#badge { left: 540px; top: 1538.5px; height: 98px; transform: translateX(-50%); box-sizing: border-box; padding: 0 30px 0 28px; border: 2px solid #999; border-radius: 17px; background: #000; display: flex; align-items: center; gap: 15px }
+#logo { position: relative; top: 1px; font: 400 62px/1 "SF Pro Display", "SF Pro" }
+#store { font: 500 37px/1 "SF Pro Display", "PingFang SC"; letter-spacing: .22px; word-spacing: 1px }
+#store i { font-style: normal; font-size: 35px }
+</style>
+<div id="stage">
+  <div id="title"></div>
+  <div id="subtitle"></div>
+  <div id="badge"><span id="logo">&#xF8FF;</span><span id="store">App Store <i>下载</i></span></div>
+</div>
