@@ -186,6 +186,119 @@ static half4 wool(float2 pos, half4 color, float2 size, half4 felt) {
     return half4(half3(c), 1.0h) * color.a;
 }
 
+// 托盘: how far `p`, measured from the middle of a box of half-size `b`, lies outside the box's
+// rounded outline (inside it is negative). `r`: the radii of its corners, top left, top right,
+// bottom right, bottom left.
+static float trayOutline(float2 p, float2 b, float4 r) {
+    float2 side = p.x > 0.0 ? r.yz : r.xw;      // this side's top and bottom corners
+    float radius = p.y > 0.0 ? side.y : side.x;
+    float2 q = abs(p) - b + radius;
+    return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
+}
+
+// 托盘: the light and shade of a tray's rim, and the shadow the tray throws, for a tray of any
+// outline. `rim` is a render of a round tray read off along its radii (design/desk-tools/
+// tray.py): across it is which way the rim faces, down it how far from the tray's outer edge,
+// from `reach.x` outside it to `reach.y` inside. `size` is the tray's, which lies `reach.x` in
+// from the edges of the view this is drawn in.
+[[ stitchable ]] half4 trayRim(float2 pos, half4 color, float2 size, float4 radii, float2 reach, texture2d<half> rim) {
+    constexpr sampler round(s_address::repeat, t_address::clamp_to_edge, filter::linear);
+    float2 b = size * 0.5;
+    float2 p = pos - reach.x - b;
+    float d = trayOutline(p, b, radii);
+    if (d > reach.x || d < -reach.y) return half4(0.0h);
+    // Which way the edge nearest to here faces.
+    float e = 0.75;
+    float2 n = float2(trayOutline(p + float2(e, 0.0), b, radii) - trayOutline(p - float2(e, 0.0), b, radii),
+                      trayOutline(p + float2(0.0, e), b, radii) - trayOutline(p - float2(0.0, e), b, radii));
+    float turn = atan2(n.y, n.x) / 6.2831853;
+    half4 c = rim.sample(round, float2(turn, (reach.x - d) / (reach.x + reach.y)));
+    // Dies away into the floor, so nothing shows where the reading ends.
+    float fade = smoothstep(-reach.y, -reach.y + 8.0, d);
+    return c * half(fade) * color.a;
+}
+
+// Where along a rendered side of `side` a point `x` along a side of `length` reads: the corners,
+// `corner` long, as they are, and what is between them over and over, every other time the
+// other way round, so that it meets itself and the far corner.
+static float feltAlong(float x, float length, float side, float corner) {
+    corner = min(corner, length * 0.5);
+    if (x < corner) return x;
+    if (x > length - corner) return side - (length - x);
+    float between = side - 2.0 * corner;
+    float run = length - 2.0 * corner;
+    // An odd number of times, to end the right way round.
+    float times = max(1.0, 2.0 * floor(run / between * 0.5 + 0.25) + 1.0);
+    float v = (x - corner) / run * times;
+    float k = floor(v);
+    float f = v - k;
+    if (fmod(k, 2.0) > 0.5) f = 1.0 - f;
+    return corner + f * between;
+}
+
+// The felt's edge, laid round a mat of any size: `edge` is a render of a square mat `shape.y`
+// a side with `shape.x` of desk around it (design/desk-tools/felt.py), its corners `shape.z`
+// long. `size` is the mat's, which lies `shape.x` in from the edges of the view this is drawn in.
+[[ stitchable ]] half4 feltEdge(float2 pos, half4 color, float2 size, float3 shape, texture2d<half> edge) {
+    constexpr sampler still(address::clamp_to_edge, filter::linear);
+    float2 p = pos - shape.x;
+    float2 q = float2(feltAlong(p.x, size.x, shape.y, shape.z), feltAlong(p.y, size.y, shape.y, shape.z));
+    return edge.sample(still, (q + shape.x) / (shape.y + 2.0 * shape.x)) * color.a;
+}
+
+// A grey picture in two colours: its darks `low`, its lights `high`. For a cloth woven of two
+// yarns, whose picture says which yarn is where.
+[[ stitchable ]] half4 duotone(float2 pos, half4 color, half4 low, half4 high) {
+    return half4(mix(low.rgb, high.rgb, color.r), 1.0h) * color.a;
+}
+
+// 特效：光影. The picture of the light on the screen (white where the sun falls), turned by
+// `move.x`, carried across and back as the sun goes over (`move.y`, a phase), and stirred as
+// leaves are in wind of strength `move.w` (`move.z`, a phase). `shape.x` is how large it is
+// drawn, `shape.y` how low the sun stands, which draws the shadows out, and `shape.z` is set for
+// a window, which has a wall round it: past the picture's edge all is shade, where leaves go on.
+// Where it is lit what is under it is multiplied by `lit`, the sun's colour; in the shade by
+// `shade`, the sky's.
+[[ stitchable ]] half4 deskLight(float2 pos, half4 color, float2 size, float4 move, float4 shape, half4 lit, half4 shade, texture2d<half> light) {
+    constexpr sampler wall(address::clamp_to_edge, filter::linear);
+    constexpr sampler leaves(address::mirrored_repeat, filter::linear);
+    float2 p = (pos - size * 0.5) / max(size.x, size.y);
+    float wind = move.w, t = move.z;
+    // The whole stand sways a little.
+    float turn = move.x + wind * 0.022 * sin(t * 0.31);
+    float c = cos(turn), s = sin(turn);
+    p = float2(c * p.x - s * p.y, s * p.x + c * p.y);
+    p.y /= 1.0 + 1.5 * shape.y;
+    // At its own size the picture is larger than the screen, to turn and move within it.
+    p /= 1.35 * shape.x;
+    p += float2(0.055 * sin(move.y), 0.02 * sin(move.y * 0.7 + 1.0));
+    // Each leaf by itself: gusts go across, and the leaves flutter in them.
+    float gust = 0.6 + 0.4 * sin(p.x * 5.0 + p.y * 3.0 - t * 0.45);
+    p += wind * gust * 0.0085 * float2(sin(p.y * 23.0 + t * 0.9) + 0.5 * sin(p.x * 47.0 + t * 1.7),
+                                       sin(p.x * 19.0 - t * 0.7) + 0.5 * sin(p.y * 41.0 - t * 1.4));
+    float2 uv = p + 0.5;
+    float g;
+    if (shape.z > 0.5) {
+        float2 past = max(-uv, uv - 1.0);
+        g = mix(float(light.sample(wall, uv).r), 0.62, smoothstep(-0.05, 0.0, max(past.x, past.y)));
+    } else {
+        g = float(light.sample(leaves, uv).r);
+    }
+    // How strong the light is: shape.w is 0…1 for the pass that lays the shade (multiplied on
+    // the desk), and -(1 + that) for the pass that lifts what the sun is on (dodged on it,
+    // which is the desk times more than one: a shade can only ever take light away).
+    bool lift = shape.w < 0.0;
+    float power = lift ? -shape.w - 1.0 : shape.w;
+    float sunlit = clamp((g - 0.62) / 0.38, 0.0, 1.0);
+    if (lift) {
+        float3 gain = 1.0 + 1.1 * power * sunlit * sunlit * float3(lit.rgb);
+        return half4(half3(1.0 - 1.0 / gain), 1.0h) * color.a;
+    }
+    float deep = max(1.0 - (1.0 - g) * (0.45 + 1.1 * power), 0.12);
+    float3 tint = mix(float3(shade.rgb), float3(lit.rgb), smoothstep(0.4, 1.0, g));
+    return half4(half3(deep * tint), 1.0h) * color.a;
+}
+
 [[ stitchable ]] half4 feltWool(float2 pos, half4 color, float2 size, half4 felt) {
     return wool(pos, color, size, felt);
 }

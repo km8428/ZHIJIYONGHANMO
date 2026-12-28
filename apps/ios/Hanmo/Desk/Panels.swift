@@ -16,6 +16,34 @@ private struct PanelSection<Content: View>: View {
     }
 }
 
+/// The half of a swatch below its diagonal, from the lower left corner to the upper right.
+private struct LowerHalf: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.closeSubpath()
+        }
+    }
+}
+
+/// The swatch of a choice that follows light and dark mode: what it is in each, either side of
+/// the diagonal. Any other choice is `plain`.
+private struct ModeSwatch<Swatch: View>: View {
+    let follows: Bool
+    @ViewBuilder let swatch: (_ dark: Bool) -> Swatch
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if follows {
+            swatch(false).overlay { swatch(true).clipShape(LowerHalf()) }
+        } else {
+            swatch(scheme == .dark)
+        }
+    }
+}
+
 private struct ChoiceChip: View {
     let title: LocalizedStringKey
     let selected: Bool
@@ -86,13 +114,185 @@ struct EraserPanel: View {
 // MARK: - 特效
 
 /// 特效: things that happen on the sheet without being part of the work. For now, snow.
+/// A slider of the panels' own: its name and its reading above a broad track, which may be
+/// painted with what it sets (色温: the colours of the light from one end to the other).
+struct PanelSlider: View {
+    let title: LocalizedStringKey
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var reading: String?
+    /// Symbols at the track's two ends, for what less and more of it is.
+    var low: String?
+    var high: String?
+    /// What the track is painted with from end to end, in place of a fill up to the value.
+    var colours: [Color]?
+    /// Where the fill starts from: the middle, for a value that goes either way.
+    var origin: Double?
+    /// When the finger lets go.
+    var ended: () -> Void = {}
+
+    private static let knob: CGFloat = 26
+    /// Where the value was (0…1) when the finger took the knob.
+    @State private var held: Double?
+    private var part: Double { (min(max(value, range.lowerBound), range.upperBound) - range.lowerBound) / (range.upperBound - range.lowerBound) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.system(size: 13))
+                Spacer()
+                if let reading {
+                    Text(verbatim: reading).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            GeometryReader { geo in
+                let run = max(1, geo.size.width - Self.knob - 4)
+                let x = 2 + Self.knob / 2 + run * part
+                let from = 2 + Self.knob / 2 + run * ((origin ?? range.lowerBound) - range.lowerBound) / (range.upperBound - range.lowerBound)
+                ZStack(alignment: .leading) {
+                    if let colours {
+                        Capsule().fill(LinearGradient(colors: colours, startPoint: .leading, endPoint: .trailing))
+                        Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
+                    } else {
+                        Capsule().fill(.primary.opacity(0.1))
+                        // Filled from where it starts to where it is, and on round the knob: its end
+                        // is a ring about the knob, not an edge that shows from behind it.
+                        let round = Self.knob / 2 + 2
+                        Capsule()
+                            .fill(.primary.opacity(0.55))
+                            .frame(width: abs(x - from) + (origin == nil ? x - abs(x - from) + round : 2 * round))
+                            .offset(x: origin == nil ? 0 : min(x, from) - round)
+                        HStack {
+                            // The near end is under the fill, unless the fill starts from the middle.
+                            if let low { Image(systemName: low).foregroundStyle(origin == nil ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.secondary)) }
+                            Spacer()
+                            if let high { Image(systemName: high) }
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                    }
+                    Circle()
+                        .fill(.white)
+                        .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+                        .overlay { Circle().strokeBorder(.black.opacity(0.12), lineWidth: 0.5) }
+                        .frame(width: Self.knob, height: Self.knob)
+                        // Taken by the knob alone, a finger's width of it: anywhere else on the
+                        // track a drag is the panel's to scroll with.
+                        .padding(.horizontal, 10)
+                        .contentShape(Rectangle())
+                        // Measured against the screen, not the knob: the knob moves under the
+                        // finger, and a drag measured by what moves chases itself back and forth.
+                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                            .onChanged { drag in
+                                let began = held ?? part
+                                held = began
+                                let to = min(1, max(0, began + drag.translation.width / run))
+                                value = range.lowerBound + to * (range.upperBound - range.lowerBound)
+                            }
+                            .onEnded { _ in
+                                held = nil
+                                ended()
+                            })
+                        .offset(x: x - Self.knob / 2 - 10)
+                }
+                .contentShape(Rectangle())
+                // A tap on the track sends the knob there.
+                .onTapGesture { at in
+                    let to = min(1, max(0, (at.x - 2 - Self.knob / 2) / run))
+                    value = range.lowerBound + to * (range.upperBound - range.lowerBound)
+                    ended()
+                }
+            }
+            .frame(height: Self.knob + 4)
+            .accessibilityElement()
+            .accessibilityLabel(title)
+            .accessibilityValue(Text(verbatim: reading ?? "\(Int((part * 100).rounded()))%"))
+            .accessibilityAdjustableAction { way in
+                let step = (range.upperBound - range.lowerBound) / 20
+                value = min(range.upperBound, max(range.lowerBound, value + (way == .increment ? step : -step)))
+                ended()
+            }
+        }
+    }
+}
+
+/// What 光影 looks like, small: the shadow of `style` across a sheet on a desk.
+struct LightThumb: View {
+    let style: String
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.78, green: 0.74, blue: 0.68)
+            RoundedRectangle(cornerRadius: 2)
+                .fill(Color(red: 0.97, green: 0.96, blue: 0.93))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+            if let picture = UIImage(named: "Light-\(style)") {
+                Color.clear.overlay { Image(uiImage: picture).resizable().scaledToFill() }
+                    .blendMode(.multiply)
+            }
+        }
+        .compositingGroup()
+        .clipped()
+    }
+}
+
+/// What 下雪 looks like, small: a stroke on red paper with snow lying on it and more coming down.
+struct SnowThumb: View {
+    private static let flakes: [(x: Double, y: Double, r: Double)] = [
+        (0.1, 0.16, 1.6), (0.24, 0.34, 1.1), (0.36, 0.1, 1.9), (0.5, 0.26, 1.2), (0.63, 0.14, 1.5), (0.78, 0.3, 1.9),
+        (0.9, 0.12, 1.2), (0.16, 0.72, 1.3), (0.44, 0.86, 1.7), (0.7, 0.8, 1.1), (0.88, 0.66, 1.6), (0.3, 0.6, 1.0),
+    ]
+
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.72, green: 0.13, blue: 0.1)))
+            let stroke = CGRect(x: w * 0.2, y: h * 0.48, width: w * 0.6, height: h * 0.2)
+            context.fill(Path(roundedRect: stroke, cornerRadius: stroke.height / 2), with: .color(.black.opacity(0.9)))
+            // The snow lies along the top of the stroke, heaped a little in the middle.
+            var snow = Path()
+            snow.move(to: CGPoint(x: stroke.minX + 3, y: stroke.minY + stroke.height * 0.34))
+            snow.addQuadCurve(to: CGPoint(x: stroke.maxX - 3, y: stroke.minY + stroke.height * 0.34),
+                              control: CGPoint(x: stroke.midX, y: stroke.minY - stroke.height * 0.62))
+            snow.addQuadCurve(to: CGPoint(x: stroke.minX + 3, y: stroke.minY + stroke.height * 0.34),
+                              control: CGPoint(x: stroke.midX, y: stroke.minY + stroke.height * 0.2))
+            context.fill(snow, with: .color(.white))
+            for flake in Self.flakes {
+                let at = CGRect(x: w * flake.x - flake.r, y: h * flake.y - flake.r, width: flake.r * 2, height: flake.r * 2)
+                context.fill(Path(ellipseIn: at), with: .color(.white.opacity(0.9)))
+            }
+        }
+    }
+}
+
+/// 特效: what there is, each with a picture of what it does and whether it is on; under them,
+/// the settings of the one chosen.
 struct EffectsPanel: View {
     @ObservedObject var session: DeskSession
     /// The work's snow, nil when it does not snow on it.
     @Binding var snow: SnowEffect?
+    /// 光影: the light across the desk. The desk's, not the work's.
+    @AppStorage("deskLight") private var light = ""
+    @AppStorage(DeskLight.Keys.last) private var lastLight = "window"
+    @AppStorage(DeskLight.Keys.warmth) private var warmth = DeskLight.daylight
+    @AppStorage(DeskLight.Keys.angle) private var angle = 0.0
+    @AppStorage(DeskLight.Keys.speed) private var speed = 0.3
+    @AppStorage(DeskLight.Keys.wind) private var wind = 0.35
+    @AppStorage(DeskLight.Keys.size) private var lightSize = 1.0
+    @AppStorage(DeskLight.Keys.slant) private var slant = 0.0
+    @AppStorage(DeskLight.Keys.power) private var power = 0.5
+
+    private enum Effect: Hashable { case snow, light }
+    /// The one whose settings are shown.
+    @State private var shown: Effect?
 
     private var snowing: Binding<Bool> {
         Binding(get: { snow != nil }, set: { snow = $0 ? SnowEffect(size: session.snowSize) : nil })
+    }
+    private var lit: Binding<Bool> {
+        Binding(get: { !light.isEmpty }, set: { light = $0 ? lastLight : "" })
     }
 
     /// Shows a size on the sheet without it being the work's yet.
@@ -108,40 +308,143 @@ struct EffectsPanel: View {
         })
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            PanelSection(title: "特效") {
-                Toggle(isOn: snowing) {
-                    Label("下雪", systemImage: "snowflake")
-                        .font(.system(size: 15))
-                }
-                Text("雪从纸的上方落下，积在笔画上。擦掉笔画，上面的雪也会掉下去。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if snow != nil {
-                PanelSection(title: "雪的大小") {
-                    HStack(spacing: 12) {
-                        Text("小").font(.system(size: 13, design: .serif))
-                        Slider(value: size, in: 0...1) { editing in
-                            guard !editing, let dragged else { return }
-                            snow?.size = dragged
-                            session.snowSize = dragged
-                            self.dragged = nil
-                        }
-                        Text("大").font(.system(size: 13, design: .serif))
+    private static let warmColours: [Color] = stride(from: DeskLight.warmths.lowerBound, through: DeskLight.warmths.upperBound, by: 470).map {
+        let c = DeskLight.colour(kelvin: $0)
+        return Color(red: c.r, green: c.g, blue: c.b)
+    }
+
+    private func card<Picture: View>(_ effect: Effect, _ name: LocalizedStringKey, on: Bool, @ViewBuilder picture: () -> Picture) -> some View {
+        let chosen = (shown ?? .snow) == effect
+        return Button { shown = effect } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                picture()
+                    .frame(height: 62)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.14)), lineWidth: chosen ? 2 : 0.5)
                     }
-                    Text("雪越大，雪花越大，笔画上能积起来的雪也越厚。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(name)
+                    .font(.system(size: 13, weight: chosen ? .semibold : .regular, design: .serif))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            // Whether it is on, to be seen without opening it.
+            .overlay(alignment: .topTrailing) {
+                Text(on ? "开" : "关")
+                    .font(.system(size: 10, weight: .semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .foregroundStyle(on ? .black : .white.opacity(0.85))
+                    .background(on ? AnyShapeStyle(.white) : AnyShapeStyle(.black.opacity(0.4)), in: Capsule())
+                    .padding(5)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private func heading(_ name: LocalizedStringKey, _ about: LocalizedStringKey, on: Binding<Bool>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: on) {
+                Text(name).font(.system(size: 16, weight: .semibold, design: .serif))
+            }
+            Text(about)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var snowSettings: some View {
+        heading("下雪", "雪从纸的上方落下，积在笔画上。擦掉笔画，上面的雪也会掉下去。", on: snowing)
+        if snow != nil {
+            PanelSlider(title: "雪的大小", value: size, range: 0...1, low: "snowflake", high: "cloud.snow.fill") {
+                guard let dragged else { return }
+                snow?.size = dragged
+                session.snowSize = dragged
+                self.dragged = nil
             }
         }
-        .padding(20)
-        .frame(width: 340)
+    }
+
+    @ViewBuilder
+    private var lightSettings: some View {
+        heading("光影", "阳光透过窗子或枝叶落在书案上。只是书案上的光，不会留在作品里。", on: lit)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3), spacing: 10) {
+            ForEach(DeskLight.styles) { style in
+                let chosen = light == style.id
+                Button {
+                    light = style.id
+                    lastLight = style.id
+                } label: {
+                    VStack(spacing: 4) {
+                        LightThumb(style: style.id)
+                            .frame(height: 50)
+                            .frame(maxWidth: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.14)), lineWidth: chosen ? 2 : 0.5)
+                            }
+                        Text(style.name)
+                            .font(.system(size: 11, weight: chosen ? .semibold : .regular, design: .serif))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        if !light.isEmpty {
+            PanelSlider(title: "光照强度", value: $power, range: 0...1, reading: "\(Int((power * 100).rounded()))%",
+                        low: "sun.min", high: "sun.max.fill")
+            PanelSlider(title: "色温", value: $warmth, range: DeskLight.warmths,
+                        reading: "\(Int((warmth / 100).rounded()) * 100)K", colours: Self.warmColours)
+            PanelSlider(title: "尺寸", value: $lightSize, range: DeskLight.sizes, reading: String(format: "%.1f×", lightSize),
+                        low: "minus.magnifyingglass", high: "plus.magnifyingglass")
+            PanelSlider(title: "角度", value: $angle, range: DeskLight.angles, reading: "\(Int(angle.rounded()))°",
+                        low: "rotate.left", high: "rotate.right", origin: 0)
+            if DeskLight.isWindow(light) {
+                PanelSlider(title: "影长", value: $slant, range: 0...1, low: "sun.max", high: "sun.horizon")
+                PanelSlider(title: "移动速度", value: $speed, range: 0...1, low: "pause", high: "forward")
+            } else {
+                PanelSlider(title: "风速", value: $wind, range: 0...1, low: "pause", high: "wind")
+            }
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PanelSection(title: "特效") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3), spacing: 12) {
+                        card(.snow, "下雪", on: snow != nil) { SnowThumb() }
+                        card(.light, "光影", on: !light.isEmpty) { LightThumb(style: light.isEmpty ? lastLight : light) }
+                    }
+                }
+                Rectangle().fill(.primary.opacity(0.1)).frame(height: 0.5)
+                VStack(alignment: .leading, spacing: 14) {
+                    if (shown ?? .snow) == .snow { snowSettings } else { lightSettings }
+                }
+            }
+            .padding(20)
+        }
+        // A popover is as large as this would be; a sheet from the bottom is as wide as the screen.
+        .frame(idealWidth: 340, maxWidth: Device.isPhone ? .infinity : 340)
+        .frame(idealHeight: 580)
         .animation(.easeOut(duration: 0.2), value: snow != nil)
+        .animation(.easeOut(duration: 0.2), value: light)
+        .animation(.easeOut(duration: 0.2), value: shown)
+        .onAppear {
+            // It opens on what is on: the light, if only the light is.
+            if shown == nil { shown = snow == nil && !light.isEmpty ? .light : .snow }
+        }
     }
 }
 
@@ -502,22 +805,73 @@ struct InkPanel: View {
 
 struct DeskPanel: View {
     @AppStorage("deskMaterial") private var materialID = DeskMaterial.automaticID
+    @AppStorage("feltColor") private var feltID = FeltColor.automaticID
+    @AppStorage("trayMaterial") private var trayID = TrayMaterial.automaticID
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             PanelSection(title: "桌面") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4), spacing: 10) {
                     ForEach(DeskMaterial.presets) { material in
                         let selected = material.id == materialID
                         Button {
                             materialID = material.id
                         } label: {
                             VStack(spacing: 5) {
-                                WoodSurface(material: DeskMaterial.find(material.id, dark: scheme == .dark))
-                                    .frame(height: 62)
+                                ModeSwatch(follows: DeskMaterial.follows(material.id)) { WoodSurface(material: DeskMaterial.find(material.id, dark: $0)) }
+                                    .frame(height: 44)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1))
-                                Text(material.localizedName).font(.system(size: 12, weight: selected ? .semibold : .regular, design: .serif))
+                                Text(material.localizedName).font(.system(size: 11, weight: selected ? .semibold : .regular, design: .serif))
+                                    // One line, smaller where the name is long: on two it pushed its swatch out of the row.
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            PanelSection(title: "毛毡") {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], alignment: .leading, spacing: 4) {
+                    ForEach(FeltColor.presets) { preset in
+                        let felt = FeltColor.find(preset.id, dark: scheme == .dark)
+                        let selected = felt.id == feltID
+                        Button {
+                            feltID = felt.id
+                        } label: {
+                            ModeSwatch(follows: preset.id == FeltColor.automaticID) { FeltFill(color: FeltColor.find(preset.id, dark: $0).rgb) }
+                                .frame(width: 36, height: 36)
+                                .clipShape(RoundedRectangle(cornerRadius: 5))
+                                .shadow(color: .black.opacity(0.35), radius: 1.5, x: 1, y: 2)
+                                .padding(3)
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2))
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(verbatim: felt.name))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+            }
+            PanelSection(title: "托盘") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3), spacing: 12) {
+                    ForEach(TrayMaterial.presets) { preset in
+                        let tray = TrayMaterial.find(preset.id, dark: scheme == .dark)
+                        let selected = tray.id == trayID
+                        Button {
+                            trayID = tray.id
+                        } label: {
+                            VStack(spacing: 5) {
+                                ModeSwatch(follows: preset.id == TrayMaterial.automaticID) { WoodSurface(material: TrayMaterial.find(preset.id, dark: $0).wood) }
+                                    .frame(height: 44)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1))
+                                Text(localized(tray.name)).font(.system(size: 12, weight: selected ? .semibold : .regular, design: .serif))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
                             }
                             .contentShape(Rectangle())
                         }

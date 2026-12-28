@@ -13,38 +13,9 @@ extension View {
         }
     }
 
-    /// The dock's surface: a tinted glass, light on a light desk and a lifted charcoal on a dark
-    /// one, so a zoomed sheet passing under it still shows through, softly.
-    @ViewBuilder
-    func deskClearGlass<S: Shape>(in shape: S, light: Bool) -> some View {
-        if Perf.noGlass {
-            // Nothing blurs what is under it here, so it stays almost opaque.
-            background(DockTint.color(light: light).opacity(0.94), in: shape)
-        } else if #available(iOS 26, *) {
-            background(DockTint.color(light: light).opacity(DockTint.opacity(light: light)), in: shape)
-                .glassEffect(.regular, in: shape)
-        } else {
-            background(DockTint.color(light: light).opacity(DockTint.opacity(light: light)), in: shape)
-                .background(.ultraThinMaterial, in: shape)
-        }
-    }
-
-    /// The dock's outline, clip, hit shape and glass: corners of `radii`, or `fallback` until
-    /// the screen's own corners are known.
-    func dockSurface(radii: RectangleCornerRadii?, fallback: CGFloat, light: Bool) -> some View {
-        let shape = UnevenRoundedRectangle(
-            cornerRadii: radii ?? RectangleCornerRadii(topLeading: fallback, bottomLeading: fallback,
-                                                       bottomTrailing: fallback, topTrailing: fallback),
-            style: .continuous)
-        return clipShape(shape)
-            // Nothing cut off at the dock's edge takes a touch: past it are the bar's buttons.
-            .contentShape(shape)
-            .deskClearGlass(in: shape, light: light)
-    }
-
     /// Popovers are glass by default where the system has it.
-    func panelBackground(scrolls: Bool = false) -> some View {
-        panelMaterial().phonePanel(scrolls: scrolls)
+    func panelBackground(scrolls: Bool = false, tall: Bool = false) -> some View {
+        panelMaterial().phonePanel(scrolls: scrolls, tall: tall)
     }
 
     @ViewBuilder
@@ -58,16 +29,6 @@ extension View {
             self
         }
     }
-}
-
-/// The dock's tint: white on a light desk; on a dark one a charcoal a shade above the default
-/// desk's, so the dock sits on it without a hard edge.
-enum DockTint {
-    static func color(light: Bool) -> Color {
-        light ? Color(white: 1) : Color(red: 0.165, green: 0.167, blue: 0.175)
-    }
-
-    static func opacity(light: Bool) -> Double { light ? 0.55 : 0.6 }
 }
 
 /// The radius of each of the window's four corners, and its size: a screen's corners need not
@@ -153,5 +114,248 @@ enum DisplayCorner {
         guard screen.responds(to: NSSelectorFromString(key)),
               let value = screen.value(forKey: key) as? CGFloat, value > 0 else { return nil }
         return value
+    }
+}
+
+// MARK: - 实物
+// The desk's own things are made of wood, brass, felt and paper, not glass.
+
+/// 描金: the gold that lettering cut into dark wood is filled with.
+enum Gilt {
+    static let color = Color(red: 0.89, green: 0.78, blue: 0.52)
+    /// The cut's own shadow, under the gold.
+    static let cut = Color.black.opacity(0.85)
+    /// Dark lettering cut into brass.
+    static let onBrass = Color(red: 0.24, green: 0.165, blue: 0.05)
+    static let brass = RadialGradient(colors: [Color(red: 0.96, green: 0.89, blue: 0.65), Color(red: 0.79, green: 0.62, blue: 0.29),
+                                               Color(red: 0.54, green: 0.39, blue: 0.14)],
+                                      center: UnitPoint(x: 0.34, y: 0.28), startRadius: 0, endRadius: 26)
+}
+
+/// What the tray the tools lie in is made of.
+struct TrayMaterial: Identifiable, Hashable {
+    var id: String
+    var name: String
+    /// What it is made of, as a picture laid in tiles.
+    var wood: DeskMaterial
+    /// How much darker the tray's floor lies than its rim.
+    var dim: Double
+    /// Brushed metal, not wood: what lies on it is plain, not gilt and brass.
+    var metal = false
+    /// Dark enough for light lettering.
+    var dark = true
+
+    /// Follows the system appearance: silver by day, graphite by night.
+    static let automaticID = "auto"
+    private static let silver = TrayMaterial(
+        id: "silver", name: "银色",
+        wood: DeskMaterial(id: "tray-silver", name: "银色", kind: 0, dark: RGB(0.78, 0.79, 0.80), light: RGB(0.82, 0.83, 0.84), picture: "Tray-silver"),
+        dim: 0.12, metal: true, dark: false)
+    private static let graphite = TrayMaterial(
+        id: "graphite", name: "深空灰",
+        wood: DeskMaterial(id: "tray-graphite", name: "深空灰", kind: 0, dark: RGB(0.19, 0.195, 0.205), light: RGB(0.22, 0.225, 0.24), picture: "Tray-graphite"),
+        dim: 0.3, metal: true)
+
+    static let presets: [TrayMaterial] = [
+        TrayMaterial(id: automaticID, name: "自动", wood: silver.wood, dim: silver.dim, metal: true, dark: false),
+        silver,
+        graphite,
+        TrayMaterial(id: "rosewood", name: "紫檀",
+                     wood: DeskMaterial(id: "tray-rosewood", name: "紫檀", kind: 0, dark: RGB(0.165, 0.050, 0.040), light: RGB(0.400, 0.150, 0.095),
+                                        plank: 4000, rings: 8, sheen: 0.7, knots: 0, picture: "Desk-rosewood"), dim: 0.36),
+        TrayMaterial(id: "elm", name: "老榆木",
+                     wood: DeskMaterial(id: "tray-elm", name: "老榆木", kind: 0, dark: RGB(0.300, 0.205, 0.120), light: RGB(0.560, 0.420, 0.270),
+                                        plank: 4000, rings: 3.6, sheen: 0.3, knots: 0, picture: "Desk-elm"), dim: 0.58),
+        TrayMaterial(id: "ebony", name: "乌木",
+                     wood: DeskMaterial(id: "tray-ebony", name: "乌木", kind: 0, dark: RGB(0.036, 0.032, 0.030), light: RGB(0.150, 0.128, 0.110),
+                                        plank: 4000, rings: 7.5, sheen: 0.9, knots: 0, picture: "Desk-ebony"), dim: 0.3),
+    ]
+
+    static func find(_ id: String, dark: Bool) -> TrayMaterial {
+        if id == automaticID {
+            var tray = dark ? graphite : silver
+            tray.id = automaticID
+            tray.name = "自动"
+            return tray
+        }
+        return presets.first { $0.id == id } ?? find(automaticID, dark: dark)
+    }
+
+    var lettering: TrayLettering {
+        if !metal { return .gilt }
+        return dark ? TrayLettering(color: .white.opacity(0.72), bright: .white, cut: .black.opacity(0.55), plain: true,
+                                    slot: Color(white: 0.1))
+                    : TrayLettering(color: Color(white: 0.12).opacity(0.88), bright: .black, cut: .white.opacity(0.7), plain: true,
+                                    slot: Color(white: 0.95))
+    }
+}
+
+/// How what lies on the tray is lettered and trimmed, which goes by what the tray is made of.
+struct TrayLettering {
+    /// Lettering, and what is chosen among it.
+    var color: Color
+    var bright: Color
+    /// The edge of the cut the lettering lies in, a point below it.
+    var cut: Color
+    /// A metal tray: plain trim (glass buttons, a bare slot), where wood has brass and bone.
+    var plain: Bool
+    /// The bed of a gauge let into the tray.
+    var slot: Color
+
+    /// Cut into wood and filled with gold.
+    static let gilt = TrayLettering(color: Gilt.color, bright: Color(red: 1, green: 0.95, blue: 0.8), cut: Gilt.cut, plain: false,
+                                    slot: Color(red: 0.91, green: 0.885, blue: 0.81))
+}
+
+private struct TrayLetteringKey: EnvironmentKey {
+    static let defaultValue = TrayLettering.gilt
+}
+
+extension EnvironmentValues {
+    var trayLettering: TrayLettering {
+        get { self[TrayLetteringKey.self] }
+        set { self[TrayLetteringKey.self] = newValue }
+    }
+}
+
+/// The tray the user has chosen, resolved for the system's appearance. For use outside the tray:
+/// what lies in it has the tray's own appearance for its colour scheme, and reads
+/// `\.trayLettering`.
+@propertyWrapper
+struct CurrentTray: DynamicProperty {
+    @AppStorage("trayMaterial") private var id = TrayMaterial.automaticID
+    @Environment(\.colorScheme) private var scheme
+
+    var wrappedValue: TrayMaterial { TrayMaterial.find(id, dark: scheme == .dark) }
+}
+
+/// A tray's outline: `radii` at its corners, `inset` in from its edges.
+struct TrayShape: Shape {
+    var radii: RectangleCornerRadii
+    var inset: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let r = RectangleCornerRadii(topLeading: max(3, radii.topLeading - inset), bottomLeading: max(3, radii.bottomLeading - inset),
+                                     bottomTrailing: max(3, radii.bottomTrailing - inset), topTrailing: max(3, radii.topTrailing - inset))
+        let box = CGRect(x: rect.minX + inset, y: rect.minY + inset,
+                         width: max(1, rect.width - 2 * inset), height: max(1, rect.height - 2 * inset))
+        return UnevenRoundedRectangle(cornerRadii: r, style: .circular).path(in: box)
+    }
+}
+
+/// 托盘: a tray, a rim around a floor let down into it. Its outline is not fixed: where it lies
+/// against the screen's edge it follows the screen, corners and all. Its light and shade are a
+/// render of a tray's rim (design/desk-tools/tray.py) laid along that outline, over whatever
+/// the tray is made of.
+struct TraySurface: View {
+    var tray: TrayMaterial
+    /// Its corners, and how far past the view it reaches on each side to meet the screen's edge.
+    var radii: RectangleCornerRadii
+    var reach: EdgeInsets
+    /// As the rim was rendered: how wide it is, and how far outside the tray's edge and inside
+    /// it the render reads (`MARGIN` and `INNER` in tray.py).
+    static let rim: CGFloat = 9
+    private static let margin: CGFloat = 40
+    private static let inner: CGFloat = 40
+    /// The radius of a corner that is the tray's own, away from the screen's edge.
+    static let radius: CGFloat = 22
+    private static let cap: CGFloat = 119
+
+    private func stretched(_ name: String) -> some View {
+        Image(name).resizable(capInsets: EdgeInsets(top: Self.cap, leading: Self.cap, bottom: Self.cap, trailing: Self.cap),
+                              resizingMode: .stretch)
+    }
+
+    var body: some View {
+        let outline = UnevenRoundedRectangle(cornerRadii: radii, style: .circular)
+        ZStack {
+            ZStack {
+                WoodSurface(material: tray.wood)
+                // The floor lies lower than the rim, out of the light.
+                TrayShape(radii: radii, inset: Self.rim).fill(Color.black.opacity(tray.dim * 0.4))
+            }
+            .clipShape(outline)
+            if #available(iOS 17, *), Compat.shaderEffects {
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(.black)
+                        .colorEffect(ShaderLibrary.trayRim(
+                            .float2(geo.size.width - 2 * Self.margin, geo.size.height - 2 * Self.margin),
+                            .float4(radii.topLeading, radii.topTrailing, radii.bottomTrailing, radii.bottomLeading),
+                            .float2(Self.margin, Self.inner), .image(Image("Tray-rim"))))
+                }
+                .padding(-Self.margin)
+            } else {
+                // Without shaders: the same render as a picture with corners of its own.
+                stretched("Tray-shade").padding(-Self.margin)
+            }
+        }
+        .padding(EdgeInsets(top: -reach.top, leading: -reach.leading, bottom: -reach.bottom, trailing: -reach.trailing))
+        .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    /// The tray the tools lie in: what it is made of behind, and what lies in it kept within its
+    /// rim. `reach` is how far the view is kept from the screen's edge on each side the tray lies
+    /// against: the tray runs on to that edge, and its outline there is the screen's own, its
+    /// corners `screen`'s. Its other sides and corners are its own.
+    func traySurface(reach: EdgeInsets, against edges: Edge.Set, screen: ScreenCorners?) -> some View {
+        modifier(TrayModifier(reach: reach, edges: edges, screen: screen))
+    }
+}
+
+private struct TrayModifier: ViewModifier {
+    @CurrentTray private var tray
+    var reach: EdgeInsets
+    var edges: Edge.Set
+    var screen: ScreenCorners?
+
+    /// A corner between two sides that lie against the screen is the screen's corner; any other
+    /// is the tray's own.
+    private var radii: RectangleCornerRadii {
+        func corner(_ a: Edge.Set, _ b: Edge.Set, _ screen: CGFloat?) -> CGFloat {
+            edges.contains(a) && edges.contains(b) ? max(TraySurface.radius, screen ?? TraySurface.radius) : TraySurface.radius
+        }
+        return RectangleCornerRadii(topLeading: corner(.top, .leading, screen?.topLeft),
+                                    bottomLeading: corner(.bottom, .leading, screen?.bottomLeft),
+                                    bottomTrailing: corner(.bottom, .trailing, screen?.bottomRight),
+                                    topTrailing: corner(.top, .trailing, screen?.topRight))
+    }
+
+    /// The tray does not quite reach the screen's edge: a hairline of the desk shows round it,
+    /// a pixel and no more, that sets its rounded outer edge off from the screen's.
+    private static let gap: CGFloat = 1 / 3
+
+    private var inset: EdgeInsets {
+        func side(_ edge: Edge.Set, _ value: CGFloat) -> CGFloat { edges.contains(edge) ? value - Self.gap : value }
+        return EdgeInsets(top: side(.top, reach.top), leading: side(.leading, reach.leading),
+                          bottom: side(.bottom, reach.bottom), trailing: side(.trailing, reach.trailing))
+    }
+
+    func body(content: Content) -> some View {
+        let r = radii
+        let reach = inset
+        content
+            .clipShape(TrayWell(radii: r, reach: reach, inset: TraySurface.rim))
+            // Nothing cut off at the tray's edge takes a touch: past it are the bar's buttons.
+            .contentShape(TrayWell(radii: r, reach: reach, inset: 0))
+            .background { TraySurface(tray: tray, radii: r, reach: reach) }
+            .environment(\.trayLettering, tray.lettering)
+            .environment(\.colorScheme, tray.dark ? .dark : .light)
+    }
+}
+
+/// The inside of a tray that reaches `reach` past the view: its outline, `inset` in.
+struct TrayWell: Shape {
+    var radii: RectangleCornerRadii
+    var reach: EdgeInsets
+    var inset: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let whole = CGRect(x: rect.minX - reach.leading, y: rect.minY - reach.top,
+                           width: rect.width + reach.leading + reach.trailing, height: rect.height + reach.top + reach.bottom)
+        // What lies in the tray ends at its well: nothing runs over the rim.
+        return TrayShape(radii: radii, inset: inset).path(in: whole)
     }
 }
