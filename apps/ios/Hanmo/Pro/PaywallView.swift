@@ -34,6 +34,9 @@ struct PaywallView: View {
         ("seal", "刻自己的印章", "打上名号或闲章，朱文白文、方印长印"),
     ]
 
+    /// The system has been asked whether Pro was bought already, as after a reinstall. Until
+    /// then nothing is offered for sale.
+    @State private var checked = false
     /// How wide the page is, as a step on the way in.
     @State private var width: CGFloat = 0
     /// The widest a single column of it is, and the least width that takes two.
@@ -76,6 +79,15 @@ struct PaywallView: View {
         .padding(.top, 18)
         .padding(.bottom, 22)
         .task { await pro.loadProduct() }
+        .task {
+            await pro.refresh()
+            checked = true
+        }
+        // An answer that does not come must not keep anyone from buying.
+        .task {
+            try? await Task.sleep(for: .seconds(3))
+            checked = true
+        }
         .onAppear {
             pro.problem = nil
             // Whatever comes of it, this is not the visit to ask for a rating in.
@@ -189,7 +201,7 @@ struct PaywallView: View {
                     .font(.system(size: 17, weight: .semibold, design: .serif))
                     .frame(maxWidth: .infinity, minHeight: 52)
             } else {
-                if let product = pro.product {
+                if let product = pro.product, checked {
                     // The price, as the App Store gives it for this storefront, is always
                     // on the page before anything can be bought.
                     VStack(spacing: 2) {

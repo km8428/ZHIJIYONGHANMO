@@ -57,7 +57,13 @@ final class ProStore: ObservableObject {
         // Purchases made elsewhere, refunds, and ones that finish after the app was left.
         updates = Task { [weak self] in
             for await result in Transaction.updates {
-                if case .verified(let transaction) = result { await transaction.finish() }
+                if case .verified(let transaction) = result {
+                    // Taken at its word: what the system keeps can lag behind a refund.
+                    if transaction.productID == Self.productID, transaction.revocationDate != nil {
+                        self?.set(false)
+                    }
+                    await transaction.finish()
+                }
                 await self?.refresh()
             }
         }
@@ -74,16 +80,22 @@ final class ProStore: ObservableObject {
 
     /// Asks the system what has been bought. It answers from what it keeps on the device, so
     /// this works offline too.
+    ///
+    /// It can also come back with nothing for someone who has paid. That is no answer, not a
+    /// no: Pro is only taken away on word that the purchase was refunded or revoked.
     func refresh() async {
         guard Self.forced == nil else { return }
-        var owned = false
         for await result in Transaction.currentEntitlements {
             if case .verified(let transaction) = result,
                transaction.productID == Self.productID, transaction.revocationDate == nil {
-                owned = true
+                set(true)
+                return
             }
         }
-        set(owned)
+        if case .verified(let last)? = await Transaction.latest(for: Self.productID),
+           last.revocationDate != nil {
+            set(false)
+        }
     }
 
     private func set(_ owned: Bool) {
