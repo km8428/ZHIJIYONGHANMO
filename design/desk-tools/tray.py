@@ -2,9 +2,8 @@
 
 The tray is rendered grey, under the lights the brushes are rendered under, and what comes of it
 is not a picture of a tray but its light and shade: `Tray-shade` darkens and lightens whatever
-wood the app lays under it, and carries the shadow the tray throws on the desk; `Tray-mask` is
-the tray's outline, to cut the wood to. Both stretch from their middles (nine-slice), so one
-render serves a tray of any size.
+wood the app lays under it, and carries the shadow the tray throws on the desk. It stretches
+from its middle (nine-slice), so one render serves a tray of any size.
 """
 
 from pathlib import Path
@@ -207,7 +206,6 @@ def main():
     scene, tray, desk = build()
     picture, inside = shade(scene, desk, "tray")
     save(picture, "Tray-shade")
-    save(np.concatenate([np.ones_like(picture[..., :3]), inside], axis=2), "Tray-mask")
 
     # The rim's light by itself, for a tray of any outline: a round tray is rendered, whose rim
     # faces every way, and read off along its radii. Across the picture is which way the rim

@@ -191,7 +191,8 @@ static half4 wool(float2 pos, half4 color, float2 size, half4 felt) {
 // bottom right, bottom left.
 static float trayOutline(float2 p, float2 b, float4 r) {
     float2 side = p.x > 0.0 ? r.yz : r.xw;      // this side's top and bottom corners
-    float radius = p.y > 0.0 ? side.y : side.x;
+    // No rounder than the box is small: past that the two halves would not meet.
+    float radius = min(p.y > 0.0 ? side.y : side.x, min(b.x, b.y));
     float2 q = abs(p) - b + radius;
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
 }
@@ -259,13 +260,23 @@ static float feltAlong(float x, float length, float side, float corner) {
 // a window, which has a wall round it: past the picture's edge all is shade, where leaves go on.
 // Where it is lit what is under it is multiplied by `lit`, the sun's colour; in the shade by
 // `shade`, the sky's.
-[[ stitchable ]] half4 deskLight(float2 pos, half4 color, float2 size, float4 move, float4 shape, half4 lit, half4 shade, texture2d<half> light) {
+// `loop`, when not 0, is for a clip that plays round and round: `move.z` is then how far
+// through the clip it is (0…1) and `loop` how far the wind's phase would run in the whole of it.
+
+// The phase of a sway that goes `rate` times as fast as the wind: as it is, or in a clip the
+// nearest that brings it round a whole number of times by the clip's end.
+static float swayed(float rate, float t, float loop) {
+    if (loop <= 0.0) return rate * t;
+    return 6.2831853 * max(1.0, round(rate * loop / 6.2831853)) * t;
+}
+
+[[ stitchable ]] half4 deskLight(float2 pos, half4 color, float2 size, float4 move, float4 shape, float loop, half4 lit, half4 shade, texture2d<half> light) {
     constexpr sampler wall(address::clamp_to_edge, filter::linear);
     constexpr sampler leaves(address::mirrored_repeat, filter::linear);
     float2 p = (pos - size * 0.5) / max(size.x, size.y);
     float wind = move.w, t = move.z;
     // The whole stand sways a little.
-    float turn = move.x + wind * 0.022 * sin(t * 0.31);
+    float turn = move.x + wind * 0.022 * sin(swayed(0.31, t, loop));
     float c = cos(turn), s = sin(turn);
     p = float2(c * p.x - s * p.y, s * p.x + c * p.y);
     p.y /= 1.0 + 1.5 * shape.y;
@@ -273,9 +284,9 @@ static float feltAlong(float x, float length, float side, float corner) {
     p /= 1.35 * shape.x;
     p += float2(0.055 * sin(move.y), 0.02 * sin(move.y * 0.7 + 1.0));
     // Each leaf by itself: gusts go across, and the leaves flutter in them.
-    float gust = 0.6 + 0.4 * sin(p.x * 5.0 + p.y * 3.0 - t * 0.45);
-    p += wind * gust * 0.0085 * float2(sin(p.y * 23.0 + t * 0.9) + 0.5 * sin(p.x * 47.0 + t * 1.7),
-                                       sin(p.x * 19.0 - t * 0.7) + 0.5 * sin(p.y * 41.0 - t * 1.4));
+    float gust = 0.6 + 0.4 * sin(p.x * 5.0 + p.y * 3.0 - swayed(0.45, t, loop));
+    p += wind * gust * 0.0085 * float2(sin(p.y * 23.0 + swayed(0.9, t, loop)) + 0.5 * sin(p.x * 47.0 + swayed(1.7, t, loop)),
+                                       sin(p.x * 19.0 - swayed(0.7, t, loop)) + 0.5 * sin(p.y * 41.0 - swayed(1.4, t, loop)));
     float2 uv = p + 0.5;
     float g;
     if (shape.z > 0.5) {

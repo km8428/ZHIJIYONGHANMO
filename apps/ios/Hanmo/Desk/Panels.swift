@@ -36,11 +36,14 @@ private struct ModeSwatch<Swatch: View>: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if follows {
-            swatch(false).overlay { swatch(true).clipShape(LowerHalf()) }
-        } else {
-            swatch(scheme == .dark)
+        Group {
+            if follows {
+                swatch(false).overlay { swatch(true).clipShape(LowerHalf()) }
+            } else {
+                swatch(scheme == .dark)
+            }
         }
+        .environment(\.swatch, true)
     }
 }
 
@@ -128,12 +131,25 @@ struct PanelSlider: View {
     var colours: [Color]?
     /// Where the fill starts from: the middle, for a value that goes either way.
     var origin: Double?
+    /// What it goes by, where it is not set to anything between: under the finger, at a tap,
+    /// and stepped by VoiceOver alike.
+    var step: Double?
     /// When the finger lets go.
     var ended: () -> Void = {}
 
     private static let knob: CGFloat = 26
     /// Where the value was (0…1) when the finger took the knob.
     @State private var held: Double?
+    /// The finger is on the knob. It is the gesture's own, and so goes back by itself when the
+    /// drag is taken away (the panel scrolled, the sheet pulled down) and never ends.
+    @GestureState private var dragging = false
+
+    /// Sets the value to `part` (0…1) of the way along, on a step where it has them.
+    private func set(_ part: Double) {
+        var to = range.lowerBound + min(1, max(0, part)) * (range.upperBound - range.lowerBound)
+        if let step, step > 0 { to = range.lowerBound + ((to - range.lowerBound) / step).rounded() * step }
+        value = min(range.upperBound, max(range.lowerBound, to))
+    }
     private var part: Double { (min(max(value, range.lowerBound), range.upperBound) - range.lowerBound) / (range.upperBound - range.lowerBound) }
 
     var body: some View {
@@ -184,32 +200,35 @@ struct PanelSlider: View {
                         // Measured against the screen, not the knob: the knob moves under the
                         // finger, and a drag measured by what moves chases itself back and forth.
                         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                            .updating($dragging) { _, on, _ in on = true }
                             .onChanged { drag in
                                 let began = held ?? part
                                 held = began
-                                let to = min(1, max(0, began + drag.translation.width / run))
-                                value = range.lowerBound + to * (range.upperBound - range.lowerBound)
-                            }
-                            .onEnded { _ in
-                                held = nil
-                                ended()
+                                set(began + drag.translation.width / run)
                             })
                         .offset(x: x - Self.knob / 2 - 10)
                 }
                 .contentShape(Rectangle())
                 // A tap on the track sends the knob there.
                 .onTapGesture { at in
-                    let to = min(1, max(0, (at.x - 2 - Self.knob / 2) / run))
-                    value = range.lowerBound + to * (range.upperBound - range.lowerBound)
+                    set((at.x - 2 - Self.knob / 2) / run)
                     ended()
                 }
             }
             .frame(height: Self.knob + 4)
+            // Less is to the left whichever way the language reads, as the finger's travel is.
+            .environment(\.layoutDirection, .leftToRight)
+            // Let go, or taken away: either way the drag is over.
+            .onChanged(of: dragging) { on in
+                guard !on else { return }
+                held = nil
+                ended()
+            }
             .accessibilityElement()
             .accessibilityLabel(title)
             .accessibilityValue(Text(verbatim: reading ?? "\(Int((part * 100).rounded()))%"))
             .accessibilityAdjustableAction { way in
-                let step = (range.upperBound - range.lowerBound) / 20
+                let step = step ?? (range.upperBound - range.lowerBound) / 20
                 value = min(range.upperBound, max(range.lowerBound, value + (way == .increment ? step : -step)))
                 ended()
             }
@@ -373,7 +392,7 @@ struct EffectsPanel: View {
 
     @ViewBuilder
     private var lightSettings: some View {
-        heading("光影", "阳光透过窗子或枝叶落在书案上。只是书案上的光，不会留在作品里。", on: lit)
+        heading("光影", "阳光透过窗子或枝叶落在书案上。是书案上的光，不属于作品；分享时可以一并带上。", on: lit)
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3), spacing: 10) {
             ForEach(DeskLight.styles) { style in
                 let chosen = light == style.id
@@ -808,6 +827,9 @@ struct DeskPanel: View {
     @AppStorage("feltColor") private var feltID = FeltColor.automaticID
     @AppStorage("trayMaterial") private var trayID = TrayMaterial.automaticID
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.systemScheme) private var system
+    /// What 自动 comes to for the felt and the tray: they follow the system, not the desk.
+    private var dark: Bool { (system ?? scheme) == .dark }
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             PanelSection(title: "桌面") {
@@ -836,7 +858,7 @@ struct DeskPanel: View {
             PanelSection(title: "毛毡") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], alignment: .leading, spacing: 4) {
                     ForEach(FeltColor.presets) { preset in
-                        let felt = FeltColor.find(preset.id, dark: scheme == .dark)
+                        let felt = FeltColor.find(preset.id, dark: dark)
                         let selected = felt.id == feltID
                         Button {
                             feltID = felt.id
@@ -851,7 +873,7 @@ struct DeskPanel: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(Text(verbatim: felt.name))
+                        .accessibilityLabel(Text(verbatim: localized(felt.name)))
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
@@ -859,7 +881,7 @@ struct DeskPanel: View {
             PanelSection(title: "托盘") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3), spacing: 12) {
                     ForEach(TrayMaterial.presets) { preset in
-                        let tray = TrayMaterial.find(preset.id, dark: scheme == .dark)
+                        let tray = TrayMaterial.find(preset.id, dark: dark)
                         let selected = tray.id == trayID
                         Button {
                             trayID = tray.id

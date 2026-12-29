@@ -1,6 +1,7 @@
 """Makes the desk's pictures from photographs of the real thing.
 
     python design/desk-surfaces/make.py <folder of downloaded textures>
+    python design/desk-surfaces/make.py --swatches      (only the swatches, from what is there)
 
 Each source is a tileable photograph (see README.md for where they come from). It is scaled
 down, graded to the finish the desk has in the app, and written into the app's asset catalog,
@@ -150,7 +151,29 @@ def matte(im, grain):
     return Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
 
 
+# A swatch in the app's panels shows only a corner of a surface: so many points of it, from its
+# top left. Each surface has a small picture of just that corner, three pixels to a point, so
+# that a panel of swatches need not open every large picture there is (`SurfaceTile`). name ->
+# how wide one tile of the picture lies in the app, in points.
+SWATCH = (112, 48)
+TILES = {
+    **{f"Desk-{name}": 900 for name in WOODS}, **{f"Tray-{name}": 900 for name in METALS},
+    "Desk-matte": 640, "Desk-linen": 300, "Felt": 460,
+}
+
+
+def swatches():
+    """From the pictures as they are in the catalog: needs none of the sources."""
+    for name, tile in TILES.items():
+        im = Image.open(OUT / f"{name}.imageset" / f"{name}.jpg")
+        per = im.size[0] / tile
+        corner = im.crop((0, 0, round(SWATCH[0] * per), round(SWATCH[1] * per)))
+        write(corner.resize((SWATCH[0] * 3, SWATCH[1] * 3), Image.LANCZOS), f"{name}-swatch")
+
+
 def main(folder):
+    if folder == "--swatches":
+        return swatches()
     folder = Path(folder)
     for name, (source, gamma, colour, mean) in WOODS.items():
         im = Image.open(folder / source).convert("RGB").resize((SIZE, SIZE), Image.LANCZOS)
@@ -163,6 +186,7 @@ def main(folder):
         write(metal(Image.open(folder / METAL_SOURCE).resize((1536, 1536), Image.LANCZOS), grain, mean), f"Tray-{name}")
     source, grain, size = MATTE
     write(matte(Image.open(folder / source).resize((size, size), Image.LANCZOS), grain), "Desk-matte")
+    swatches()
     (OUT / "Contents.json").write_text(json.dumps({"info": {"author": "xcode", "version": 1}}, indent=2) + "\n")
 
 

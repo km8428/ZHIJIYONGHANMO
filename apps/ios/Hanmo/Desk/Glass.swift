@@ -15,7 +15,7 @@ extension View {
 
     /// Popovers are glass by default where the system has it.
     func panelBackground(scrolls: Bool = false, tall: Bool = false) -> some View {
-        panelMaterial().phonePanel(scrolls: scrolls, tall: tall)
+        modifier(PanelScheme()).panelMaterial().phonePanel(scrolls: scrolls, tall: tall)
     }
 
     @ViewBuilder
@@ -28,6 +28,20 @@ extension View {
             // The system's own opaque popover.
             self
         }
+    }
+}
+
+/// A panel is the system's: its glass is light or dark as the system is, whatever desk it comes
+/// up over. What is in it goes by the same, and not by the desk's scheme it was opened from:
+/// dark lettering meant for a light desk does not show on dark glass.
+private struct PanelScheme: ViewModifier {
+    @Environment(\.systemScheme) private var system
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.colorScheme, system ?? scheme)
+            .tint(Color("AccentColor"))
     }
 }
 

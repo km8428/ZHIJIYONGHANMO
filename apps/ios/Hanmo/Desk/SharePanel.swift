@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import ImageIO
 import Photos
 import SwiftUI
@@ -13,11 +14,10 @@ struct SharePanel: View {
     let hasGuides: Bool
     /// A copybook shows on the sheet.
     var hasCopybook = false
-    /// An effect (snow) is showing on the sheet.
-    var hasEffects = false
-    /// The desk the sheet lies on, and whether it is a light one: what 显示桌面 and 显示毛毡 draw.
+    /// 特效：雪, as large as it is set to on the sheet: nil when it does not snow on it.
+    var snowSize: Double?
+    /// The desk the sheet lies on: what 显示桌面 draws.
     var desk: DeskMaterial?
-    var deskIsLight = true
     /// Called with the finished PNG file.
     let onReady: (URL) -> Void
 
@@ -29,6 +29,11 @@ struct SharePanel: View {
     @AppStorage("shareDesk") private var showDesk = false
     @AppStorage("shareRatio") private var ratio = ""
     @AppStorage("deskLight") private var light = ""
+    @AppStorage(DeskLight.Keys.speed) private var lightSpeed = 0.3
+    @AppStorage(DeskLight.Keys.wind) private var lightWind = 0.35
+    @Environment(\.colorScheme) private var shown
+    /// What felt set to 自动 goes by: the system's appearance, not the desk's.
+    @Environment(\.systemScheme) private var system
     @AppStorage("shareFormat") private var stored = ClipFormat.image
     @AppStorage("shareSeconds") private var seconds = 3.0
     @AppStorage("shareGifSide") private var gifSide = 720
@@ -42,7 +47,10 @@ struct SharePanel: View {
     @State private var preview: UIImage?
     @State private var working = false
     @State private var failed = false
+    /// The clip being made. It is stopped when the panel goes, or at a touch of the button.
+    @State private var job: Task<Void, Never>?
 
+    private var hasEffects: Bool { snowSize != nil }
     private var guides: Bool { hasGuides && !hideGuides }
     /// The copybook lies on the paper, and goes with it.
     private var copybook: Bool { hasCopybook && !hideCopybook && !hidePaper }
@@ -53,8 +61,10 @@ struct SharePanel: View {
     /// The light across the sheet, and the snow on it, are in the picture.
     private var shadow: Bool { effects && !light.isEmpty && !hidePaper }
     private var snowing: Bool { effects && hasEffects }
+    /// The light is not set to stand still.
+    private var moving: Bool { shadow && DeskLight.moves(light, speed: lightSpeed, wind: lightWind) }
     /// Something in the picture moves: it can be shared as a clip. On paper only.
-    private var alive: Bool { (shadow || snowing) && !hidePaper }
+    private var alive: Bool { (moving || snowing) && !hidePaper }
     private var format: ClipFormat { alive ? stored : .image }
 
     /// 画质: three sizes of clip, each a longer side in pixels and so many frames a second.
@@ -63,6 +73,24 @@ struct SharePanel: View {
     private static let videoSides = [720, 1080, 1440, 2160], videoRates = [24, 30, 60]
     /// A Live Photo's clip is what the camera's is.
     private static let live = (side: 1080, fps: 30)
+    /// The most pixels a GIF is given, all its frames together: every one of them is kept until
+    /// the last is in, and a long, large one would take more memory than there is to have.
+    private static let gifBudget = 72_000_000.0
+
+    /// How many frames a clip has, and the longer side it comes out at: for a GIF, no more
+    /// than its frames together have the room for. `shape` is its shorter side to its longer.
+    private func measure(shape: Double) -> (count: Int, side: Int, fps: Int) {
+        let live = format == .live
+        let fps = live ? Self.live.fps : rate.wrappedValue
+        let count = max(2, Int((seconds * Double(fps)).rounded()))
+        var side = live ? Self.live.side : side.wrappedValue
+        if format == .gif { side = min(side, Int((Self.gifBudget / (Double(count) * max(0.05, shape))).squareRoot())) }
+        return (count, side, fps)
+    }
+    /// The shape of the picture as the preview has it.
+    private var shape: Double {
+        preview.map { Double(min($0.size.width, $0.size.height) / max($0.size.width, $0.size.height, 1)) } ?? 1
+    }
 
     private var side: Binding<Int> { format == .gif ? $gifSide : $videoSide }
     private var rate: Binding<Int> { format == .gif ? $gifFPS : $videoFPS }
@@ -92,7 +120,7 @@ struct SharePanel: View {
         guard felt || onDesk || shadow else { return sheet }
         return ExportScene.picture(sheet: sheet, felt: felt, desk: onDesk ? desk : nil, light: shadow,
                                    ratio: felt || onDesk ? Self.ratios.first { $0.id == ratio }?.value : nil,
-                                   scheme: deskIsLight ? .light : .dark) ?? sheet
+                                   scheme: system ?? shown) ?? sheet
     }
 
     var body: some View {
@@ -166,14 +194,15 @@ struct SharePanel: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     if format != .image {
-                        PanelSlider(title: "时长", value: Binding(get: { seconds }, set: { seconds = ($0 * 2).rounded() / 2 }),
-                                    range: 2...5, reading: String(format: "%.1fs", seconds), low: "minus", high: "plus")
+                        PanelSlider(title: "时长", value: $seconds, range: 2...5, reading: String(format: "%.1fs", seconds),
+                                    low: "minus", high: "plus", step: 0.5)
                     }
                     if format == .gif || format == .video {
                         HStack {
                             Text("画质").font(.system(size: 13))
                             Spacer()
-                            Text(verbatim: "\(side.wrappedValue)p · \(rate.wrappedValue)fps")
+                            // What it comes out at: a long GIF may be smaller than was asked for.
+                            Text(verbatim: "\(measure(shape: shape).side)p · \(rate.wrappedValue)fps")
                                 .font(.system(size: 12).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
@@ -219,7 +248,9 @@ struct SharePanel: View {
                 HStack(spacing: 8) {
                     if working { ProgressView().tint(Color(.systemBackground)) }
                     if let progress {
-                        Text(verbatim: "\(Int((progress * 100).rounded()))%")
+                        // A clip takes a while: a touch gives it up.
+                        Text("取消")
+                        Text(verbatim: "· \(Int((progress * 100).rounded()))%")
                     } else {
                         Text(working ? "正在生成图片…" : format == .live ? "存到相册" : "分享")
                     }
@@ -230,7 +261,7 @@ struct SharePanel: View {
                 .foregroundStyle(Color(.systemBackground))
             }
             .buttonStyle(.plain)
-            .disabled(working)
+            .disabled(working && job == nil)
           }
           .padding(.horizontal, 20)
           .padding(.bottom, 20)
@@ -239,6 +270,9 @@ struct SharePanel: View {
         .frame(idealWidth: 340, maxWidth: Device.isPhone ? .infinity : 340)
         .frame(idealHeight: alive ? 640 : 520)
         .onAppear(perform: refresh)
+        // A clip is for this panel to hand on: with the panel gone it is given up, not left to
+        // go on drawing over the writing and bring up a share sheet out of nowhere.
+        .onDisappear { job?.cancel() }
         .onChanged(of: hideGuides) { _ in refresh() }
         .onChanged(of: hidePaper) { _ in refresh() }
         .onChanged(of: hideCopybook) { _ in refresh() }
@@ -263,47 +297,68 @@ struct SharePanel: View {
         }
     }
 
-    /// A few seconds of it, in `format`: drawn frame by frame and written out as it goes.
-    private func clip() async -> Bool {
-        let live = format == .live
-        let side = live ? Self.live.side : side.wrappedValue, fps = live ? Self.live.fps : rate.wrappedValue
-        guard let sheet = canvas.picture(guides: guides, paper: true, copybook: copybook, effects: effects, maxSide: side) else { return false }
-        // What does not move, drawn once: the light and the snow go over it frame by frame.
+    private enum Made { case file(URL), saved, failed }
+
+    /// A few seconds of it, in `format`: drawn frame by frame and written out as it goes, into
+    /// `folder`, which is this clip's alone.
+    private func clip(in folder: URL) async -> Made {
+        let format = format, seconds = seconds
+        let ratio = felt || onDesk ? Self.ratios.first { $0.id == ratio }?.value : nil
+        // What does not move, drawn once: the snow and the light go over it frame by frame.
+        guard let sheet = canvas.picture(guides: guides, paper: true, copybook: copybook, effects: effects,
+                                         maxSide: format == .live ? Self.live.side : side.wrappedValue) else { return .failed }
         let still = scene(sheet, light: false)
         let pixels = CGSize(width: still.size.width * still.scale, height: still.size.height * still.scale)
+        guard pixels.width > 0, pixels.height > 0 else { return .failed }
+        let (count, side, fps) = measure(shape: Double(min(pixels.width, pixels.height) / max(pixels.width, pixels.height)))
         let fit = CGFloat(side) / max(pixels.width, pixels.height)
-        let width = Int((pixels.width * fit).rounded()), height = Int((pixels.height * fit).rounded())
-        let count = max(2, Int((seconds * Double(fps)).rounded()))
-        let scheme: ColorScheme = deskIsLight ? .light : .dark
+        var width = max(2, Int((pixels.width * fit).rounded())), height = max(2, Int((pixels.height * fit).rounded()))
+        // Even sizes, which a video's encoder wants: drawn so, not scaled to it after.
+        if format != .gif { (width, height) = (max(2, width / 2 * 2), max(2, height / 2 * 2)) }
+        // How much of the picture's longer side the sheet's shorter one is: the snow is as
+        // large to the sheet as it is on the desk.
+        let sheetPixels = CGSize(width: sheet.size.width * sheet.scale, height: sheet.size.height * sheet.scale)
+        let layout = ExportScene.layout(pixels: sheetPixels, felt: felt, desk: onDesk, ratio: ratio)
+        let short = Double(min(layout.size.width, layout.size.height) / max(layout.canvas.width, layout.canvas.height, 1))
         progress = 0
-        defer { progress = nil }
         func frames(_ each: (Int, CGImage) async -> Bool) async -> Bool {
-            await Clip.frames(still: still, light: shadow, snow: snowing, seconds: seconds, fps: fps, side: side, scheme: scheme,
+            await Clip.frames(still: still, light: shadow, snow: snowing ? snowSize : nil, sheetShort: short, seconds: seconds,
+                              count: count, width: width, height: height, scheme: system ?? shown,
                               each: each, progress: { progress = $0 })
         }
         switch format {
         case .gif:
-            guard let writer = GifWriter(url: Clip.file(title, "gif"), frames: count, fps: fps) else { return false }
-            guard await frames({ _, frame in writer.add(frame); return true }), writer.finish() else { return false }
-            onReady(writer.url)
+            guard let writer = GifWriter(url: Clip.file(in: folder, title, "gif"), frames: count, seconds: seconds) else { return .failed }
+            guard await frames({ writer.add($1, at: $0); return true }) else { return .failed }
+            // Packing it is the long part, and is not the main thread's to wait for.
+            progress = nil
+            guard await writer.finish(), !Task.isCancelled else { return .failed }
+            return .file(writer.url)
         case .video:
-            guard let writer = MovieWriter(url: Clip.file(title, "mp4"), width: width, height: height, fps: fps) else { return false }
-            guard await frames({ await writer.add($1, at: $0) }), await writer.finish(frames: count) else { return false }
-            onReady(writer.url)
+            guard let writer = MovieWriter(url: Clip.file(in: folder, title, "mp4"), width: width, height: height, fps: fps) else { return .failed }
+            guard await frames({ await writer.add($1, at: $0) }) else {
+                writer.cancel()
+                return .failed
+            }
+            guard await writer.finish(frames: count), !Task.isCancelled else { return .failed }
+            return .file(writer.url)
         case .live:
-            let name = UUID().uuidString, picture = Clip.file(title, "jpg")
-            guard let writer = MovieWriter(url: Clip.file(title, "mov"), width: width, height: height, fps: fps, live: name) else { return false }
+            let name = UUID().uuidString, picture = Clip.file(in: folder, title, "jpg")
+            guard let writer = MovieWriter(url: Clip.file(in: folder, title, "mov"), width: width, height: height, fps: fps, live: name) else { return .failed }
             var kept = false
             guard await frames({ i, frame in
                 if i == 0 { kept = LivePhoto.still(frame, name: name, to: picture) }
                 return await writer.add(frame, at: i)
-            }), kept, await writer.finish(frames: count) else { return false }
-            guard await LivePhoto.save(still: picture, clip: writer.url) else { return false }
-            saved = true
+            }), kept else {
+                writer.cancel()
+                return .failed
+            }
+            guard await writer.finish(frames: count), !Task.isCancelled else { return .failed }
+            progress = nil
+            return await LivePhoto.save(still: picture, clip: writer.url) ? .saved : .failed
         case .image:
-            return false
+            return .failed
         }
-        return true
     }
 
     private func refresh() {
@@ -311,17 +366,38 @@ struct SharePanel: View {
     }
 
     private func share() {
+        // A clip is being made: the button gives it up.
+        if let job {
+            job.cancel()
+            return
+        }
         failed = false
         saved = false
         working = true
         if format != .image {
-            Task {
-                let made = await clip()
+            job = Task {
+                Clip.sweep()
+                let folder = Clip.folder()
+                let made = await clip(in: folder)
+                // Given up, or the panel gone: nothing more of it is shown or handed on.
+                let stopped = Task.isCancelled
+                progress = nil
                 working = false
-                if !made {
+                job = nil
+                switch made {
+                case .file(let url) where !stopped:
+                    onReady(url)
+                    return
+                case .saved where !stopped:
+                    saved = true
+                case .failed where !stopped:
                     failed = true
                     ReviewPrompt.trouble()
+                default:
+                    break
                 }
+                // Nothing is left that reads from it: the library has its own copy.
+                try? FileManager.default.removeItem(at: folder)
             }
             return
         }
@@ -334,10 +410,9 @@ struct SharePanel: View {
             let image = scene(canvas.picture(guides: guides, paper: paper, copybook: copybook, effects: effects))
             let url = await Task.detached(priority: .userInitiated) { () -> URL? in
                 guard let data = image?.pngData() else { return nil }
-                let name = title.replacingOccurrences(of: "/", with: "-")
                 let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export", isDirectory: true)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                let url = dir.appendingPathComponent((name.isEmpty ? "翰墨" : name) + ".png")
+                let url = dir.appendingPathComponent(Clip.name(title) + ".png")
                 do {
                     try data.write(to: url, options: .atomic)
                     return url
@@ -425,11 +500,45 @@ struct ExportScene: View {
         let pixels = CGSize(width: sheet.size.width * sheet.scale, height: sheet.size.height * sheet.scale)
         guard pixels.width > 0, pixels.height > 0 else { return nil }
         let (size, canvas, scale) = layout(pixels: pixels, felt: felt, desk: desk != nil, ratio: ratio)
-        let renderer = ImageRenderer(content: ExportScene(sheet: sheet, size: size, canvas: canvas, felt: felt, desk: desk, light: light)
-            .environment(\.colorScheme, scheme))
-        renderer.scale = scale
-        renderer.isOpaque = felt || desk != nil
-        return renderer.uiImage
+        func drawn(_ sheet: UIImage, opaque: Bool) -> UIImage? {
+            let renderer = ImageRenderer(content: ExportScene(sheet: sheet, size: size, canvas: canvas, felt: felt, desk: desk, light: light)
+                .environment(\.colorScheme, scheme))
+            renderer.scale = scale
+            renderer.isOpaque = opaque
+            return renderer.uiImage
+        }
+        // The sheet by itself in the light, and not all of the picture is sheet (a 斗方 stands on
+        // its corner): the light is laid over every pixel of the picture, and would fill what
+        // is not sheet with its own grey. So the sheet is lit with nothing of it see-through,
+        // and what was not there is taken out again after, to the pixel as it was.
+        if light, !felt, desk == nil, let whole = filled(sheet), let lit = drawn(whole, opaque: true) {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            let all = CGRect(origin: .zero, size: pixels)
+            return UIGraphicsImageRenderer(size: pixels, format: format).image { _ in
+                lit.draw(in: all)
+                sheet.draw(in: all, blendMode: .destinationIn, alpha: 1)
+            }
+        }
+        return drawn(sheet, opaque: felt || desk != nil)
+    }
+
+    /// `sheet` with nothing of it see-through: every pixel its own colour, in full. Nil for a
+    /// sheet that is all there already.
+    private static func filled(_ sheet: UIImage) -> UIImage? {
+        guard let image = sheet.cgImage, ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        var buffer = vImage_Buffer(data: data, height: vImagePixelCount(image.height), width: vImagePixelCount(image.width),
+                                   rowBytes: context.bytesPerRow)
+        vImageUnpremultiplyData_RGBA8888(&buffer, &buffer, vImage_Flags(kvImageNoFlags))
+        // The last of the four is how much of it is there.
+        vImageOverwriteChannelsWithScalar_ARGB8888(255, &buffer, &buffer, 0x1, vImage_Flags(kvImageNoFlags))
+        return context.makeImage().map { UIImage(cgImage: $0, scale: sheet.scale, orientation: .up) }
     }
 }
 
@@ -437,36 +546,44 @@ struct ExportScene: View {
 /// clock: these flakes are where the time says, and after `loop` seconds are back where they
 /// began, for a clip that plays round and round.
 struct SnowFall: View {
-    let time: Double
-    let loop: Double
+    /// How far through the clip it is, 0…1, and how long the clip is.
+    let part: Double
+    let seconds: Double
+    /// 雪的大小, 0…1, as it is set on the sheet.
+    var size = 0.45
+    /// The sheet's shorter side, in the points this is drawn in: the flakes are as large to
+    /// the sheet as the desk's are.
+    var short: CGFloat = 600
 
     private struct Flake {
-        var x, y, radius, falls, sway, turns, phase, alpha: Double
+        var x, y, big, falls, sway, turns, phase, alpha: Double
     }
+    /// As many as there ever are in the air: fewer of them are used, the larger they are.
     private static let flakes: [Flake] = {
         var state: UInt64 = 0x9E3779B97F4A7C15
         func next() -> Double {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             return Double(state >> 11) / Double(1 << 53)
         }
-        return (0..<90).map { _ in
-            let near = next()
-            return Flake(x: next(), y: next(), radius: 1.2 + 4.5 * near * near, falls: 0.16 + 0.3 * near + 0.08 * next(),
+        return (0..<SnowLook.count(size: 0)).map { _ in
+            let big = next()
+            return Flake(x: next(), y: next(), big: big, falls: 0.16 + 0.3 * big + 0.08 * next(),
                          sway: 0.006 + 0.02 * next(), turns: Double(1 + Int(next() * 3)), phase: next() * 2 * .pi,
                          alpha: 0.55 + 0.4 * next())
         }
     }()
 
     var body: some View {
-        Canvas { context, size in
-            let part = loop > 0 ? time / loop : 0
-            for flake in Self.flakes {
+        Canvas { context, area in
+            let depth = SnowLook.depth(short: Float(short), size: size)
+            for flake in Self.flakes.prefix(SnowLook.count(size: size)) {
                 // Down the picture a whole number of times in a loop, to end where it began.
-                let times = max(1, (flake.falls * loop).rounded())
+                let times = max(1, (flake.falls * SnowLook.haste(size: size) * seconds).rounded())
                 let y = (flake.y + times * part).truncatingRemainder(dividingBy: 1)
                 let x = flake.x + flake.sway * sin(2 * .pi * flake.turns * part + flake.phase)
-                let r = flake.radius * max(size.width, size.height) / 900
-                let at = CGRect(x: x * size.width - r, y: y * (size.height + 4 * r) - 2 * r - r, width: 2 * r, height: 2 * r)
+                // Drawn soft to its rim, so a little larger than the flake it stands for.
+                let r = 1.5 * CGFloat(SnowLook.radius(depth: depth, big: Float(flake.big)))
+                let at = CGRect(x: x * area.width - r, y: y * (area.height + 4 * r) - 2 * r - r, width: 2 * r, height: 2 * r)
                 context.fill(Path(ellipseIn: at), with: .radialGradient(
                     Gradient(colors: [.white.opacity(flake.alpha), .white.opacity(flake.alpha * 0.6), .white.opacity(0)]),
                     center: CGPoint(x: at.midX, y: at.midY), startRadius: 0, endRadius: r))
@@ -493,66 +610,102 @@ enum ClipFormat: String, CaseIterable, Identifiable {
 
 @MainActor
 enum Clip {
-    /// The frames of a clip, one after another: what does not move is drawn once, and the light
-    /// and the snow over it at each frame's time.
-    static func frames(still: UIImage, light: Bool, snow: Bool, seconds: Double, fps: Int, side: Int, scheme: ColorScheme,
+    /// The frames of a clip, one after another: what does not move is drawn once, and over it
+    /// at each frame's time the snow, and the light across all of it as on the desk. `snow` is
+    /// how large it is set, nil for none; `sheetShort` how much of the picture's longer side
+    /// the sheet's shorter one is. The clip ends where it began, to play round and round.
+    /// False when a frame could not be made or taken, or the task was given up.
+    static func frames(still: UIImage, light: Bool, snow: Double?, sheetShort: Double, seconds: Double, count: Int,
+                       width: Int, height: Int, scheme: ColorScheme,
                        each: (Int, CGImage) async -> Bool, progress: (Double) -> Void) async -> Bool {
-        let pixels = CGSize(width: still.size.width * still.scale, height: still.size.height * still.scale)
-        guard pixels.width > 0, pixels.height > 0 else { return false }
+        guard width > 0, height > 0, count > 0 else { return false }
         // Drawn in points as large as the scene's own, for the light to be to it what it is there.
-        let points = 900 / max(pixels.width, pixels.height)
-        let size = CGSize(width: pixels.width * points, height: pixels.height * points)
-        let count = max(2, Int((seconds * Double(fps)).rounded()))
+        let scale = CGFloat(max(width, height)) / 900
+        let size = CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale)
         for i in 0..<count {
-            let time = Double(i) / Double(fps)
+            guard !Task.isCancelled else { return false }
+            let part = Double(i) / Double(count)
             let renderer = ImageRenderer(content: ZStack {
                 Image(uiImage: still).resizable()
-                if light { DeskLight(at: time) }
-                if snow { SnowFall(time: time, loop: seconds) }
+                if let snow { SnowFall(part: part, seconds: seconds, size: snow, short: 900 * sheetShort) }
+                if light { DeskLight(at: (part, seconds)) }
             }
             .frame(width: size.width, height: size.height)
             .clipped()
             .environment(\.colorScheme, scheme))
-            renderer.scale = CGFloat(side) / max(size.width, size.height)
+            renderer.scale = scale
             renderer.isOpaque = true
             guard let frame = renderer.cgImage, await each(i, frame) else { return false }
             progress(Double(i + 1) / Double(count))
             await Task.yield()
         }
-        return true
+        return !Task.isCancelled
     }
 
-    static func file(_ title: String, _ ext: String) -> URL {
-        let name = title.replacingOccurrences(of: "/", with: "-")
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("export", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent((name.isEmpty ? "翰墨" : name) + "." + ext)
-        try? FileManager.default.removeItem(at: url)
-        return url
+    private static var exports: URL { FileManager.default.temporaryDirectory.appendingPathComponent("export", isDirectory: true) }
+
+    /// A file's name from a work's title: nothing in it that a path would read as its own.
+    nonisolated static func name(_ title: String) -> String {
+        let name = title.components(separatedBy: CharacterSet(charactersIn: "/:\\").union(.newlines).union(.controlCharacters))
+            .joined(separator: "-").trimmingCharacters(in: .whitespaces)
+        return name.isEmpty || name.allSatisfy({ $0 == "." }) ? "翰墨" : name
+    }
+
+    /// A folder for one clip's files and no other's: two clips of one work, made one after the
+    /// other, do not write over each other.
+    static func folder() -> URL {
+        let folder = exports.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    static func file(in folder: URL, _ title: String, _ ext: String) -> URL {
+        folder.appendingPathComponent(name(title) + "." + ext)
+    }
+
+    /// Clears away the clips of an hour ago and more: whatever was sharing them has done.
+    static func sweep() {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .creationDateKey]
+        for item in (try? FileManager.default.contentsOfDirectory(at: exports, includingPropertiesForKeys: Array(keys))) ?? [] {
+            guard let values = try? item.resourceValues(forKeys: keys), values.isDirectory == true,
+                  let made = values.creationDate, made.timeIntervalSinceNow < -3600 else { continue }
+            try? FileManager.default.removeItem(at: item)
+        }
     }
 }
 
 /// A GIF, a frame at a time.
-final class GifWriter {
+final class GifWriter: @unchecked Sendable {
     private let destination: CGImageDestination
-    private let delay: Double
+    private let frames: Int
+    private let seconds: Double
     let url: URL
 
-    init?(url: URL, frames: Int, fps: Int) {
+    init?(url: URL, frames: Int, seconds: Double) {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, frames, nil) else { return nil }
         self.destination = destination
         self.url = url
-        delay = 1 / Double(fps)
+        self.frames = frames
+        self.seconds = seconds
         // Round and round, without end.
         CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
     }
 
-    func add(_ frame: CGImage) {
+    /// When frame `index` comes on, in the hundredths of a second a GIF keeps time in. Each
+    /// frame stays until the next comes on, so that for all the rounding the clip is as long
+    /// as was asked.
+    private func tick(_ index: Int) -> Int { Int((Double(index) * seconds * 100 / Double(max(1, frames))).rounded()) }
+
+    func add(_ frame: CGImage, at index: Int) {
+        let delay = Double(max(1, tick(index + 1) - tick(index))) / 100
         CGImageDestinationAddImage(destination, frame, [kCGImagePropertyGIFDictionary: [
             kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay]] as CFDictionary)
     }
 
-    func finish() -> Bool { CGImageDestinationFinalize(destination) }
+    /// Packs the frames into the file: seconds of work for a long clip, done off the main thread.
+    func finish() async -> Bool {
+        await Task.detached(priority: .userInitiated) { CGImageDestinationFinalize(self.destination) }.value
+    }
 }
 
 /// A video, a frame at a time. `live` makes it the moving half of a Live Photo, which carries
@@ -618,10 +771,15 @@ final class MovieWriter {
         }
     }
 
+    /// Gives the clip up, and what there is of its file.
+    func cancel() {
+        if writer.status == .writing { writer.cancelWriting() }
+    }
+
     func add(_ frame: CGImage, at index: Int) async -> Bool {
         var waited = 0
         while !input.isReadyForMoreMediaData {
-            guard waited < 2000, writer.status == .writing else { return false }
+            guard waited < 2000, writer.status == .writing, !Task.isCancelled else { return false }
             try? await Task.sleep(for: .milliseconds(5))
             waited += 1
         }

@@ -18,6 +18,8 @@ struct DeskView: View {
 
     @StateObject private var session = DeskSession()
     @CurrentDesk private var desk
+    /// The system's own appearance: inside the desk the scheme follows the desk instead.
+    @Environment(\.colorScheme) private var systemScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @StateObject private var canvas = CanvasController()
 
@@ -95,6 +97,13 @@ struct DeskView: View {
     private var snow: Double? { replay == nil ? artwork.snow?.size : nil }
 
     private var compact: Bool { sizeClass == .compact }
+    /// A phone's bar has not the room for the work's title and the buttons both: with a title
+    /// of three characters iOS 27 already puts the buttons away in an overflow menu of its own,
+    /// and the desk's menu inside that. So there the bar has no title, and the work is renamed
+    /// from the menu.
+    private var titleless: Bool { compact && !tall && !ownBar }
+    @State private var renaming = false
+    @State private var newTitle = ""
 
     /// The size of the whole desk, bars and all.
     @State private var deskSize: CGSize = .zero
@@ -131,12 +140,12 @@ struct DeskView: View {
                 }
                 // The desk runs on under the bar.
                 .toolbarBackground(.hidden, for: .navigationBar)
-                .navigationTitle($artwork.title)
+                .modifier(DeskTitle(title: $artwork.title, hidden: titleless))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarRole(.editor)
                 .toolbarTitleMenu {
                     // Only a sample has a menu here; any other work's title is renamed at a tap, as before.
-                    if store.isSample(artwork) {
+                    if store.isSample(artwork), !titleless {
                         RenameButton()
                         Button(role: .destructive) { confirmingReset = true } label: {
                             Label("恢复范例", systemImage: "arrow.counterclockwise")
@@ -146,6 +155,8 @@ struct DeskView: View {
                 .toolbar { toolbar }
                 .tint(desk.textColor)
                 .environment(\.colorScheme, desk.isLight ? .light : .dark)
+                // What follows the system (felt and a tray set to 自动) still can.
+                .environment(\.systemScheme, systemScheme)
         }
         .overlay { dockLayer }
         // 特效：光影 falls on everything on the desk, the tray and what lies in it too.
@@ -193,6 +204,14 @@ struct DeskView: View {
         .onChanged(of: scenePhase) { phase in
             if phase != .active { save() }
         }
+        .alert("重命名", isPresented: $renaming) {
+            TextField("名称", text: $newTitle)
+            Button("取消", role: .cancel) {}
+            Button("好") {
+                let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty { artwork.title = title }
+            }
+        }
         .sheet(isPresented: $makingSeal) {
             SealMakerView { sealHand.seal = $0 }
         }
@@ -233,7 +252,8 @@ struct DeskView: View {
         return FeltUnderSheet(view: canvas.sheetView)
             .frame(width: max(1, rest.width - 2 * margin), height: max(1, rest.height - 2 * margin))
             .position(x: rest.midX - origin.x, y: rest.midY - origin.y)
-            .opacity(canvasFrame.width > 1 && !sheetHidden ? 1 : 0)
+            // The felt stays while a sheet is changed: only the sheet is taken off it.
+            .opacity(canvasFrame.width > 1 ? 1 : 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -492,12 +512,13 @@ struct DeskView: View {
         // On the Duo held upright the buttons are on the dock instead; only the title stays. Beside
         // the column down the right the desk draws them itself, and there is no bar.
         if !tall {
-            barItems
+            leadingItems
+            ToolbarItemGroup(placement: .topBarTrailing) { trailingButtons }
         }
     }
 
     @ToolbarContentBuilder
-    private var barItems: some ToolbarContent {
+    private var leadingItems: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarLeading) {
             Button {
                 save()
@@ -520,7 +541,11 @@ struct DeskView: View {
             }
             .disabled(!canvas.canRedo)
         }
-        ToolbarItemGroup(placement: .topBarTrailing) {
+    }
+
+    @ViewBuilder
+    private var trailingButtons: some View {
+        Group {
             if canvas.isZoomed {
                 Button { canvas.resetZoom() } label: {
                     Label("还原缩放", systemImage: "arrow.down.right.and.arrow.up.left")
@@ -543,6 +568,14 @@ struct DeskView: View {
     /// The menu the rest of the bar's buttons are under.
     private func moreMenu<L: View>(@ViewBuilder label: () -> L) -> some View {
         Menu {
+            if titleless {
+                Button {
+                    newTitle = artwork.title
+                    renaming = true
+                } label: {
+                    Label("重命名", systemImage: "pencil")
+                }
+            }
             replayButton
             narrowButtons
         } label: {
@@ -587,7 +620,7 @@ struct DeskView: View {
     private var singleSharePanel: some View {
         SharePanel(canvas: canvas, title: artwork.title, hasGuides: artwork.guide.style != .none,
                    hasCopybook: artwork.copybook?.isHidden == false && canvas.hasCopybookImage,
-                   hasEffects: artwork.snow != nil, desk: desk, deskIsLight: desk.isLight) { url in
+                   snowSize: artwork.snow?.size, desk: desk) { url in
             panel = nil
             shareAnchor.present(url)
         }
@@ -931,7 +964,7 @@ struct DeskView: View {
     /// `margin`: how far in from the layer's left edge the dock itself starts.
     /// `arrowEdge`: the side of a panel its arrow is on. The panel opens the other way, so it is
     /// the trailing one but where the dock is down the left, and the panels open to the right.
-    private func brushDock(count: Int, margin: CGFloat = 12, arrowEdge: Edge = .trailing, whole: CGFloat? = nil, beside: AnyView? = nil, named: Bool = true, scale: CGFloat? = nil, tucked: CGFloat = 0) -> some View {
+    private func brushDock(count: Int, margin: CGFloat = 12, arrowEdge: Edge = .trailing, named: Bool = true, scale: CGFloat? = nil, tucked: CGFloat = 0) -> some View {
         // Opening to the right, a panel stands off the dock's edge.
         let panelEnd = arrowEdge == .leading && dockFrame.width > 1 ? dockFrame.maxX : nil
         var dock = BrushDock(session: session, meter: session.meter, scale: scale ?? dockScale, count: count, sealing: sealing) { kind in
@@ -967,10 +1000,8 @@ struct DeskView: View {
             }
         }
         dock.sealPanel = panelBinding(.seal)
-        dock.whole = whole
-        dock.named = named && whole == nil
+        dock.named = named
         dock.tucked = tucked
-        dock.beside = beside
         dock.arrowEdge = arrowEdge
         dock.panelEnd = panelEnd
         dock.leading = dockFrame.width > 1 ? dockFrame.minX + margin : nil
@@ -1373,5 +1404,21 @@ private struct PaperChoiceSheet<Choices: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: $shown) { choices() }
+    }
+}
+
+
+/// The work's title in the bar, renamed there at a tap; or no title at all, where the bar has
+/// not the room for one.
+private struct DeskTitle: ViewModifier {
+    @Binding var title: String
+    let hidden: Bool
+
+    func body(content: Content) -> some View {
+        if hidden {
+            content.navigationTitle("")
+        } else {
+            content.navigationTitle($title)
+        }
     }
 }

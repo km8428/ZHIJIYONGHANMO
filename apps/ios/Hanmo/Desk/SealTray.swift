@@ -234,7 +234,12 @@ struct SealPanel: View {
             if let onSize {
                 HStack(spacing: 10) {
                     Text("尺寸").font(.system(size: 13)).foregroundStyle(.secondary)
-                    Slider(value: $hand.sizeCM, in: SealHand.sizes, step: 0.1) { onSize($0) }
+                    // Told at every step: a sheet that has gone still draws the seal's print
+                    // again only when asked to.
+                    Slider(value: Binding(get: { hand.sizeCM }, set: {
+                        hand.sizeCM = $0
+                        onSize(true)
+                    }), in: SealHand.sizes, step: 0.1) { if !$0 { onSize(false) } }
                     Text(verbatim: String(format: "%.1f", hand.sizeCM))
                         .font(.system(size: 13).monospacedDigit())
                         .foregroundStyle(.secondary)
