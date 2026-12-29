@@ -19,7 +19,7 @@ CATALOG = HERE.parents[1] / "apps/ios/Hanmo/Assets.xcassets/DeskTools"
 SIDE = 100      # the sheet rendered, a square: the app stretches it
 MARGIN = 12     # tray kept around it, for its shadow (`PaperSheet` in DeskObjects.swift keeps both)
 SCALE = 5       # pixels a unit
-GRID = 220      # the sheet's mesh, squares a side
+GRID = 400      # the sheet's mesh, squares a side
 
 # Each sheet: its seed, the corners that lift (x, y in -1 or 1, how high), and where it was folded
 # (across at these heights, down at these widths, as shares of the sheet).
@@ -58,7 +58,39 @@ def heights(seed, corners, across, down):
     for (sx, sy), high in corners:
         d = np.hypot(x - sx, y - sy)
         z += high * np.clip(1 - d / 0.85, 0, 1) ** 2.2
-    return x * SIDE / 2, y * SIDE / 2, z + 0.15
+    # Handmade paper is not cut but left as it came off the mould: its edge strays, a deckle.
+    half = SIDE / 2
+    px, py = x * half, y * half
+    for inward, along, (ox, oy) in ((half - py, x, (0, 1)), (half + py, x, (0, -1)), (half - px, y, (1, 0)), (half + px, y, (-1, 0))):
+        stray = np.zeros_like(along)
+        for waves, far in ((4, 0.45), (13, 0.4), (31, 0.32), (58, 0.24)):
+            for _ in range(3):
+                stray += far / 3 * np.sin(waves * rng.uniform(0.7, 1.4) * np.pi * along + rng.uniform(0, 6.3))
+        # Mostly inwards: a deckle is paper that is not there, not paper past the mould.
+        move = (stray - 0.5) * np.clip(1 - inward / 8, 0, 1) ** 1.5
+        px += ox * move
+        py += oy * move
+    return px, py, z + 0.15
+
+
+def blur(a, radius):
+    r = max(1, int(round(radius * 3)))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / radius) ** 2)
+    k /= k.sum()
+    a = np.apply_along_axis(lambda v: np.convolve(np.pad(v, r, mode="edge"), k, mode="valid"), 0, a)
+    return np.apply_along_axis(lambda v: np.convolve(np.pad(v, r, mode="edge"), k, mode="valid"), 1, a)
+
+
+def deckle(inside, seed):
+    """The very edge of such paper is feathered: thin, with fibres standing out of it and bits
+    gone from it. The outline, softened, is cut again where noise of a fibre's width says."""
+    rng = np.random.default_rng(seed + 100)
+    soft = blur(inside[..., 0], 0.5 * SCALE)
+    fibre = blur(rng.standard_normal(soft.shape), 0.12 * SCALE)
+    bit = blur(rng.standard_normal(soft.shape), 0.45 * SCALE)
+    edge = 4 * soft * (1 - soft)
+    level = soft + edge * (0.22 * fibre / fibre.std() + 0.3 * bit / bit.std()) - 0.55
+    return (np.clip(level / 0.12 + 0.5, 0, 1) * inside[..., 0])[..., None]
 
 
 def sheet(name, x, y, z):
@@ -165,7 +197,8 @@ def main():
         whole = pixels(scene, scratch / "whole.png")
         obj.hide_render = True
 
-        inside = alone[..., 3:4]
+        whole_sheet = alone[..., 3:4]
+        inside = deckle(whole_sheet, seed)
         grey_of = alone[..., :3].mean(axis=2, keepdims=True)
         # The sheet where it lies flat is the paper as the app lays it down: darker than that
         # is shade, lighter is light.
@@ -174,7 +207,11 @@ def main():
         light = 0.7 * np.clip((grey_of - flat) / (1 - flat), 0, 1)
         lit_up = light > dark
         on = np.concatenate([np.repeat(lit_up.astype(np.float32), 3, axis=2), np.where(lit_up, light, dark)], axis=2)
-        shadow = np.clip(whole[..., 3:4] - inside, 0, 1) / np.maximum(1 - inside, 1e-4)
+        shadow = np.clip(whole[..., 3:4] - whole_sheet, 0, 1) / np.maximum(1 - whole_sheet, 1e-4)
+        # Where the deckle took paper away the tray shows, shaded as it is just beside.
+        clear = 1 - whole_sheet[..., 0]
+        beside = blur(shadow[..., 0] * clear, 0.4 * SCALE) / np.maximum(blur(clear, 0.4 * SCALE), 1e-3)
+        shadow = np.where(whole_sheet > 0.5, beside[..., None], shadow)
         # The shadow dies away within the margin, so that the picture has no edge on the tray.
         n = alone.shape[0]
         at = (np.arange(n) + 0.5) / SCALE - (SIDE / 2 + MARGIN)

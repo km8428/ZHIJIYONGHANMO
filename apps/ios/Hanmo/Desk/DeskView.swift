@@ -24,7 +24,7 @@ struct DeskView: View {
     @StateObject private var canvas = CanvasController()
 
     private enum Panel: Identifiable {
-        case brush, ink, paper, desk, pen, share, eraser, copybook, effects, seal
+        case brush, ink, paper, desk, share, eraser, copybook, effects, seal
         var id: Self { self }
     }
     @State private var panel: Panel?
@@ -132,7 +132,6 @@ struct DeskView: View {
                             .popover(isPresented: panelBinding(.share)) { sharePanel }
                         Color.clear.popover(isPresented: panelBinding(.copybook)) { copybookPanel }
                         Color.clear.popover(isPresented: panelBinding(.desk)) { DeskPanel().panelBackground() }
-                        Color.clear.popover(isPresented: panelBinding(.pen)) { PenPanel(session: session).panelBackground() }
                         Color.clear.popover(isPresented: panelBinding(.effects)) { EffectsPanel(session: session, snow: $artwork.snow, preview: { canvas.setSnow($0) }).panelBackground(scrolls: true) }
                         Color.clear.modifier(clearConfirmation)
                         Color.clear.modifier(resetConfirmation)
@@ -249,7 +248,10 @@ struct DeskView: View {
     private var feltMat: some View {
         let rest = restFrame, origin = canvasFrame.origin
         let margin: CGFloat = 14
-        return FeltUnderSheet(view: canvas.sheetView)
+        // Where a corner of it lies in a corner of the screen it is cut round as the screen is,
+        // concentric with it; its other corners are square.
+        let radii = screenCorners?.concentric(with: rest.insetBy(dx: margin, dy: margin))
+        return FeltUnderSheet(view: canvas.sheetView, radii: radii)
             .frame(width: max(1, rest.width - 2 * margin), height: max(1, rest.height - 2 * margin))
             .position(x: rest.midX - origin.x, y: rest.midY - origin.y)
             // The felt stays while a sheet is changed: only the sheet is taken off it.
@@ -302,25 +304,40 @@ struct DeskView: View {
         let padding: CGFloat = 20
         let brushWidth: CGFloat = height == nil ? 230 : 200
         let left = width - 12 - 2 * padding - brushWidth - 16
-        let bowl = min(height == nil ? 210 : 240, (left - 18) / 2)
+        // Lying flat the tray is no taller than it needs to be, and the sheet above has the
+        // rest: the dishes are smaller than the width would let them be, and less of the paper
+        // shows above the rim. Folded, the tray has the half below the crease whatever is in it.
+        let bowl = min(height == nil ? 172 : 240, (left - 18) / 2)
         // The brushes stand about as tall as the bowls, the gauge and the paper beside them do,
         // or as the half below the crease leaves them: fewer of them rather than a taller dock.
-        let paper = min(130, left * 0.36) / 2.0.squareRoot() + 20
+        let paper: CGFloat = height == nil ? 72 : 96
         let beside = bowl + 16 + paper
         let room = max(beside * Self.brushOverhang, height.map { $0 - 12 - 2 * padding - 40 - 2 * 18 } ?? 0)
         let brushes = BrushDock.count(fitting: room, scale: dockScale)
+        let folded = height != nil
         return VStack(spacing: 18) {
             tallButtons
-            if height != nil { Spacer(minLength: 0) }
-            HStack(alignment: .top, spacing: 16) {
+            // Folded, the tray has the half below the crease: the dishes and the tools lie in
+            // the middle of what the paper leaves, and the paper still at the lower rim.
+            HStack(alignment: folded ? .center : .top, spacing: 16) {
                 VStack(spacing: 16) {
+                    if folded { Spacer(minLength: 0) }
                     HStack(spacing: 18) {
-                        inkstone(side: bowl, rim: 4)
+                        inkstone(side: bowl, rim: 4, ring: true)
                         waterBowl(side: bowl, rim: 4)
                     }
+                    if folded { Spacer(minLength: 0) }
                     HStack(alignment: .center, spacing: 18) {
-                        gauge()
-                        paperCorner(landscape: true).frame(width: min(130, left * 0.36))
+                        // What the brush carries is the line round the ink dish; the bar is
+                        // only for a seal in the hand, to say how large it prints.
+                        if sealing { gauge().frame(height: paper) }
+                        // A pile of whole sheets, as on the small screen: it lies over the
+                        // tray's lower rim, which cuts it off as the far rim does the
+                        // handles. What shows is its top, where the paper's name is.
+                        let pile = min(360, (bowl * 2 + 18) * 0.8)
+                        Color.clear
+                            .frame(width: pile, height: paper)
+                            .overlay(alignment: .top) { paperPile.frame(width: pile, height: max(pile * 0.62, paper + padding + 44)) }
                     }
                 }
                 .frame(width: left)
@@ -329,7 +346,7 @@ struct DeskView: View {
                     .padding(.trailing, -padding)
                     .touchesInside()
             }
-            if height != nil { Spacer(minLength: 0) }
+            .frame(maxHeight: folded ? .infinity : nil)
         }
         .padding(padding)
         .frame(width: width - 12, height: height.map { $0 - 12 })
@@ -369,10 +386,6 @@ struct DeskView: View {
     /// layout shows them at a time.
     @ViewBuilder
     private func otherButtons(width: CGFloat) -> some View {
-        if canvas.isZoomed {
-            tallButton("还原缩放", "arrow.down.right.and.arrow.up.left", width: width) { canvas.resetZoom() }
-                .transition(.scale(scale: 0.4).combined(with: .opacity))
-        }
         tallButton("分享或保存图片", "square.and.arrow.up", width: width) { panel = .share }
             .background { ShareAnchor(anchor: shareAnchor) }
             .popover(isPresented: panelBinding(.share)) { sharePanel }
@@ -487,14 +500,13 @@ struct DeskView: View {
     /// question before a new sheet are hung on the desk, as the buttons may sit in a menu.
     @ViewBuilder
     private var narrowButtons: some View {
-        Button { confirmingClear = true } label: { Label("换一张新纸", systemImage: "doc.badge.plus") }
+        Button { confirmingClear = true } label: { menuLabel("换一张新纸", "doc.badge.plus") }
         if store.isSample(artwork) {
-            Button { confirmingReset = true } label: { Label("恢复范例", systemImage: "arrow.counterclockwise") }
+            Button { confirmingReset = true } label: { menuLabel("恢复范例", "arrow.counterclockwise") }
         }
-        Button { panel = .copybook } label: { Label("字帖", systemImage: "photo") }
-        Button { panel = .effects } label: { Label("特效", systemImage: "sparkles") }
-        Button { panel = .desk } label: { Label("桌面", systemImage: "square.stack.3d.down.right") }
-        Button { panel = .pen } label: { Label("笔：压感灵敏度、防抖", systemImage: "pencil.tip") }
+        Button { panel = .copybook } label: { menuLabel("字帖", "photo") }
+        Button { panel = .effects } label: { menuLabel("特效", "sparkles") }
+        Button { panel = .desk } label: { menuLabel("桌面", "square.stack.3d.down.right") }
     }
 
     private var replayButton: some View {
@@ -502,7 +514,7 @@ struct DeskView: View {
             save()
             replay = canvas.recording
         } label: {
-            Label("书写回放", systemImage: "play.circle")
+            menuLabel("书写回放", "play.circle")
         }
         .disabled(!canvas.canReplay)
     }
@@ -546,11 +558,6 @@ struct DeskView: View {
     @ViewBuilder
     private var trailingButtons: some View {
         Group {
-            if canvas.isZoomed {
-                Button { canvas.resetZoom() } label: {
-                    Label("还原缩放", systemImage: "arrow.down.right.and.arrow.up.left")
-                }
-            }
             Button { panel = .share } label: {
                 Label("分享或保存图片", systemImage: "square.and.arrow.up")
             }
@@ -565,6 +572,22 @@ struct DeskView: View {
         }
     }
 
+    /// A title for the menu, on one line. The system's menu folds a title too long for it onto
+    /// as many lines as it takes and heeds no line limit, so one that would not fit is cut short
+    /// here, with an ellipsis, before the menu has it.
+    private func menuLabel(_ name: String, _ symbol: String) -> Label<Text, Image> {
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        // What a menu's row has for its title beside a symbol, at the text size it is drawn in.
+        let room = 150 * font.pointSize / 17
+        func fits(_ text: String) -> Bool { (text as NSString).size(withAttributes: [.font: font]).width <= room }
+        var title = localized(name)
+        if !fits(title) {
+            while title.count > 1, !fits(title + "…") { title.removeLast() }
+            title = title.trimmingCharacters(in: .whitespaces) + "…"
+        }
+        return Label { Text(verbatim: title) } icon: { Image(systemName: symbol) }
+    }
+
     /// The menu the rest of the bar's buttons are under.
     private func moreMenu<L: View>(@ViewBuilder label: () -> L) -> some View {
         Menu {
@@ -573,7 +596,7 @@ struct DeskView: View {
                     newTitle = artwork.title
                     renaming = true
                 } label: {
-                    Label("重命名", systemImage: "pencil")
+                    menuLabel("重命名", "pencil")
                 }
             }
             replayButton
@@ -595,7 +618,6 @@ struct DeskView: View {
                     .popover(isPresented: desk.panelBinding(.copybook)) { desk.copybookPanel }
                     .popover(isPresented: desk.panelBinding(.effects)) { EffectsPanel(session: desk.session, snow: desk.$artwork.snow, preview: { desk.canvas.setSnow($0) }).panelBackground(scrolls: true) }
                     .popover(isPresented: desk.panelBinding(.desk)) { DeskPanel().panelBackground() }
-                    .popover(isPresented: desk.panelBinding(.pen)) { PenPanel(session: desk.session).panelBackground() }
                     .modifier(desk.clearConfirmation)
                     .modifier(desk.resetConfirmation)
             } else {
@@ -861,18 +883,31 @@ struct DeskView: View {
         // Along the bottom everything has to fit across the screen, so the bowls take what the
         // gauge, the brushes and the paper leave: two bowls, the paper at about 0.7 of a bowl,
         // the gauge, the brush heads, the six gaps and the dock's padding and margins.
-        let brushWidth: CGFloat = 250
-        let gaugeWidth: CGFloat = 24
-        let across = size.width - 12 - 28 - brushWidth - gaugeWidth - 6 * spacing - 10
+        // On a phone (the Duo, open or on its side) what the brush carries is a line round the
+        // ink dish, as on its small screen, and there is no bar for it; the bar comes back with
+        // a seal in the hand, to say how large it prints.
+        let ringed = Device.isPhone
+        let barred = !ringed || sealing
+        let heads: CGFloat = 250
+        let gaugeWidth: CGFloat = barred ? 24 : 0
+        let gaps: CGFloat = barred ? 6 : 5
+        let across = size.width - 12 - 28 - heads - gaugeWidth - gaps * spacing - 10
         let bowl: CGFloat = landscape ? sideBowl(height: size.height) : max(72, min(170, across / 2.7))
+        // Where the bowls are as large as they get and there is room to spare, the tools lie
+        // a little further into the tray, and some of each handle shows. Only some: they still
+        // run off the tray's edge, the one in use too, drawn out as it is, and the rim cuts
+        // every one of them off.
+        let brushWidth = heads + (ringed ? min(28, max(0, across - bowl * 2.7 - 24)) : 0)
         return stack {
             // In landscape the dock is wider than a bowl by 12 a side, and the gauge below fills
             // it: the rim buttons reach out to the gauge's right end.
-            inkstone(side: bowl, rim: landscape ? 12 : 4, arrowEdge: onLeft ? .leading : .top)
+            inkstone(side: bowl, rim: landscape ? 12 : 4, arrowEdge: onLeft ? .leading : .top, ring: ringed)
             waterBowl(side: bowl, rim: landscape ? 12 : 4)
-            gauge(vertical: !landscape)
-                .frame(width: landscape ? nil : gaugeWidth, height: landscape ? nil : bowl)
-                .padding(.top, landscape ? 6 : 0)
+            if barred {
+                gauge(vertical: !landscape)
+                    .frame(width: landscape ? nil : gaugeWidth, height: landscape ? nil : bowl)
+                    .padding(.top, landscape ? 6 : 0)
+            }
             Spacer(minLength: 0)
             if landscape {
                 brushDock(count: sideBrushes(height: size.height), margin: onLeft ? 12 : 0, arrowEdge: onLeft ? .leading : .trailing)
@@ -944,8 +979,12 @@ struct DeskView: View {
                     inkstone(side: bowl, rim: 2, ring: true)
                     waterBowl(side: bowl, rim: 2)
                 }
-                // A small pile of sheets, not a mat under the dishes.
-                paperPile.frame(width: min(left * 0.62, 132)).frame(maxHeight: .infinity)
+                // A pile of whole sheets, not a strip of one: it lies half out of the tray, over
+                // its lower rim, which cuts it off as the far rim does the tools' handles. What
+                // shows is its top, where the paper's name is written.
+                Color.clear
+                    .frame(maxHeight: .infinity)
+                    .overlay(alignment: .top) { paperPile.frame(width: min(left * 0.74, 160), height: 132) }
             }
             .frame(width: left)
             brushDock(count: brushes, named: false, scale: scale, tucked: hidden)
@@ -1015,7 +1054,7 @@ struct DeskView: View {
             makingSeal = true
         })
         dock.brushPanel = panelBinding(.brush)
-        dock.brushChoices = AnyView(BrushPanel(session: session).panelBackground())
+        dock.brushChoices = AnyView(BrushPanel(session: session).panelBackground(scrolls: true))
         dock.rubberPanel = panelBinding(.eraser)
         dock.rubberChoices = AnyView(EraserPanel(session: session, hasGuides: artwork.guide.style != .none).panelBackground())
         return dock
@@ -1026,7 +1065,7 @@ struct DeskView: View {
         Button {
             panel = .paper
         } label: {
-            PaperStack(paper: artwork.paper, caption: "\(Int(artwork.widthCM))×\(Int(artwork.heightCM))")
+            PaperStack(paper: artwork.paper, caption: "\(Int(artwork.widthCM))×\(Int(artwork.heightCM))", lettered: .top)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1295,7 +1334,6 @@ struct DeskView: View {
         case "ink": .ink
         case "paper": .paper
         case "desk": .desk
-        case "pen": .pen
         case "share": .share
         case "copybook": .copybook
         case "effects": .effects

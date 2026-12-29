@@ -53,11 +53,12 @@ METALS = {
     "graphite": (0.05, (0.205, 0.210, 0.222)),
 }
 
-# The plain desks (white, grey, black) are painted: one grey picture of a painted, pitted
-# surface for all of them, which the app multiplies by the desk's colour. `MATTE[1]` is how far
+# The plain desks (white, grey, black) are painted: one grey picture for all of them, which the
+# app multiplies by the desk's colour. It is the tray's even speckle, fainter: a plastered wall's
+# pits and trowel marks made the desk look like rough paper. `MATTE[1]` is how far
 # its grain strays from flat; its lightest is white, and `WoodSurface.matteLight` is what it
 # comes to over all, which this prints.
-MATTE = ("beige_wall_002_diff_2k.jpg", 0.02, 1536)
+MATTE = (METAL_SOURCE, 0.011, 1536)
 
 
 def write(im, name):

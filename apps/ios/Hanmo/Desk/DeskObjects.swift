@@ -57,7 +57,7 @@ struct WoodSurface: View {
     var material: DeskMaterial?
     /// How light the painted surface's picture is over all (`MATTE` in
     /// design/desk-surfaces/make.py prints it), and how wide one tile of it lies, in points.
-    private static let matteLight = 0.9489
+    private static let matteLight = 0.9706
     private static let matteTile: CGFloat = 640
     /// How wide one tile of the linen's picture lies.
     private static let linenTile: CGFloat = 300
@@ -124,6 +124,9 @@ struct FeltMat: View {
     private static let margin: CGFloat = 30
     private static let side: CGFloat = 260
     private static let corner: CGFloat = 56
+    /// How round its corners are cut, where it lies by the corners of a screen that has round
+    /// ones; square as the render's otherwise.
+    var radii: RectangleCornerRadii?
 
     var body: some View {
         let fill = FeltFill(color: FeltColor.find(feltID, dark: (system ?? scheme) == .dark).rgb)
@@ -149,11 +152,19 @@ struct FeltMat: View {
     @available(iOS 17, *)
     private func edge(_ picture: String) -> some View {
         GeometryReader { geo in
-            Rectangle()
-                .fill(.black)
-                .colorEffect(ShaderLibrary.feltEdge(
-                    .float2(geo.size.width - 2 * Self.margin, geo.size.height - 2 * Self.margin),
-                    .float3(Self.margin, Self.side, Self.corner), .image(Image(picture))))
+            let size = CGSize(width: geo.size.width - 2 * Self.margin, height: geo.size.height - 2 * Self.margin)
+            let shape = Shader.Argument.float3(Self.margin, Self.side, Self.corner)
+            if let r = radii {
+                Rectangle()
+                    .fill(.black)
+                    .colorEffect(ShaderLibrary.feltEdgeRound(
+                        .float2(size), shape, .float4(r.topLeading, r.topTrailing, r.bottomTrailing, r.bottomLeading),
+                        .image(Image(picture))))
+            } else {
+                Rectangle()
+                    .fill(.black)
+                    .colorEffect(ShaderLibrary.feltEdge(.float2(size), shape, .image(Image(picture))))
+            }
         }
         .padding(-Self.margin)
     }
@@ -163,9 +174,10 @@ struct FeltMat: View {
 /// is the middle of where the sheet lies at rest.
 struct FeltUnderSheet: View {
     @ObservedObject var view: SheetView
+    var radii: RectangleCornerRadii?
 
     var body: some View {
-        FeltMat()
+        FeltMat(radii: radii)
             .scaleEffect(view.zoom)
             .offset(x: view.pan.x, y: view.pan.y)
     }
@@ -794,6 +806,8 @@ struct PaperStack: View {
     let paper: PaperKind
     /// Written on the top sheet under the paper's name: its size.
     var caption: String?
+    /// Where on the top sheet that is written: at its top where the rest of it is out of sight.
+    var lettered: Alignment = .center
 
     /// How each sheet under the top one lies askew: its turn in degrees, and how far it is
     /// pushed off, as a share of the room left round the pile.
@@ -812,7 +826,7 @@ struct PaperStack: View {
                         .offset(x: lie.x * room * 0.6, y: lie.y * room * 0.6)
                 }
                 PaperSheet(paper: paper, top: true)
-                    .overlay {
+                    .overlay(alignment: lettered) {
                         VStack(spacing: 3) {
                             Text(paper.localizedName)
                                 .font(.system(size: 13, weight: .medium, design: .serif))
@@ -826,6 +840,7 @@ struct PaperStack: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                         .padding(.horizontal, 6)
+                        .padding(.vertical, 10)
                         .foregroundStyle(paper.flecks > 0 ? Color(red: 0.95, green: 0.8, blue: 0.4) : Color.black.opacity(0.45))
                     }
             }
