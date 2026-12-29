@@ -1,6 +1,7 @@
 {
   "name": "hanmo",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "packageManager": "pnpm@10.12.4",
   "scripts": {
     "dev": "pnpm --filter @hanmo/web dev",
