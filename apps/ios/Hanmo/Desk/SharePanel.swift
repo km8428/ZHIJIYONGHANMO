@@ -1083,11 +1083,13 @@ enum LivePhoto {
 
     /// It, for the share sheet, which does not know by itself what to show of one at its top.
     final class Item: NSObject, UIActivityItemSource {
-        private let photo: PHLivePhoto, still: URL
+        private let photo: PHLivePhoto
+        fileprivate let still: URL, clip: URL
 
-        init(_ photo: PHLivePhoto, still: URL) {
+        init(_ photo: PHLivePhoto, still: URL, clip: URL) {
             self.photo = photo
             self.still = still
+            self.clip = clip
         }
 
         func activityViewControllerPlaceholderItem(_ sheet: UIActivityViewController) -> Any { photo }
@@ -1112,7 +1114,52 @@ enum LivePhoto {
                 done.resume(returning: info[PHLivePhotoInfoErrorKey] == nil ? photo : nil)
             }
         }
-        return photo.map { Item($0, still: still) }
+        return photo.map { Item($0, still: still, clip: clip) }
+    }
+
+    /// 存储实况照片 in the share sheet. The system's own asks to see the whole photo library before
+    /// it saves one; this only asks to add to it, as saving a picture or a video does.
+    final class Save: UIActivity {
+        static let type = UIActivity.ActivityType("so.oooo.hanmo.saveLivePhoto")
+        private let item: Item
+        /// What came of it, once it has been tried.
+        private(set) var refused = false
+
+        init(_ item: Item) { self.item = item }
+
+        override class var activityCategory: UIActivity.Category { .action }
+        override var activityType: UIActivity.ActivityType? { Self.type }
+        override var activityTitle: String? { String(localized: "存储实况照片") }
+        override var activityImage: UIImage? { UIImage(systemName: "square.and.arrow.down") }
+        override func canPerform(withActivityItems items: [Any]) -> Bool { true }
+
+        override func perform() {
+            let still = item.still, clip = item.clip
+            Task { @MainActor in
+                let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+                guard access == .authorized || access == .limited else {
+                    refused = true
+                    activityDidFinish(false)
+                    return
+                }
+                do {
+                    try await Self.add(still: still, clip: clip)
+                    activityDidFinish(true)
+                } catch {
+                    refused = true
+                    activityDidFinish(false)
+                }
+            }
+        }
+
+        /// Off the main actor: the library runs the changes on a queue of its own.
+        private nonisolated static func add(still: URL, clip: URL) async throws {
+            try await PHPhotoLibrary.shared().performChanges {
+                let new = PHAssetCreationRequest.forAsset()
+                new.addResource(with: .photo, fileURL: still, options: nil)
+                new.addResource(with: .pairedVideo, fileURL: clip, options: nil)
+            }
+        }
     }
 }
 
@@ -1179,10 +1226,20 @@ struct ShareAnchor: UIViewRepresentable {
                 }
             }
 
-            let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            let save = items.lazy.compactMap { $0 as? LivePhoto.Item }.first.map(LivePhoto.Save.init)
+            let sheet = UIActivityViewController(activityItems: items, applicationActivities: save.map { [$0] })
+            if save != nil { sheet.excludedActivityTypes = [.saveToCameraRoll] }
             // Saved, sent or copied, not just closed: one of the good moments a rating is asked after.
-            sheet.completionWithItemsHandler = { _, completed, _, _ in
-                if completed { Task { @MainActor in ReviewPrompt.shared() } }
+            sheet.completionWithItemsHandler = { [weak window] activity, completed, _, _ in
+                Task { @MainActor in
+                    if completed { ReviewPrompt.shared() }
+                    guard let window else { return }
+                    if completed, activity == .saveToCameraRoll || activity == LivePhoto.Save.type {
+                        SavedToast.show(.saved, in: window)
+                    } else if save?.refused == true {
+                        SavedToast.show(.refused, in: window)
+                    }
+                }
             }
             if let popover = sheet.popoverPresentationController {
                 if let view {

@@ -114,16 +114,17 @@ final class CanvasController: ObservableObject {
     /// The sheet as a picture, by default at the full resolution it was written in.
     /// `paper: false` gives the ink alone on a transparent ground.
     /// `effects` lays whatever lies on the strokes (snow) over it, as it lies now.
-    func picture(guides: Bool, paper: Bool = true, copybook: Bool = true, effects: Bool = false, maxSide: Int = 6000) -> UIImage? {
+    /// `lying` gives the sheet as it is seen on the desk, its edge torn and clear past that.
+    func picture(guides: Bool, paper: Bool = true, copybook: Bool = true, effects: Bool = false, lying: Bool = false, maxSide: Int = 6000) -> UIImage? {
         guard let view, let renderer = view.renderer,
-              let image = renderer.image(maxSide: maxSide, guides: guides, bare: !paper, copybook: copybook) else { return nil }
+              let image = renderer.image(maxSide: maxSide, guides: guides, bare: !paper, copybook: copybook, lying: lying) else { return nil }
         guard effects, let base = image.cgImage,
               let layer = view.snow, layer.on,
               let snow = layer.still(width: base.width, height: base.height, queue: renderer.queue) else { return image }
         // The sheet without its paper is straight alpha and the snow premultiplied: they are
         // put together here rather than blended on the GPU.
         let space = CGColorSpaceCreateDeviceRGB()
-        let info = CGBitmapInfo.byteOrder32Little.rawValue | (paper ? CGImageAlphaInfo.noneSkipFirst : CGImageAlphaInfo.premultipliedFirst).rawValue
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | (paper && !lying ? CGImageAlphaInfo.noneSkipFirst : CGImageAlphaInfo.premultipliedFirst).rawValue
         guard let ctx = CGContext(data: nil, width: base.width, height: base.height, bitsPerComponent: 8, bytesPerRow: base.width * 4,
                                   space: space, bitmapInfo: info) else { return image }
         let all = CGRect(x: 0, y: 0, width: base.width, height: base.height)
@@ -640,7 +641,8 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         flushStamps()
         renderer?.beginUndoStep(wholeSheet: true, tag: recorder.clear())
         renderer?.clear()
-        snow?.inkChanged()
+        // The snow on the old sheet goes with it, rather than drop onto the new one.
+        if let renderer { snow?.layOut(width: renderer.width, height: renderer.height) }
         syncController()
         wake()
     }

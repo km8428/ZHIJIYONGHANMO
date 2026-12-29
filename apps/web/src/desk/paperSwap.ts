@@ -1,5 +1,5 @@
-// Port of apps/ios/Hanmo/Desk/PaperSwap.swift and Shaders/PaperSwap.metal: changing the sheet
-// crumples the old one into a ball and throws it into a waste-paper basket that pops up from
+// Changing the sheet (the app has a scene of its own, apps/ios/Hanmo/Desk/PaperSwap.swift):
+// it crumples the old one into a ball and throws it into a waste-paper basket that pops up from
 // the bottom left, while the new sheet unrolls onto the desk. Played in its own layer over the
 // stage: two small WebGL canvases for the sheets, two 2D canvases for the basket.
 import type { Rect } from '../gfx/compositor';
