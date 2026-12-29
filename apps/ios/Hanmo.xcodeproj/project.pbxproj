@@ -27,12 +27,14 @@
 		51967DF5DA1A334BED00DBB6 /* DeskObjects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73E7100B3E836BB080BB13B0 /* DeskObjects.swift */; };
 		54CE55E01512B90077202C27 /* Decor in Resources */ = {isa = PBXBuildFile; fileRef = 33E568EDEC1479AC546B9988 /* Decor */; };
 		55F9D92F82AAF3C93B3F1989 /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDEF695C7C1FDD84ECB1B270 /* Device.swift */; };
+		573652A0BB60395A81DEBE7A /* SealHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC322FC1EBEE3F8D9B8ACA3B /* SealHaptics.swift */; };
 		584E4B41059BEB3D74DBE339 /* ReplayProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A972A6088EA4A0CBBABD5CBB /* ReplayProbe.swift */; };
 		5876607196B9FF58925B1435 /* chongxi_seal.otf in Resources */ = {isa = PBXBuildFile; fileRef = 1AAB55941B7D39D0C8797F0D /* chongxi_seal.otf */; settings = {ASSET_TAGS = ("seal-font-chongxi", ); }; };
 		6192D4801B54A91B71D0D733 /* Glass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EC1B1FAE8DF2AF7DFE1E761 /* Glass.swift */; };
 		626FD03F1BD263A04769B394 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BB19C27D27F685BBE90BA20 /* Models.swift */; };
 		633F76F7F0C474E7645B2D2C /* SealMaking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ECF9A88AA630098E4F56560 /* SealMaking.swift */; };
 		64A3D05E90B971357B3AFF66 /* PlaybackVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = E89355923FCBFDB62102C2AA /* PlaybackVideo.swift */; };
+		64DE4404CB4B200D9D6C0B78 /* IconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBA3A9803DFCCD0E0281DFE5 /* IconView.swift */; };
 		70CB8E45E8722535C41ECFD5 /* InkstoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 194EAEE2C6DFF5866FE50291 /* InkstoneView.swift */; };
 		710E0304EDF0F7CFF32CACC4 /* SealMaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 187062C72127EDDFD73FF9FB /* SealMaker.swift */; };
 		7691C0416F00339BBE9B82DD /* Perf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 349BC33F903093B6D9B3CB37 /* Perf.swift */; };
@@ -64,6 +66,7 @@
 		E23F52465BEB958CAE8168F6 /* MadeWithAirBuild.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0167D732F67C6E054E5780ED /* MadeWithAirBuild.swift */; };
 		E35098C3E0843BECAD9B946F /* Seals in Resources */ = {isa = PBXBuildFile; fileRef = 5EF24A9F04D877C2A2E1EE8D /* Seals */; };
 		E665D810E9E76E0462E5BD1D /* InkRecording.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C1B452EE3F81EEE2E67A7CA /* InkRecording.swift */; };
+		EE47B8AE1ECDA73CC3960801 /* IconArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC43F5D9C0C1DE79D54FDA7 /* IconArt.swift */; };
 		F045BCE30E334C1BFA27CB6D /* PaperSwap.metal in Sources */ = {isa = PBXBuildFile; fileRef = 1E333D4CCB3BE0A9311C141C /* PaperSwap.metal */; };
 		F08FE9463D302807637ADDA5 /* PaperRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF54BAC4DE32A8671AA04F14 /* PaperRenderer.swift */; };
 		F1BC72C5FCEC19B835FD7420 /* PlaybackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 430C13A157AEFCFAC153AECC /* PlaybackView.swift */; };
@@ -90,6 +93,7 @@
 		349BC33F903093B6D9B3CB37 /* Perf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Perf.swift; sourceTree = "<group>"; };
 		363AB205774D602DDBA85F8F /* StrokeEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StrokeEngine.swift; sourceTree = "<group>"; };
 		384441B0D33A53EDB814DBAC /* OnboardingGlyphs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingGlyphs.swift; sourceTree = "<group>"; };
+		3AC43F5D9C0C1DE79D54FDA7 /* IconArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconArt.swift; sourceTree = "<group>"; };
 		40BD57FE8D756F0D052844E5 /* AppPurchases.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPurchases.swift; sourceTree = "<group>"; };
 		420FBFFADB3A33F8004F8A93 /* HanmoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HanmoApp.swift; sourceTree = "<group>"; };
 		430C13A157AEFCFAC153AECC /* PlaybackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackView.swift; sourceTree = "<group>"; };
@@ -129,12 +133,14 @@
 		AE5D2CA0725DEC14A46FD796 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B7121BE110A712848BA7ED90 /* ReviewPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewPrompt.swift; sourceTree = "<group>"; };
 		B93708C4BE94A5C24F75E217 /* InkRebuild.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkRebuild.swift; sourceTree = "<group>"; };
+		BC322FC1EBEE3F8D9B8ACA3B /* SealHaptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SealHaptics.swift; sourceTree = "<group>"; };
 		BDEF695C7C1FDD84ECB1B270 /* Device.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Device.swift; sourceTree = "<group>"; };
 		CAE6EDECF2FA7D6AF9FBF50A /* DeskSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskSession.swift; sourceTree = "<group>"; };
 		CB260D0EBB6EF8656E199ACA /* OnboardingGlyphs-NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "OnboardingGlyphs-NOTICE.txt"; sourceTree = "<group>"; };
 		CC5C8051ED335D378449307C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		CF54BAC4DE32A8671AA04F14 /* PaperRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperRenderer.swift; sourceTree = "<group>"; };
 		DB8B6F673EB798FA92305A49 /* ArtworkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtworkStore.swift; sourceTree = "<group>"; };
+		DBA3A9803DFCCD0E0281DFE5 /* IconView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconView.swift; sourceTree = "<group>"; };
 		DC162F741C912C4FC1DFC767 /* OnboardingTrial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingTrial.swift; sourceTree = "<group>"; };
 		DF03567323D168088A2502C0 /* GalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GalleryView.swift; sourceTree = "<group>"; };
 		E89355923FCBFDB62102C2AA /* PlaybackVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackVideo.swift; sourceTree = "<group>"; };
@@ -211,6 +217,15 @@
 			path = Samples;
 			sourceTree = "<group>";
 		};
+		5C35B11BA451E89D47E7CB1F /* Icons */ = {
+			isa = PBXGroup;
+			children = (
+				3AC43F5D9C0C1DE79D54FDA7 /* IconArt.swift */,
+				DBA3A9803DFCCD0E0281DFE5 /* IconView.swift */,
+			);
+			path = Icons;
+			sourceTree = "<group>";
+		};
 		6AC957A3556F271200BA09BA /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -233,6 +248,7 @@
 				D5F8D31F077AAE178C104769 /* App */,
 				1BCCE1A15B33E10EF15EE054 /* Desk */,
 				C29097638A58B8E13916D0C5 /* Gallery */,
+				5C35B11BA451E89D47E7CB1F /* Icons */,
 				972F1A191855402C4BF0E999 /* Ink */,
 				F3AC0E438D814294ACE4CF50 /* Inkstone */,
 				3655529ADEC9E7F37FC114D4 /* Models */,
@@ -256,6 +272,7 @@
 				A972A6088EA4A0CBBABD5CBB /* ReplayProbe.swift */,
 				FAA3BA1B958138A52EEE56E7 /* Seal.swift */,
 				6ACAF5538935A65C3F3ABC92 /* SealArt.swift */,
+				BC322FC1EBEE3F8D9B8ACA3B /* SealHaptics.swift */,
 				6ECF9A88AA630098E4F56560 /* SealMaking.swift */,
 				8FECA99E25FFE8556DCB2304 /* SnowLayer.swift */,
 				363AB205774D602DDBA85F8F /* StrokeEngine.swift */,
@@ -435,6 +452,8 @@
 				6192D4801B54A91B71D0D733 /* Glass.swift in Sources */,
 				F9FD2164B497EC2F7E2ACDAB /* HanmoApp.swift in Sources */,
 				2CB69DF7EA3A2EC7EF702B05 /* HeroInk.metal in Sources */,
+				EE47B8AE1ECDA73CC3960801 /* IconArt.swift in Sources */,
+				64DE4404CB4B200D9D6C0B78 /* IconView.swift in Sources */,
 				A8EC182BE8D4B6390D0B1EDF /* InkRebuild.swift in Sources */,
 				E665D810E9E76E0462E5BD1D /* InkRecording.swift in Sources */,
 				1C1CA481D0C3EA1B85B14E5A /* Inkstone.metal in Sources */,
@@ -463,6 +482,7 @@
 				8F6F120B0E826326121D2831 /* SampleBaker.swift in Sources */,
 				8ECB245A8B9188A0D6BFE247 /* Seal.swift in Sources */,
 				F732990914E96BDABC01C612 /* SealArt.swift in Sources */,
+				573652A0BB60395A81DEBE7A /* SealHaptics.swift in Sources */,
 				710E0304EDF0F7CFF32CACC4 /* SealMaker.swift in Sources */,
 				633F76F7F0C474E7645B2D2C /* SealMaking.swift in Sources */,
 				945E17EB25BD51582AA51BFA /* SealTray.swift in Sources */,
@@ -603,10 +623,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Hanmo/Hanmo.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = 4J5MYA2B5V;
 				EMBED_ASSET_PACKS_IN_PRODUCT_BUNDLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -621,7 +642,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.3.1;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = so.oooo.hanmo;
 				PRODUCT_NAME = Hanmo;
@@ -635,10 +656,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Hanmo/Hanmo.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 15;
 				DEVELOPMENT_TEAM = 4J5MYA2B5V;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Hanmo/Info.plist;
@@ -652,7 +674,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.3;
+				MARKETING_VERSION = 1.3.1;
 				MTL_FAST_MATH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = so.oooo.hanmo;
 				PRODUCT_NAME = Hanmo;

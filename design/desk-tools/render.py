@@ -34,6 +34,15 @@ def render(scene, asset, layer=""):
     strip_render_metadata(path)
 
 
+def image_set(asset):
+    folder = CATALOG / f"{asset}.imageset"
+    folder.mkdir(exist_ok=True)
+    (folder / "Contents.json").write_text(
+        '{\n  "images": [\n    {\n      "filename": "%s.png",\n      "idiom": "universal"\n    }\n  ],\n'
+        '  "info": {\n    "author": "xcode",\n    "version": 1\n  }\n}\n' % asset
+    )
+
+
 bpy.ops.wm.open_mainfile(filepath=str(HERE / "brushes.blend"))
 for kind in ("xiaokai", "zhongkai", "dakai", "dou"):
     brush = bpy.data.scenes[kind]
@@ -41,4 +50,5 @@ for kind in ("xiaokai", "zhongkai", "dakai", "dou"):
     render(brush, f"Brush-{kind}-ink", "Ink")
 
 bpy.ops.wm.open_mainfile(filepath=str(HERE / "eraser.blend"))
-render(bpy.data.scenes["eraser"], "Eraser")
+eraser = bpy.data.scenes["eraser"]
+render(eraser, "Eraser")

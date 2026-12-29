@@ -36,6 +36,8 @@ struct Subtitle: ViewModifier {
 /// that sheet as tall as the panel, or lets one that scrolls be pulled up.
 private struct PhonePanel: ViewModifier {
     var scrolls: Bool
+    /// One that scrolls and has much to show comes up most of the way, not half.
+    var tall = false
     @State private var height: CGFloat = 420
 
     func body(content: Content) -> some View {
@@ -43,7 +45,7 @@ private struct PhonePanel: ViewModifier {
             content
         } else if scrolls {
             content
-                .presentationDetents([.medium, .large])
+                .presentationDetents(tall ? [.fraction(0.78), .large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
         } else {
             content
@@ -56,7 +58,13 @@ private struct PhonePanel: ViewModifier {
 }
 
 extension View {
-    func phonePanel(scrolls: Bool = false) -> some View { modifier(PhonePanel(scrolls: scrolls)) }
+    /// A panel's width: so much in a popover, and in the sheet a phone shows it as, all the sheet
+    /// has, up to where a slider would grow too long.
+    func panelWidth(_ width: CGFloat) -> some View {
+        frame(idealWidth: width, maxWidth: Device.isPhone ? 560 : width)
+    }
+
+    func phonePanel(scrolls: Bool = false, tall: Bool = false) -> some View { modifier(PhonePanel(scrolls: scrolls, tall: tall)) }
 }
 
 /// Tells whether the device's hinge is part way open, as an iPhone Duo stood up like a laptop:

@@ -7,36 +7,34 @@ struct MadeWithAirBuild: View {
 
     @ScaledMetric(relativeTo: .footnote) private var logoSize = 30.0
 
+    @Environment(\.colorScheme) private var scheme
+
+    /// How bright the lit lip under a cut is: on a dark page there is little light to catch.
+    private var lip: Color { .white.opacity(scheme == .dark ? 0.22 : 0.95) }
+
     var body: some View {
         Link(destination: Self.url) {
             VStack(spacing: 8) {
-                Color.clear
+                // The mark cut into the page, as the icons are: a hollow, dark under its upper
+                // wall, and the lip below it lit.
+                AirBuildMark()
+                    .fill(Color.black.opacity(scheme == .dark ? 0.55 : 0.5)
+                        .shadow(.inner(color: .black.opacity(0.75), radius: 1.6, y: 1.8)))
+                    .background { AirBuildMark().fill(lip).offset(y: 1.2) }
                     .frame(width: logoSize, height: logoSize)
-                    .airBuildGlass()
                     .accessibilityHidden(true)
+                // The words are cut too: darker than the page, with the same lit lip.
                 Text("使用 AirBuild 制作")
+                    .fontWeight(.medium)
+                    .foregroundStyle(Color.primary.opacity(scheme == .dark ? 0.5 : 0.55))
+                    .shadow(color: lip, radius: 0, y: 1)
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(.rect)
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-    }
-}
-
-private extension View {
-    /// The mark as a piece of system glass; a plain material where the system has none.
-    @ViewBuilder
-    func airBuildGlass() -> some View {
-        if Perf.noGlass {
-            background(Color(white: 0.5, opacity: 0.45), in: AirBuildMark())
-        } else if #available(iOS 26, *) {
-            glassEffect(.regular, in: AirBuildMark())
-        } else {
-            background(.regularMaterial, in: AirBuildMark())
-        }
     }
 }
 

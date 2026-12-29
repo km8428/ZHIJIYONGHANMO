@@ -91,7 +91,7 @@ struct CoupletSharePanel: View {
                     Button {
                         if on { if chosen.count > 1 { chosen.remove(role) } } else { chosen.insert(role) }
                     } label: {
-                        Label(role.localizedName, systemImage: on ? "checkmark.circle.fill" : "circle")
+                        Label(verbatim: role.localizedName, icon: on ? .checkCircleFill : .circle)
                             .font(.system(size: 14, weight: on ? .semibold : .regular))
                             .frame(maxWidth: .infinity, minHeight: 38)
                             .background(Color.primary.opacity(on ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 10))
@@ -132,7 +132,7 @@ struct CoupletSharePanel: View {
             .disabled(working)
         }
         .padding(20)
-        .frame(width: 340)
+        .panelWidth(340)
     }
 
     private func share() {

@@ -38,7 +38,7 @@ marketing/appstore/tools/                        截图、套壳的脚本和标�
    然后 `xcrun simctl install` 到下面三台模拟器。
 2. `tools/capture.sh <target> <lang,...|all>` 截原始画面到 `build/raw`（git 忽略）。
    - 用专门的模拟器，按名字找：`HM-Shots-iPhone-17-Pro-Max`、`HM-Shots-iPad-Pro-13-inch-M5-12GB`、`HM-Shots-iPhone-Duo`（iOS 27.1），用 `xcrun simctl create` 建。
-   - 场景靠 Debug 版的启动参数：`-openDesk -shotWork <示例作品 id>` 打开某件作品，`-shotPanel <brush|ink|paper|desk|pen|share|copybook>` 打开面板，`-shotReplay YES` 开始回放；`-pro` 跳过付费墙。
+   - 场景靠 Debug 版的启动参数：`-openDesk -shotWork <示例作品 id>` 打开某件作品，`-shotPanel <brush|ink|paper|desk|share|copybook>` 打开面板，`-shotReplay YES` 开始回放；`-pro` 跳过付费墙。
    - 第一次装好后先打开一次作品集，等示例作品"上墨"完再截。
    - iPhone Duo 的姿态没有命令行开关，要在模拟器里改（或用 Claude 的模拟器工具 `set_posture` / `rotate`）：
      展开横放截 `duo-inner`，再逆时针转成竖放截 `duo-upright`，合上截 `duo-outer`。

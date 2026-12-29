@@ -2,7 +2,7 @@
 # Launches Hanmo in a simulator in one language and takes one screenshot.
 # usage: sim-shot.sh <udid> <lang> <out.png> <display|-> <wait> [launch args...]
 # The launch args are the Debug-only screenshot switches: -openDesk -shotWork <id>,
-# -shotPanel <brush|ink|paper|desk|pen|share|copybook>, -shotReplay YES.
+# -shotPanel <brush|ink|paper|desk|share|copybook>, -shotReplay YES.
 set -e
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode-27.2.0.app/Contents/Developer}
 udid=$1 lang=$2 out=$3 display=$4 wait=$5

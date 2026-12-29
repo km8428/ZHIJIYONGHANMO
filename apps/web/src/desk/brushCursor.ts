@@ -365,7 +365,8 @@ export class BrushCursor {
       canvas.width = cw;
       canvas.height = ch;
     }
-    const c = canvas.getContext('2d')!;
+    // Kept on the CPU: the profile below is read back at once, and would wait on a busy GPU.
+    const c = canvas.getContext('2d', { willReadFrequently: true })!;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, cw, ch);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);

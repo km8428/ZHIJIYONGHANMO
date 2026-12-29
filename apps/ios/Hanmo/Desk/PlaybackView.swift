@@ -34,7 +34,7 @@ struct PlaybackView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            DeskButton(symbol: "xmark", label: "关闭回放", action: onClose)
+            DeskButton(symbol: .xmark, label: "关闭回放", action: onClose)
             Text(artwork.title)
                 .font(.system(size: 18, weight: .semibold, design: .serif))
                 .foregroundStyle(desk.textColor)
@@ -42,9 +42,9 @@ struct PlaybackView: View {
                 .lineLimit(1)
             Spacer(minLength: 12)
             if canvas.isZoomed {
-                DeskButton(symbol: "arrow.down.right.and.arrow.up.left", label: "还原缩放") { canvas.resetZoom() }
+                DeskButton(symbol: .shrink, label: "还原缩放") { canvas.resetZoom() }
             }
-            DeskButton(symbol: "square.and.arrow.up", label: "导出视频") {
+            DeskButton(symbol: .share, label: "导出视频") {
                 canvas.pause()
                 // Watching is free; taking the video away is Pro.
                 if pro.isPro { exporting = true } else { paywall = true }
@@ -66,15 +66,14 @@ struct PlaybackView: View {
             Button {
                 canvas.restart()
             } label: {
-                Image(systemName: "backward.end.fill").frame(width: 36, height: 36)
+                IconView(.toStart, size: 22).frame(width: 36, height: 36)
             }
             .accessibilityLabel("从头播放")
 
             Button {
                 if canvas.isPlaying { canvas.pause() } else { canvas.resume() }
             } label: {
-                Image(systemName: canvas.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 20))
+                IconView(canvas.isPlaying ? .pause : .play, size: 26)
                     .frame(width: 40, height: 40)
             }
             .accessibilityLabel(canvas.isPlaying ? "暂停" : "播放")
@@ -196,7 +195,7 @@ struct VideoExportPanel: View {
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .panelWidth(340)
         .interactiveDismissDisabled(progress != nil)
         .onDisappear { job?.cancel() }
     }

@@ -10,7 +10,13 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
+    /// A page of the home's tabs, not a sheet over the gallery: nothing to close, and it lies
+    /// on the desk itself.
+    var embedded = false
+
     @State private var paywall: PaywallReason?
+    /// How the gallery lays its works out: the row that counts them shows it.
+    @AppStorage("galleryWaterfall") private var waterfall = true
 
     @CurrentDesk private var desk
 
@@ -20,14 +26,18 @@ struct SettingsView: View {
             // back, where each device has them.
             page
                 .navigationTitle("设置")
-                .navigationBarTitleDisplayMode(.large)
+                // As a page of the home its title stands where the other pages' do.
+                .toolbarTitleDisplayMode(embedded ? .inlineLarge : .large)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Label("关闭", systemImage: "xmark")
+                    if embedded { NewSheetBarItem() }
+                    if !embedded {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button {
+                                dismiss()
+                            } label: {
+                                Label("关闭", icon: .xmark)
+                            }
                         }
                     }
                 }
@@ -52,7 +62,7 @@ struct SettingsView: View {
                 }
 
                 SettingsCard {
-                    SettingsRow(symbol: "square.stack.3d.up.fill", title: "我的作品") {
+                    SettingsRow(symbol: waterfall ? .waterfall : .grid, title: "我的作品") {
                         Text(pro.isPro ? String(localized: "\(store.ownCount) 件") : "\(store.ownCount) / \(ProStore.freeWorks)")
                             .monospacedDigit()
                     }
@@ -61,7 +71,7 @@ struct SettingsView: View {
                 SettingsFootnote(text: Text(pro.isPro ? "示例作品不计在内。" : "免费版最多存放 \(ProStore.freeWorks) 件自己的作品。示例作品可以随意修改，不占额度。"))
 
                 SettingsCard {
-                    SettingsRow(symbol: "icloud.fill", title: "iCloud 同步") {
+                    SettingsRow(symbol: .cloud, title: "iCloud 同步") {
                         Toggle("iCloud 同步", isOn: Binding(get: { pro.cloudOn }, set: { on in
                             if pro.isPro { pro.cloudWanted = on } else if on { paywall = .cloud }
                         }))
@@ -69,7 +79,7 @@ struct SettingsView: View {
                     }
                     if pro.cloudOn {
                         SettingsDivider()
-                        SettingsRow(symbol: "checkmark.icloud.fill", title: "状态") {
+                        SettingsRow(symbol: .cloudCheck, title: "状态") {
                             Text(cloudStatus)
                                 .multilineTextAlignment(.trailing)
                         }
@@ -78,7 +88,7 @@ struct SettingsView: View {
                             Button {
                                 store.sync()
                             } label: {
-                                SettingsRow(symbol: "arrow.triangle.2.circlepath", title: "立即同步") {
+                                SettingsRow(symbol: .sync, title: "立即同步") {
                                     if store.cloudState == .syncing { ProgressView() }
                                 }
                             }
@@ -95,9 +105,8 @@ struct SettingsView: View {
                     Button {
                         openURL(ReviewPrompt.writeURL)
                     } label: {
-                        SettingsRow(symbol: "star.fill", title: "给翰墨评分") {
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 13, weight: .semibold))
+                        SettingsRow(symbol: .star, title: "给翰墨评分") {
+                            IconView(.arrowUpRight, size: 17)
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -106,9 +115,8 @@ struct SettingsView: View {
                     NavigationLink {
                         FontCreditsView()
                     } label: {
-                        SettingsRow(symbol: "textformat", title: "字体信息") {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
+                        SettingsRow(symbol: .font, title: "字体信息") {
+                            IconView(.chevronRight, size: 17)
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -125,16 +133,23 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 36)
             }
-            .padding(.horizontal, 20)
+            // On the desk the page is a sheet of paper on the felt, so it reads on any desk:
+            // over grain or weave its cards and small print would be lost.
+            .modifier(OnDesk(on: embedded))
+            .padding(.horizontal, embedded ? 0 : 20)
             .padding(.top, 12)
             .padding(.bottom, 28)
-            .frame(maxWidth: 560)
+            .frame(maxWidth: embedded ? 700 : 560)
             .frame(maxWidth: .infinity)
             .animation(.snappy(duration: 0.3), value: pro.cloudOn)
             .animation(.snappy(duration: 0.3), value: pro.isPro)
         }
+        // The sheet and the mat run on past the page's end, to the foot of the screen.
+        .onDeskSheetRuns(embedded)
         // The sheet lies on the same desk as the gallery behind it.
-        .background { WoodSurface().ignoresSafeArea() }
+        .background {
+            if embedded { WoodSurface().ignoresSafeArea() } else { Color(.systemGroupedBackground).ignoresSafeArea() }
+        }
     }
 
     /// The dark card that opens the page: an invitation to Pro, or the receipt for it.
@@ -142,8 +157,7 @@ struct SettingsView: View {
     private var proCard: some View {
         if pro.isPro {
             proCardBody(title: "已解锁 Pro") {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 26))
+                IconView(.proBadge, size: 34, inverted: true)
                     .foregroundStyle(Color(.systemBackground))
             }
             .accessibilityElement(children: .combine)
@@ -160,8 +174,7 @@ struct SettingsView: View {
                             .frame(height: 34)
                             .background(Capsule().fill(Color(.systemBackground)))
                     } else {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 14, weight: .bold))
+                        IconView(.chevronRight, size: 18, inverted: true)
                             .foregroundStyle(Color(.systemBackground).opacity(0.5))
                     }
                 }
@@ -188,8 +201,30 @@ struct SettingsView: View {
         .padding(.vertical, 22)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary)
+        // Cut into the page, as the icons are: its floor is dished, a little lighter towards the
+        // bottom where it faces the light, and dark under its upper wall.
+        .overlay {
+            LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: Color(.systemBackground).opacity(0.16), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
+        }
         .modifier(InkRipple())
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous)
+                .stroke(LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0)], startPoint: .top, endPoint: .center), lineWidth: 6)
+                .blur(radius: 3)
+                .allowsHitTesting(false)
+        }
         .clipShape(RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous))
+        // The lip below it, lit, and the edge above it in shade.
+        .background {
+            RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous)
+                .fill(Color.white.opacity(0.95)).offset(y: 1.5)
+        }
+        .background {
+            RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous)
+                .fill(Color.black.opacity(0.28)).offset(y: -1).blur(radius: 0.6)
+        }
         .contentShape(RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous))
     }
 
@@ -236,8 +271,7 @@ private struct FontCreditsView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 12)
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 13, weight: .semibold))
+                            IconView(.arrowUpRight, size: 17)
                                 .foregroundStyle(.tertiary)
                         }
                         .padding(.horizontal, 16)
@@ -254,7 +288,7 @@ private struct FontCreditsView: View {
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
-        .background { WoodSurface().ignoresSafeArea() }
+        .background { Color(.systemGroupedBackground).ignoresSafeArea() }
         .navigationTitle("字体信息")
         .navigationBarTitleDisplayMode(.large)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -289,6 +323,15 @@ private struct InkRipple: ViewModifier {
     }
 }
 
+/// The page as a sheet on the felt, where it is one of the home's.
+private struct OnDesk: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.modifier(OnDeskSheet()) } else { content }
+    }
+}
+
 /// One soft card holding a few rows.
 private struct SettingsCard<Content: View>: View {
     static var radius: CGFloat { 24 }
@@ -305,16 +348,16 @@ private struct SettingsCard<Content: View>: View {
 
 /// A row: a tile, a title, and whatever sits at the trailing edge.
 private struct SettingsRow<Trailing: View>: View {
-    let symbol: String
+    let symbol: Icon
     let title: LocalizedStringKey
     @ViewBuilder var trailing: Trailing
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 32, height: 32)
+            // A tile cut into the row, and the icon carved in the bottom of it.
+            CarvedButton(icon: symbol, size: 36, ground: scheme == .dark ? .dark : .glass, corner: 0.32, fill: 0.64, seat: scheme == .dark ? .dark : .light)
+                .frame(width: 36, height: 36)
                 .accessibilityHidden(true)
             Text(title)
                 .font(.system(size: 17, weight: .medium))
@@ -324,7 +367,10 @@ private struct SettingsRow<Trailing: View>: View {
                 .font(.system(size: 16))
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 16)
+        // The tile is as far from the card's left edge as from its top and bottom, and its corners
+        // are the card's, drawn in by that much.
+        .padding(.leading, 12)
+        .padding(.trailing, 16)
         .padding(.vertical, 10)
         .frame(minHeight: 60)
         .contentShape(Rectangle())

@@ -6,6 +6,8 @@ struct GalleryView: View {
     @EnvironmentObject private var pro: ProStore
     /// Thumbnails report where they are, as the source of the zoom into the desk.
     @ObservedObject var frames: ThumbnailFrames
+    /// Counts the touches on the tab bar's button for a new sheet.
+    var newRequest = 0
     let onOpen: (Artwork) -> Void
 
     @State private var creating = false
@@ -24,7 +26,6 @@ struct GalleryView: View {
     @State private var selecting = false
     @State private var selection: Set<UUID> = []
     @State private var confirmingDelete = false
-    @State private var showingSettings = false
     @State private var paywall: PaywallReason?
     /// A work being played back, with how it was written.
     @State private var replay: (work: Artwork, recording: InkRecording)?
@@ -62,8 +63,12 @@ struct GalleryView: View {
         }
         .sheet(isPresented: $creating, onDismiss: {
             // The desk is presented over the gallery, so wait for this sheet to be gone.
-            if let work = created { onOpen(work) }
+            guard let work = created else { return }
             created = nil
+            // And for SwiftUI to be done putting it away: opening a work commits the flight's
+            // transaction there and then, and a layout from in here, while SwiftUI still holds
+            // the sheet's state, is an exclusive access violation, which is a crash.
+            DispatchQueue.main.async { onOpen(work) }
         }) {
             NewWorkSheet { work in
                 var work = work
@@ -76,7 +81,7 @@ struct GalleryView: View {
             }
             .sheetEditorSizing()
         }
-        .sheet(isPresented: $showingSettings) { SettingsView() }
+        .onChanged(of: newRequest) { _ in startNew() }
         .sheet(item: $paywall) { PaywallView(reason: $0) }
         .alert("重命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("作品名", text: $newTitle)
@@ -111,7 +116,7 @@ struct GalleryView: View {
                 Text(folder == nil ? "案上无纸" : "文件夹是空的")
                     .font(.system(size: 26, weight: .semibold, design: .serif))
                     .foregroundStyle(cream.opacity(0.85))
-                Text(folder == nil ? "点右上角「铺纸」，开始第一幅字。" : "把作品拖到文件夹上，或在这里铺一张新纸。")
+                Text(folder == nil ? "点下方的「+」，开始第一幅字。" : "把作品拖到文件夹上，或在这里铺一张新纸。")
                     .font(.system(size: 15, design: .serif))
                     .foregroundStyle(cream.opacity(0.55))
             }
@@ -148,45 +153,48 @@ struct GalleryView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if folder != nil {
-            ToolbarItem(placement: .topBarLeading) {
+            BarGroup(placement: .topBarLeading, tint: cream) {
                 // Also a drop target: dragging a work here takes it out of the folder.
-                Button { leaveFolder() } label: { Label("返回作品集", systemImage: "chevron.left") }
+                Button { leaveFolder() } label: { Label("返回作品集", icon: .chevronLeft) }
                     .dropDestination(for: String.self) { ids, _ in
                         move(ids, to: nil)
                     }
             }
         }
         if selecting {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            BarGroup(placement: .topBarTrailing, tint: cream) {
                 Menu {
+                  Group {
                     if folder != nil {
                         Button {
                             finish { store.move(selection, to: nil) }
                         } label: {
-                            Label("移出文件夹", systemImage: "arrow.up.left")
+                            Label("移出文件夹", icon: .arrowUpLeft)
                         }
                     }
                     ForEach(store.folders.filter { $0.id != folder?.id }) { target in
                         Button {
                             finish { store.move(selection, to: target.id) }
                         } label: {
-                            Label(target.name, systemImage: "folder")
+                            Label(verbatim: target.name, icon: .folder)
                         }
                     }
                     Button {
                         let target = store.createFolder(name: String(localized: "文件夹 \(store.folders.count + 1)"))
                         finish { store.move(selection, to: target.id) }
                     } label: {
-                        Label("新建文件夹并移入", systemImage: "folder.badge.plus")
+                        Label("新建文件夹并移入", icon: .folderPlus)
                     }
+                  }
+                  .menuRows()
                 } label: {
-                    Label("移动", systemImage: "folder")
+                    Label("移动", icon: .folder)
                 }
                 .disabled(selection.isEmpty)
                 Button {
                     confirmingDelete = true
                 } label: {
-                    Label("删除", systemImage: "trash")
+                    Label("删除", icon: .trash)
                 }
                 .disabled(selection.isEmpty)
                 .confirmationDialog("删除选中的 \(selection.count) 件作品？此操作无法撤销", isPresented: $confirmingDelete, titleVisibility: .visible) {
@@ -196,51 +204,44 @@ struct GalleryView: View {
                 Button {
                     finish {}
                 } label: {
-                    Label("完成", systemImage: "checkmark")
+                    Label("完成", icon: .checkmark)
                 }
             }
         } else {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if foldsIntoMenu {
-                    // Before iOS 27 a narrow bar does not overflow by itself: the rest go under one button.
+            // One button: the rest is under it. A new sheet is the tab bar's to lay. It is the
+            // system's own button, glass and all, as the tab bar under it is the system's.
+            if !(shownWorks.isEmpty && shownFolders.isEmpty) || folder == nil {
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        settingsButton
-                        layoutButton
-                        folderButton
+                        Group {
+                            if !shownWorks.isEmpty {
+                                Button {
+                                    selecting = true
+                                } label: {
+                                    Label("选择", icon: .checkCircle)
+                                }
+                            }
+                            layoutButton
+                            folderButton
+                        }
+                        .menuRows()
                     } label: {
-                        Label("更多", systemImage: "ellipsis")
+                        Label("更多", icon: .ellipsis)
                     }
-                } else {
-                    settingsButton
-                    layoutButton
-                    folderButton
-                }
-                if !shownWorks.isEmpty {
-                    Button {
-                        selecting = true
-                    } label: {
-                        Label("选择", systemImage: "checkmark.circle")
-                    }
-                }
-                Button {
-                    // The free plan holds only so many works of one's own.
-                    if pro.canAdd(to: store.ownCount) { creating = true } else { paywall = .works }
-                } label: {
-                    Label("铺纸", systemImage: "plus")
                 }
             }
+            NewSheetBarItem()
         }
     }
 
-    /// Whether the narrow bar's extra buttons go under a menu of our own; from iOS 27 the
-    /// system overflows the bar by itself, all in one list.
-    private var foldsIntoMenu: Bool {
-        if #available(iOS 27, *) { return false }
-        return compact
-    }
-
-    private var settingsButton: some View {
-        Button { showingSettings = true } label: { Label("设置", systemImage: "gearshape") }
+    /// Lays a new sheet, in the folder being looked into if there is one.
+    private func startNew() {
+        withAnimation(.spring(duration: 0.35)) {
+            selecting = false
+            selection = []
+        }
+        // The free plan holds only so many works of one's own.
+        if pro.canAdd(to: store.ownCount) { creating = true } else { paywall = .works }
     }
 
     @ViewBuilder
@@ -250,7 +251,7 @@ struct GalleryView: View {
                 waterfall.toggle()
             } label: {
                 Label(waterfall ? "切换到网格视图" : "切换到瀑布流视图",
-                      systemImage: waterfall ? "square.grid.2x2" : "rectangle.3.group")
+                      icon: waterfall ? .grid : .waterfall)
             }
         }
     }
@@ -263,7 +264,7 @@ struct GalleryView: View {
                 folderName = ""
                 namingFolder = true
             } label: {
-                Label("新建文件夹", systemImage: "folder.badge.plus")
+                Label("新建文件夹", icon: .folderPlus)
             }
         }
     }
@@ -341,10 +342,10 @@ struct GalleryView: View {
                 .shadow(color: .black.opacity(waterfall ? 0.13 : 0.2), radius: waterfall ? 1 : 3, x: 0, y: waterfall ? 1 : 2)
                 .overlay(alignment: .bottomTrailing) {
                     if selecting {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 26, weight: .medium))
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, selected ? Color.accentColor : Color.black.opacity(0.25))
+                        IconView(selected ? .checkCircleFill : .circle, size: 34, carved: selected ? .light : .dark)
+                            // The tick is cut out of the disc: what shows through it is the white behind.
+                            .foregroundStyle(selected ? Color.accentColor : Color.white)
+                            .background { Circle().fill(selected ? Color.white : Color.black.opacity(0.25)).padding(5) }
                             .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
                             .padding(8)
                     }
@@ -396,7 +397,7 @@ struct GalleryView: View {
                     newTitle = work.title
                     renaming = work
                 } label: {
-                    Label("重命名", systemImage: "pencil")
+                    Label("重命名", icon: .pencil)
                 }
                 if work.replayable == true {
                     Button {
@@ -404,7 +405,7 @@ struct GalleryView: View {
                             replay = (work, recording)
                         }
                     } label: {
-                        Label("书写回放", systemImage: "play.circle")
+                        Label("书写回放", icon: .playCircle)
                     }
                 }
                 Button {
@@ -414,25 +415,25 @@ struct GalleryView: View {
                     }
                     withAnimation(.spring(duration: 0.4, bounce: 0.15)) { _ = store.duplicate(work) }
                 } label: {
-                    Label("复制一份", systemImage: "plus.square.on.square")
+                    Label("复制一份", icon: .duplicate)
                 }
                 Button {
                     selecting = true
                     selection.insert(work.id)
                 } label: {
-                    Label("选择", systemImage: "checkmark.circle")
+                    Label("选择", icon: .checkCircle)
                 }
                 if work.folderID != nil {
                     Button {
                         _ = move([work.id.uuidString], to: nil)
                     } label: {
-                        Label("移出文件夹", systemImage: "arrow.up.left")
+                        Label("移出文件夹", icon: .arrowUpLeft)
                     }
                 }
                 Button(role: .destructive) {
                     deleting = work
                 } label: {
-                    Label("删除", systemImage: "trash")
+                    Label("删除", icon: .trash)
                 }
             }
         }
@@ -501,8 +502,7 @@ struct GalleryView: View {
                     }
                     .overlay(alignment: .bottom) {
                         if inside.isEmpty {
-                            Image(systemName: "tray")
-                                .font(.system(size: 30, weight: .light))
+                            IconView(.tray, size: 39, carved: .dark)
                                 .foregroundStyle(cream.opacity(0.35))
                                 .frame(height: frontHeight)
                         }
@@ -552,8 +552,7 @@ struct GalleryView: View {
         .overlay(shape.strokeBorder(cream.opacity(0.2), lineWidth: 1))
         .overlay {
             if inside.isEmpty {
-                Image(systemName: "tray")
-                    .font(.system(size: 30, weight: .light))
+                IconView(.tray, size: 39, carved: .dark)
                     .foregroundStyle(cream.opacity(0.35))
             }
         }
@@ -608,12 +607,12 @@ struct GalleryView: View {
                 folderName = item.name
                 namingFolder = true
             } label: {
-                Label("重命名", systemImage: "pencil")
+                Label("重命名", icon: .pencil)
             }
             Button(role: .destructive) {
                 withAnimation(.spring(duration: 0.35)) { store.deleteFolder(item.id) }
             } label: {
-                Label("删除文件夹（作品移回首页）", systemImage: "trash")
+                Label("删除文件夹（作品移回首页）", icon: .trash)
             }
         }
     }
@@ -910,5 +909,140 @@ private struct PreparingVeil: View {
         .transition(.opacity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("正在准备，暂时不能打开")
+    }
+}
+
+// MARK: - Tabs
+
+/// The pages of the home: the works, the desk they are written on, and the settings. The last
+/// is no page: the button for a new sheet, standing where the system puts a bar's own action.
+enum HomeTab: Hashable {
+    case home, desk, settings, new
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .home: "首页"
+        case .desk: "书桌"
+        case .settings: "设置"
+        case .new: "铺纸"
+        }
+    }
+
+    /// Our own drawing of it, as a tab bar's are: in outline at rest, solid for the one shown.
+    /// The home's is the layout its works are in.
+    func icon(shown: Bool, waterfall: Bool) -> Icon {
+        switch self {
+        case .home: waterfall ? (shown ? .tabFlowFill : .tabFlow) : (shown ? .tabHomeFill : .tabHome)
+        case .desk: shown ? .tabDeskFill : .tabDesk
+        case .settings: shown ? .tabGearFill : .tabGear
+        case .new: .plus
+        }
+    }
+}
+
+/// The home: the system's own tabs, laid out as the system lays them out on each device, with
+/// the button for a new sheet beside them.
+struct HomeTabs: View {
+    @ObservedObject var frames: ThumbnailFrames
+    let onOpen: (Artwork) -> Void
+
+    @State private var tab = HomeTab.home
+    @State private var newRequest = 0
+
+    @Environment(\.displayScale) private var scale
+    @CurrentDesk private var desk
+    /// The screen has the system's column down the right, and the tabs stand in it: the button
+    /// for a new sheet is then one of the bar's, apart from them, and not a tab among them.
+    @State private var columned = BarGroup<EmptyView>.columned
+    @StateObject private var asked = NewSheetAsk()
+    /// How the works are laid out: the home's tab is drawn the same way.
+    @AppStorage("galleryWaterfall") private var waterfall = true
+
+    /// The button for a new sheet is a tab to the system, but is never the one shown: a touch
+    /// on it goes to the works, and lays a sheet there.
+    private var shown: Binding<HomeTab> {
+        Binding(get: { tab }, set: { picked in
+            if picked == .new { layNew() } else { tab = picked }
+        })
+    }
+
+    private func layNew() {
+        if tab == .home {
+            newRequest += 1
+        } else {
+            tab = .home
+            // Once the works are on screen again: they are what the sheet comes up over.
+            DispatchQueue.main.async { newRequest += 1 }
+        }
+    }
+
+    var body: some View {
+        tabs
+            // The bar takes its tone from the desk, as the navigation bar does.
+            .environment(\.colorScheme, desk.isLight ? .light : .dark)
+            .tint(desk.textColor)
+            .environmentObject(asked)
+            .onChanged(of: asked.count) { _ in layNew() }
+            .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.trailing > 0 } action: { columned = Device.isPhone && $0 }
+    }
+
+    @ViewBuilder
+    private var tabs: some View {
+        if #available(iOS 18, *) {
+            TabView(selection: shown) {
+                Tab(value: HomeTab.home) { works } label: { label(.home) }
+                Tab(value: HomeTab.desk) { DeskStylePage() } label: { label(.desk) }
+                Tab(value: HomeTab.settings) { SettingsView(embedded: true) } label: { label(.settings) }
+                if !columned { Tab(value: HomeTab.new, role: .search) { Color.clear } label: { label(.new) } }
+            }
+        } else {
+            TabView(selection: shown) {
+                works.tabItem { label(.home) }.tag(HomeTab.home)
+                DeskStylePage().tabItem { label(.desk) }.tag(HomeTab.desk)
+                SettingsView(embedded: true).tabItem { label(.settings) }.tag(HomeTab.settings)
+                if !columned { Color.clear.tabItem { label(.new) }.tag(HomeTab.new) }
+            }
+        }
+    }
+
+    private var works: some View {
+        GalleryView(frames: frames, newRequest: newRequest, onOpen: onOpen)
+    }
+
+    /// A tab's name and its icon: our own drawing, flat, for the system to tint.
+    private func label(_ item: HomeTab) -> some View {
+        Label { Text(item.title) } icon: {
+            Image(uiImage: IconStore.flat(item.icon(shown: item == tab, waterfall: waterfall), size: 26, scale: scale))
+        }
+    }
+}
+
+/// 书桌：what the desk, the felt and the tray are made of, chosen on the desk itself.
+private struct DeskStylePage: View {
+    @CurrentDesk private var desk
+    /// The system's own appearance, which the felt and the tray follow where they are left to.
+    @Environment(\.colorScheme) private var system
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                DeskPanel(width: nil)
+                    // A sheet of paper on the felt, as the page of settings is.
+                    .padding(-6)
+                    .modifier(OnDeskSheet())
+                    .frame(maxWidth: 640)
+                    .padding(.top, 12)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: .infinity)
+            }
+            .onDeskSheetRuns()
+            .background { WoodSurface().ignoresSafeArea() }
+            .galleryBarEdge()
+            .navigationTitle("书桌")
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar { NewSheetBarItem() }
+        }
+        .environment(\.colorScheme, desk.isLight ? .light : .dark)
+        .environment(\.systemScheme, system)
     }
 }

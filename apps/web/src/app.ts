@@ -8,7 +8,7 @@ import { GalleryScreen, type Shade } from './gallery/gallery';
 import { Compositor, type Rect } from './gfx/compositor';
 import type { Sprite } from './gfx/sprites';
 import { UI } from './gfx/ui';
-import { inkstoneShaders, paperShaders, Program, sheetShaders } from '@hanmo/render';
+import { inkstoneShaders, paperShaders, prebuild, sheetShaders } from '@hanmo/render';
 import { noteActivity, setAway, whenIdle } from './activity';
 import { frameMeter } from './perf';
 import { EMBED, engagedWithApp, firstEngaged, pixelRatio, tellReady, tellScreen } from './embed';
@@ -120,7 +120,7 @@ export class App {
       await whenIdle();
       if (gl.isContextLost()) return;
       try {
-        new Program(gl, vs, fs);
+        await prebuild(gl, vs, fs);
       } catch {
         // The desk says what is wrong when it is opened.
         return;

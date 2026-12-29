@@ -16,11 +16,14 @@ struct SealTipView: View {
             if let tip = hand.tip {
                 Text(tip.text)
                     .font(.system(size: 13, weight: .medium))
-                    .lineLimit(1)
+                    // What to do on the sheet takes two lines in most languages, on a phone.
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.8)
                     .padding(.horizontal, 14)
-                    .frame(height: 30)
-                    .background(.regularMaterial, in: Capsule())
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 30)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                     .transition(.opacity)
                     .id(tip)
             }
@@ -40,6 +43,14 @@ struct SealFaceView: View {
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
+            if SealArt.solid, let art = SealArt.face(of: hand.seal), let face = hand.faceImage {
+                // The stone itself, as it is when it leaves for the sheet.
+                SealStoneFace(face: face, corners: art.corners)
+                    .frame(width: side / SealStoneView.room, height: side / SealStoneView.room)
+                    .shadow(color: .black.opacity(0.2), radius: side * 0.1, x: side * 0.015, y: side * 0.06)
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                    .allowsHitTesting(false)
+            } else {
             ZStack(alignment: .topLeading) {
                 if let art = SealArt.face(of: hand.seal) {
                     Image(uiImage: art.bare).resizable().interpolation(.high)
@@ -93,6 +104,7 @@ struct SealFaceView: View {
             .frame(width: side, height: side, alignment: .topLeading)
             .shadow(color: .black.opacity(0.2), radius: side * 0.1, x: side * 0.015, y: side * 0.06)
             .frame(width: geo.size.width, height: geo.size.height)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("印面")
@@ -119,112 +131,41 @@ struct SealFaceView: View {
     }
 }
 
-/// How large the seal prints, on the bar the brush's ink stands in: drag along it.
-struct SealSizeGauge: View {
-    @CurrentDesk private var desk
-    @ObservedObject var hand: SealHand
-    /// Standing up, larger toward the top, with the label written down above it.
-    var vertical = false
-    /// The hand is on the bar, or has come off it: the sheet shows the print while it is.
-    var onAdjust: (Bool) -> Void = { _ in }
-
-    private var share: Double {
-        (hand.sizeCM - SealHand.sizes.lowerBound) / (SealHand.sizes.upperBound - SealHand.sizes.lowerBound)
-    }
-
-    private func set(_ share: Double) {
-        let cm = SealHand.sizes.lowerBound + min(1, max(0, share)) * (SealHand.sizes.upperBound - SealHand.sizes.lowerBound)
-        let stepped = (cm * 10).rounded() / 10
-        if stepped != hand.sizeCM { hand.sizeCM = stepped }
-        onAdjust(true)
-    }
-
-    private var paste: Color { Color(red: 0.73, green: 0.16, blue: 0.11) }
-    private var reading: some View {
-        Text(verbatim: String(format: "%.1f", hand.sizeCM))
-            .font(.system(size: 10, weight: .medium).monospacedDigit())
-            .foregroundStyle(desk.textColor.opacity(0.75))
-            .fixedSize()
-    }
-
-    var body: some View {
-        Group {
-            if vertical {
-                VStack(spacing: 6) {
-                    VStack(spacing: 2) {
-                        let label = String(localized: "尺寸")
-                        if label.count <= 2, label.unicodeScalars.allSatisfy({ $0.value >= 0x2E80 }) {
-                            ForEach(Array(label.enumerated()), id: \.offset) { DeskLabel(text: LocalizedStringKey(String($0.element))) }
-                        } else {
-                            DeskLabel(text: "尺寸")
-                        }
-                    }
-                    .fixedSize()
-                    GeometryReader { geo in
-                        ZStack(alignment: .bottom) {
-                            Capsule().fill(desk.textColor.opacity(0.2))
-                            Capsule().fill(paste)
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5))
-                                .frame(height: max(12, geo.size.height * share))
-                        }
-                        .frame(width: 12)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { set(1 - $0.location.y / max(1, geo.size.height)) }.onEnded { _ in onAdjust(false) })
-                    }
-                    .frame(width: 30)
-                    reading
-                }
-            } else {
-                HStack(spacing: 8) {
-                    DeskLabel(text: "尺寸").fixedSize()
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(desk.textColor.opacity(0.2))
-                            Capsule().fill(paste)
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5))
-                                .frame(width: max(12, geo.size.width * share))
-                        }
-                        .frame(height: 12)
-                        .frame(maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { set($0.location.x / max(1, geo.size.width)) }.onEnded { _ in onAdjust(false) })
-                    }
-                    .frame(height: 30)
-                    reading
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("印章大小")
-        .accessibilityValue(Text(verbatim: String(format: "%.1f cm", hand.sizeCM)))
-        .accessibilityAdjustableAction { direction in
-            set(share + (direction == .increment ? 0.05 : -0.05))
-        }
-    }
-}
-
-/// 印章样式: the seals to choose from.
+/// 印章设置: how large the seal prints, and the seals to choose from.
 struct SealPanel: View {
     @ObservedObject var hand: SealHand
     @ObservedObject private var shelf = SealShelf.shared
     var onPick: () -> Void = {}
     /// The hand asks to have a seal of its own cut.
     var onMake: () -> Void = {}
+    /// The hand is on the size's slider, or has come off it: the sheet shows the print while it is.
+    var onSize: (Bool) -> Void = { _ in }
+
+    /// The width the seals are laid out in, four to a row from edge to edge.
+    @State private var across: CGFloat = 4 * 58 + 3 * 10
+    private var cell: CGFloat { max(44, ((across - 3 * 10) / 4).rounded(.down)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            // Told at every step: a sheet that has gone still draws the seal's print
+            // again only when asked to.
+            PanelSlider(title: "印章大小", value: Binding(get: { hand.sizeCM }, set: {
+                hand.sizeCM = $0
+                onSize(true)
+            }), range: SealHand.sizes, reading: String(format: "%.1f cm", hand.sizeCM), low: .zoomOut, high: .zoomIn, step: 0.1) { onSize(false) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { across = $0 }
             Text("印章").font(.system(size: 15, weight: .semibold))
+                .padding(.top, 6)
             // The shelf grows with every seal made: past four rows it scrolls, so the last row
             // and the way to make another are always within reach.
             let rows = (Seal.builtIn.count + shelf.made.count + 1 + 3) / 4
             ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(58), spacing: 10), count: 4), spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                 ForEach(Seal.builtIn + shelf.made) { seal in
                     Button {
                         hand.seal = seal
                         onPick()
-                    } label: { SealThumb(seal: seal, chosen: seal == hand.seal) }
+                    } label: { SealThumb(seal: seal, chosen: seal == hand.seal, side: cell) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(verbatim: seal.text))
                         .accessibilityAddTraits(seal == hand.seal ? .isSelected : [])
@@ -234,15 +175,14 @@ struct SealPanel: View {
                                     // The hand does not go on holding a seal that is gone.
                                     if hand.seal == seal { hand.seal = Seal.builtIn[0] }
                                     shelf.remove(seal)
-                                } label: { Label("删除这方印", systemImage: "trash") }
+                                } label: { Label("删除这方印", icon: .trash) }
                             }
                         }
                 }
                 Button(action: onMake) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .medium))
+                    IconView(.plus, size: 23)
                         .foregroundStyle(.secondary)
-                        .frame(width: 58, height: 58)
+                        .frame(width: cell, height: cell)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                         .contentShape(Rectangle())
                 }
@@ -250,24 +190,24 @@ struct SealPanel: View {
                 .accessibilityLabel("制印")
             }
             }
-            .frame(height: CGFloat(min(rows, 4)) * 58 + CGFloat(min(rows, 4) - 1) * 10 + (rows > 4 ? 24 : 0))
+            .frame(height: CGFloat(min(rows, 4)) * cell + CGFloat(min(rows, 4) - 1) * 10 + (rows > 4 ? 24 : 0))
             .scrollBounceBehavior(.basedOnSize)
         }
-        .padding(18)
-        .frame(width: 300)
+        .padding(20)
+        .panelWidth(4 * 58 + 3 * 10 + 40)
     }
 }
 
 private extension SealHand.Tip {
     var text: LocalizedStringKey {
         switch self {
-        case .pat: "先在印泥上拍一下"
-        case .uneven: "有一边没沾上，换个位置再拍一下"
+        case .pat: "先到印泥上按一下"
+        case .uneven: "有一边没沾上，换个位置再按一下"
         case .thick: "泥太厚了，盖出来会糊"
-        case .ready: "泥上匀了，在纸上按下去"
-        case .bare: "印面上没有泥，先去拍印泥"
+        case .ready: "在纸上轻按可拖动调整位置，放稳后用力按下"
+        case .press: "已放稳，用力按下"
+        case .bare: "印面上没有泥，先去印泥上按一下"
         case .pale: "印色偏淡：按得太轻，或者太短"
-        case .slipped: "手滑了，印走了位"
         }
     }
 }
@@ -276,6 +216,7 @@ private extension SealHand.Tip {
 private struct SealThumb: View {
     let seal: Seal
     let chosen: Bool
+    var side: CGFloat = 58
 
     private var face: UIImage? { SealFaces.picture(seal) }
 
@@ -288,7 +229,7 @@ private struct SealThumb: View {
                     .mask { Image(uiImage: face).resizable().interpolation(.high).luminanceToAlpha() }
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: side - 14, height: side - 14)
         .padding(7)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(red: 0.96, green: 0.94, blue: 0.89)))
         .overlay {
@@ -298,11 +239,13 @@ private struct SealThumb: View {
     }
 }
 
-/// 印泥: a porcelain dish of cinnabar paste. Each pat of a finger or the pen on it coats the
+/// 印泥: a dish of cinnabar paste. Each pat of a finger or the pen on it coats the
 /// seal's face, and leaves the face pressed into the paste: deeper the harder the pat, a little
 /// askew as a hand sets it down, and closing over slowly afterward.
 struct SealDish: View {
     @ObservedObject var hand: SealHand
+    /// What the dish is made of.
+    var dish = Dish.standard
     @State private var down = false
     @State private var dents: [Dent] = []
 
@@ -334,20 +277,26 @@ struct SealDish: View {
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
+            // The dish's rim comes as far out in the view as the inkstone's does.
+            let across = side * 0.95
+            let paste = across * CGFloat(dish.pool)
+            // The paste lies in the dish's hollow, which is not quite at its middle.
+            let well = CGSize(width: CGFloat(dish.well.x) * across / 2, height: CGFloat(dish.well.y) * across / 2)
             ZStack {
-                PasteBox()
+                PasteDish(dish: dish, across: across, paste: paste, well: well)
                 TimelineView(.animation(paused: dents.isEmpty)) { clock in
                     ZStack {
                         ForEach(dents) { dent in
-                            SealDent(seal: dent.seal, height: side * 0.32)
+                            SealDent(seal: dent.seal, height: paste * 0.44)
                                 .opacity(dent.showing(at: clock.date))
                                 .rotationEffect(dent.turn)
                                 .offset(dent.at)
                         }
                     }
                 }
-                .frame(width: side * 0.7, height: side * 0.7)
+                .frame(width: paste * 0.96, height: paste * 0.96)
                 .clipShape(Circle())
+                .offset(well)
                 .allowsHitTesting(false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -355,7 +304,7 @@ struct SealDish: View {
                 PatReader { unit in
                     down = true
                     // Kept well inside the paste, wherever in the dish the touch landed.
-                    let reach = side * 0.13
+                    let reach = paste * 0.18
                     let at = CGSize(width: CGFloat(unit.x) * reach, height: CGFloat(unit.y) * reach)
                     dents.append(Dent(seal: hand.seal, at: at, turn: .degrees(.random(in: -9...9)), depth: 0.25))
                     if dents.count > 4 { dents.removeFirst(dents.count - 4) }
@@ -433,13 +382,33 @@ enum SealFaces {
     static func forget(_ seal: Seal) { kept[seal.id] = nil }
 }
 
-/// 印泥盒: a blue-and-white porcelain box of cinnabar paste with its lid off, seen from above:
-/// a vine painted round the rim under the glaze, the paste kneaded smooth. The picture is
-/// rendered ahead of time; the marks seals leave in the paste are drawn over it.
-private struct PasteBox: View {
+/// 印泥盘: the chosen dish with cinnabar paste kneaded smooth in it, seen from above. Both are
+/// pictures made ahead of time; the marks seals leave in the paste are drawn over them.
+private struct PasteDish: View {
+    let dish: Dish
+    /// How wide the dish is, and the paste in it.
+    let across: CGFloat
+    let paste: CGFloat
+    /// Where the paste's middle lies from the dish's.
+    let well: CGSize
+
     var body: some View {
-        if let picture = SealArt.pasteBox {
-            Image(uiImage: picture).resizable().interpolation(.high)
+        ZStack {
+            DishPicture(dish: dish).frame(width: across, height: across)
+            if let picture = SealArt.paste {
+                Image(uiImage: picture).resizable().interpolation(.high)
+                    .frame(width: paste, height: paste)
+                    // The wall's shadow on it, from the upper left, and its own on the floor.
+                    .overlay {
+                        Circle().strokeBorder(
+                            LinearGradient(colors: [.black.opacity(0.4), .clear, .white.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: paste * 0.05)
+                            .blur(radius: paste * 0.02)
+                            .clipShape(Circle())
+                    }
+                    .shadow(color: .black.opacity(0.3), radius: paste * 0.012, x: paste * 0.006, y: paste * 0.01)
+                    .offset(well)
+            }
         }
     }
 }
@@ -470,7 +439,7 @@ private struct PatReader: UIViewRepresentable {
         private var press = SealPress()
         private var began: TimeInterval = 0
         private var peak: Float = 0
-        private let tap = UIImpactFeedbackGenerator(style: .soft)
+        private lazy var haptics = SealHaptics(view: self)
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard touch == nil, let first = touches.first else { return }
@@ -478,7 +447,7 @@ private struct PatReader: UIViewRepresentable {
             began = first.timestamp
             peak = 0
             press.begin(first)
-            tap.impactOccurred(intensity: 0.6)
+            haptics.knock(.pat, at: first.location(in: self))
             onDown(place(first))
         }
 

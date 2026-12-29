@@ -21,6 +21,9 @@ export function setAway(on: boolean) {
   noteActivity();
 }
 
+/** Whether the desk (or the playback) is up. */
+export const isAway = () => away;
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type IdleDeadline = { timeRemaining(): number };

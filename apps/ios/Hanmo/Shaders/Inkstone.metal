@@ -33,11 +33,16 @@ struct InkU {
     float4 sway;      // xy = tilt a shaken vessel pushes the surface towards, per step; zw = body swing
     float4 metal;     // x = 1 for gold ink (泥金), y = surf interp alpha, z = dye interp alpha, w = wall stained
     float4 prevPool;  // xy = tip uv a step ago in the pool, z = valid (0/1), w = run dye in project_dye (0/1)
+    float4 dishAt;    // xy = the middle of the dish, from the middle of the pool
+    float4 dish;      // x = outer edge, y = top of the wall, z = how much of the stone the view shows, w = 1 with a picture of the dish
 };
 
 static constant float RP = 0.60f; // edge of the ink
-static constant float RI = 0.80f; // top of the wall
-static constant float RO = 0.95f; // outer edge
+// The top of the wall and the outer edge are the dish's own (0.80 and 0.95 for the plain white
+// one): a wide shallow dish has its rim close round the ink, and the view shows less of the
+// stone so that the rim still fills it. Every function that reads them has the uniforms as `u`.
+#define RI (u.dish.y)
+#define RO (u.dish.x)
 // How readily the waterline follows the height of the surface at the wall.
 static constant float HEAVE = 8.0f;
 // Active sub-grid [POOL_ORIGIN ..< POOL_ORIGIN + POOL_SIZE) on the 192x192 textures: covers |c| <= 0.745.
@@ -127,20 +132,26 @@ fragment float4 ink_grain_bake(FSOut in [[stage_in]]) {
 
 // Static porcelain bowl, rim lighting, cobalt water line / gold wall bounce, and drop shadow.
 // For r < RO - aa, body == 1 so rgb holds the exact untinted porcelain colour and a == 1.
-fragment float4 ink_base_bake(FSOut in [[stage_in]], constant InkU &u [[buffer(0)]]) {
-    float2 uv = in.uv;
+fragment float4 ink_base_bake(FSOut in [[stage_in]],
+                              texture2d<float> dishTex [[texture(0)]],
+                              sampler mipSmp [[sampler(0)]],
+                              constant InkU &u [[buffer(0)]]) {
+    // The view is centred on the dish, the stone on the pool, which lies a little off the
+    // dish's middle: `r` is from the pool's middle, `rd` from the dish's.
+    float2 uv = (in.uv - 0.5f) * u.dish.z + 0.5f + u.dishAt.xy * 0.5f;
     float2 c = uv * 2.0f - 1.0f;
     float r = length(c);
-    float aa = 2.5f / u.px.x;
-    float sr = length(c - float2(0.008f, 0.018f));
-    if (sr > RO + 0.03f && r > RO + aa) return float4(0.0f);
+    float rd = length(c - u.dishAt.xy);
+    float aa = 2.5f * u.dish.z / u.px.x;
+    float sr = length(c - u.dishAt.xy - float2(0.008f, 0.018f) * u.dish.z);
+    if (sr > RO + 0.03f && rd > RO + aa) return float4(0.0f);
 
     float2 e = r > 1e-4f ? c / r : float2(0.0f);
     float3 L = normalize(float3(-0.45f, -0.6f, 0.66f));
     float4 outc = float4(0.0f, 0.0f, 0.0f, 0.42f * (1.0f - smoothstep(RO - 0.08f, RO + 0.03f, sr)));
 
     float wall = smoothstep(RP - 0.03f, RP + 0.04f, r) * (1.0f - smoothstep(RI - 0.05f, RI + 0.02f, r));
-    float lip = smoothstep(RO - 0.075f, RO, r);
+    float lip = smoothstep(RO - 0.075f, RO, rd);
     float3 n = normalize(float3(-e * wall * 0.95f + e * lip * 1.2f, 1.0f));
     float ndl = saturate(dot(n, L));
     float3 porcelain = float3(0.985f, 0.98f, 0.965f) * (0.56f + 0.62f * ndl);
@@ -148,14 +159,20 @@ fragment float4 ink_base_bake(FSOut in [[stage_in]], constant InkU &u [[buffer(0
     porcelain += pow(saturate(dot(n, H)), 48.0f) * 0.3f * (wall + lip);
     porcelain *= 1.0f - 0.06f * smoothstep(RI - 0.01f, RI + 0.004f, r) * (1.0f - smoothstep(RI + 0.004f, RI + 0.03f, r));
 
-    if (u.poolInk.w > 0.5f) {
+    if (u.dish.w > 0.5f) {
+        // A picture of the dish, with the light already on it: its rim at the picture's edge.
+        porcelain = dishTex.sample(mipSmp, (c - u.dishAt.xy) / RO * 0.5f + 0.5f).rgb;
+        if (u.poolInk.w < 0.5f && u.metal.x > 0.5f) {
+            porcelain *= mix(float3(1.0f), float3(1.0f, 0.90f, 0.70f), 0.5f * (1.0f - smoothstep(RP, RI + 0.02f, r)));
+        }
+    } else if (u.poolInk.w > 0.5f) {
         float line = exp(-pow((r - 0.875f) / 0.007f, 2.0f));
         porcelain = mix(porcelain, float3(0.16f, 0.3f, 0.58f) * (0.6f + 0.5f * ndl), line * 0.85f);
     } else if (u.metal.x > 0.5f) {
         porcelain *= mix(float3(1.0f), float3(1.0f, 0.90f, 0.70f), 0.8f * (1.0f - smoothstep(RP, RI + 0.02f, r)));
     }
 
-    float body = 1.0f - smoothstep(RO - aa, RO + aa, r);
+    float body = 1.0f - smoothstep(RO - aa, RO + aa, rd);
     return over(outc, porcelain, body);
 }
 
@@ -417,8 +434,9 @@ kernel void ink_film_cs(texture2d<float, access::sample> filmIn [[texture(0)]],
     float2 uv = (float2(gid) + 0.5f) * tx;
     float2 c = uv * 2.0f - 1.0f;
     float r = length(c);
+    float rd = length(c - u.dishAt.xy);
     // Skip the pool interior and outside the outer lip (over half the 640x640 grid).
-    if (r <= RP - 0.036f || r >= RO - 0.004f) {
+    if (r <= RP - 0.036f || rd >= RO - 0.004f) {
         filmOut.write(float4(0.0f, 0.0f, 0.0f, 1.0f), gid);
         return;
     }
@@ -465,7 +483,7 @@ kernel void ink_film_cs(texture2d<float, access::sample> filmIn [[texture(0)]],
         }
     }
     f = min(f, 1.8f);
-    f *= smoothstep(RP - 0.035f, RP - 0.005f, r) * (1.0f - smoothstep(RO - 0.03f, RO - 0.005f, r));
+    f *= smoothstep(RP - 0.035f, RP - 0.005f, r) * (1.0f - smoothstep(RO - 0.03f, RO - 0.005f, rd));
     filmOut.write(float4(f, 0.0f, 0.0f, 1.0f), gid);
 }
 
@@ -507,12 +525,15 @@ fragment half4 ink_render(FSOut in [[stage_in]],
                           sampler mipSmp [[sampler(1)]],
                           sampler repSmp [[sampler(2)]],
                           constant InkU &u [[buffer(0)]]) {
-    float2 uv = in.uv;
+    // The view is centred on the dish, the stone on the pool, which lies a little off the
+    // dish's middle: `r` is from the pool's middle, `rd` from the dish's.
+    float2 uv = (in.uv - 0.5f) * u.dish.z + 0.5f + u.dishAt.xy * 0.5f;
     float2 c = uv * 2.0f - 1.0f;
     float r = length(c);
-    float aa = 2.5f / u.px.x;
-    float sr = length(c - float2(0.008f, 0.018f));
-    if (sr > RO + 0.03f && r > RO + aa) return half4(0.0h);
+    float rd = length(c - u.dishAt.xy);
+    float aa = 2.5f * u.dish.z / u.px.x;
+    float sr = length(c - u.dishAt.xy - float2(0.008f, 0.018f) * u.dish.z);
+    if (sr > RO + 0.03f && rd > RO + aa) return half4(0.0h);
 
     uint2 gid = uint2(in.pos.xy);
     bool stained = u.metal.w > 0.5f;
@@ -537,7 +558,8 @@ fragment half4 ink_render(FSOut in [[stage_in]],
         rp = RP + 0.032f * he / (1.0f + abs(he));
     }
 
-    half depth = half(1.0f - smoothstep(rp - 0.11f, rp + 0.012f, r));
+    // The ink thins toward its edge over the same width on screen, however much of the stone shows.
+    half depth = half(1.0f - smoothstep(rp - 0.11f * u.dish.z, rp + 0.012f, r));
     half liquid = half(1.0f - smoothstep(rp - 0.004f, rp + 0.012f, r));
     if (liquid <= 0.0h && depth <= 0.0h && !stained && r > rp + 0.025f) {
         return baseTex.read(gid);
@@ -546,7 +568,7 @@ fragment half4 ink_render(FSOut in [[stage_in]],
     // Wall film is zero inside the deep pool and zero everywhere until the brush scrapes the wall.
     half film = 0.0h, wetFilm = 0.0h;
     half2 gf = half2(0.0h);
-    if (stained && liquid < 0.999h && r > RP - 0.04f && r < RO) {
+    if (stained && liquid < 0.999h && r > RP - 0.04f && rd < RO) {
         float ft = u.prev.w;
         film = filmTex.sample(s, uv).r;
         if (film > 1e-4h) {
@@ -561,7 +583,7 @@ fragment half4 ink_render(FSOut in [[stage_in]],
     half3 Lh = normalize(half3(-0.45h, -0.6h, 0.66h));
     half3 H = normalize(Lh + half3(0.0h, 0.0h, 1.0h));
     half wall = half(smoothstep(RP - 0.03f, RP + 0.04f, r) * (1.0f - smoothstep(RI - 0.05f, RI + 0.02f, r)));
-    half lip = half(smoothstep(RO - 0.075f, RO, r));
+    half lip = half(smoothstep(RO - 0.075f, RO, rd));
     half3 n = normalize(half3(-eh * wall * 0.95h + eh * lip * 1.2h, 1.0h));
     half gloss = 0.0h;
     if (wetFilm > 0.0h) {
@@ -639,34 +661,26 @@ fragment half4 ink_render(FSOut in [[stage_in]],
             metal = goldPoolH(0.50h + 0.8h * dot(wallN, GOLD_LIGHT_H)) + gloss * wetFilm;
         }
 
-        if (cover > 0.9995h && r < RO - aa) {
+        if (cover > 0.9995h && rd < RO - aa) {
             return half4(metal, 1.0h);
         }
-        half ndl = saturate(dot(n, Lh));
-        half3 porcelain = half3(0.985h, 0.98h, 0.965h) * (0.56h + 0.62h * ndl)
-                        + pow(saturate(dot(n, H)), 48.0h) * 0.3h * (wall + lip);
-        porcelain *= 1.0h - 0.06h * half(smoothstep(RI - 0.01f, RI + 0.004f, r) * (1.0f - smoothstep(RI + 0.004f, RI + 0.03f, r)));
-        porcelain *= mix(half3(1.0h), half3(1.0h, 0.90h, 0.70h), 0.8h * (1.0h - half(smoothstep(RP, RI + 0.02f, r))));
-        if (r < RO - aa) {
-            return half4(mix(porcelain, metal, cover), 1.0h);
+        // The dish under it is the baked one, whatever it is made of. At the very rim that
+        // has the shadow in it already, and no ink reaches there.
+        half4 under = baseTex.read(gid);
+        if (rd < RO - aa) {
+            return half4(mix(under.rgb, metal, cover), 1.0h);
         }
-        float body = 1.0f - smoothstep(RO - aa, RO + aa, r);
-        float4 outc = float4(0.0f, 0.0f, 0.0f, 0.42f * (1.0f - smoothstep(RO - 0.08f, RO + 0.03f, sr)));
-        return half4(over(outc, float3(mix(porcelain, metal, cover)), body));
+        return under;
     }
 
     // Regular ink & water path.
     half rimDark = saturate(length(gf) * 5.0h) * (1.0h - wetFilm);
     float thick = float(depth) * 8.0f + float(film * 3.2h + rimDark * 0.3h + wetFilm * film * 4.0h) * float(1.0h - liquid);
     bool water = u.poolInk.w > 0.5f;
-    float body = 1.0f - smoothstep(RO - aa, RO + aa, r);
-    half ndl = saturate(dot(n, Lh));
-    float3 porcelain = float3(0.985f, 0.98f, 0.965f) * (0.56f + 0.62f * float(ndl))
-                     + pow(saturate(float(dot(n, H))), 48.0f) * 0.3f * float(wall + lip);
-    porcelain *= 1.0f - 0.06f * smoothstep(RI - 0.01f, RI + 0.004f, r) * (1.0f - smoothstep(RI + 0.004f, RI + 0.03f, r));
+    half4 under = baseTex.read(gid);
+    if (rd >= RO - aa) return under;
+    float3 porcelain = float3(under.rgb);
     if (water) {
-        float line = exp(-pow((r - 0.875f) / 0.007f, 2.0f));
-        porcelain = mix(porcelain, float3(0.16f, 0.3f, 0.58f) * (0.6f + 0.5f * float(ndl)), line * 0.85f);
         thick = float(depth) * (0.9f + 0.5f * smoothstep(rp, 0.0f, r));
         porcelain *= mix(float3(1.0f), float3(0.90f, 0.955f, 0.965f), float(depth));
     }
@@ -721,9 +735,5 @@ fragment half4 ink_render(FSOut in [[stage_in]],
     half men = half(exp(-pow((r - rp) * (1.0f / 0.007f), 2.0f)));
     col += men * (0.05h + 0.13h * saturate(-dot(eh, half2(-0.4504h, -0.6006h)) * 1.4h));
 
-    if (r < RO - aa) {
-        return half4(col, 1.0h);
-    }
-    float4 outc = float4(0.0f, 0.0f, 0.0f, 0.42f * (1.0f - smoothstep(RO - 0.08f, RO + 0.03f, sr)));
-    return half4(over(outc, float3(col), body));
+    return half4(col, 1.0h);
 }
