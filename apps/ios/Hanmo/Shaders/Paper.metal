@@ -581,6 +581,24 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     }
 
     float4 pt = paper.sample(smp, uv);
+    // On the desk the sheet is a thing: its edge is torn, not cut, and the fibres stand out of
+    // it. `ragged` is how much of the sheet is there, and what is not is the shadow under it.
+    bool lying = u.misc.y > 0.5 && u.misc.y < 1.5 && !diamond;
+    float inward = 1e6;
+    if (lying) {
+        float2 e = min(uv, 1.0 - uv) * u.rect.zw;
+        inward = min(e.x, e.y);
+        // As deep on the sheet however far it is zoomed.
+        float deep = max(min(u.rect.z, u.rect.w) * 0.0042, 1.6);
+        // `torn` is never more than 2.3: further in than that from the edge the sheet is all
+        // there, and nearly all of it is spared the noise.
+        if (inward < 2.31 * deep + 0.61) {
+            float2 g = uv * float2(u.misc.z, 1.0);
+            float torn = 0.5 * vnoise(g * 70.0) + 0.3 * vnoise(g * 210.0 + 17.0) + 0.2 * pt.g
+                       + 1.3 * smoothstep(0.72, 0.95, vnoise(g * 26.0 + 41.0)) * vnoise(g * 120.0 + 5.0);
+            cover *= saturate((inward - deep * torn) / 1.2 + 0.5);
+        }
+    }
     float4 wet = wetT.sample(smp, uv);
     float3 dry = dryT.sample(smp, uv).rgb;
 
@@ -737,5 +755,19 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
 
     // Soft light falling across the desk.
     col *= 0.97 + 0.05 * (1.0 - uv.y) - 0.02 * uv.x;
+    if (lying) {
+        // The sheet does not lie quite flat: it rises and falls a little, most along its edges,
+        // and takes the light on the slopes that face it.
+        float2 g = uv * float2(u.misc.z, 1.0) * 2.6;
+        float2 toLight = float2(-0.05, -0.07);
+        float rise = (0.6 * vnoise(g) + 0.4 * vnoise(g * 2.7 + 9.0))
+                   - (0.6 * vnoise(g + toLight) + 0.4 * vnoise((g + toLight) * 2.7 + 9.0));
+        float2 e = min(uv, 1.0 - uv);
+        float slack = 0.45 + 0.55 * (1.0 - smoothstep(0.0, 0.16, min(e.x, e.y)));
+        col *= 1.0 - 0.5 * slack * rise;
+        // Thin at the very edge, where the desk shows through the fibres.
+        col *= 1.0 - 0.05 * (1.0 - smoothstep(0.0, max(min(u.rect.z, u.rect.w) * 0.012, 4.0), inward));
+        return float4(col * cover, cover + 0.09 * (1.0 - cover));
+    }
     return float4(col * cover, cover);
 }

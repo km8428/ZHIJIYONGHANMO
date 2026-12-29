@@ -133,6 +133,7 @@ struct SealFaceView: View {
 
 /// How large the seal prints, on the bar the brush's ink stands in: drag along it.
 struct SealSizeGauge: View {
+    @Environment(\.trayLettering) private var lettering
     @CurrentDesk private var desk
     @ObservedObject var hand: SealHand
     /// Standing up, larger toward the top, with the label written down above it.
@@ -155,7 +156,7 @@ struct SealSizeGauge: View {
     private var reading: some View {
         Text(verbatim: String(format: "%.1f", hand.sizeCM))
             .font(.system(size: 10, weight: .medium).monospacedDigit())
-            .foregroundStyle(desk.textColor.opacity(0.75))
+            .foregroundStyle(lettering.color.opacity(0.85))
             .fixedSize()
     }
 
@@ -174,7 +175,7 @@ struct SealSizeGauge: View {
                     .fixedSize()
                     GeometryReader { geo in
                         ZStack(alignment: .bottom) {
-                            Capsule().fill(desk.textColor.opacity(0.2))
+                            GaugeSlot()
                             Capsule().fill(paste)
                                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5))
                                 .frame(height: max(12, geo.size.height * share))
@@ -192,7 +193,7 @@ struct SealSizeGauge: View {
                     DeskLabel(text: "尺寸").fixedSize()
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(desk.textColor.opacity(0.2))
+                            GaugeSlot()
                             Capsule().fill(paste)
                                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5))
                                 .frame(width: max(12, geo.size.width * share))
@@ -223,10 +224,29 @@ struct SealPanel: View {
     var onPick: () -> Void = {}
     /// The hand asks to have a seal of its own cut.
     var onMake: () -> Void = {}
+    /// How large it prints is set here, where the tray keeps no bar for it: the hand is on the
+    /// slider, or has come off it.
+    var onSize: ((Bool) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("印章").font(.system(size: 15, weight: .semibold))
+            if let onSize {
+                HStack(spacing: 10) {
+                    Text("尺寸").font(.system(size: 13)).foregroundStyle(.secondary)
+                    // Told at every step: a sheet that has gone still draws the seal's print
+                    // again only when asked to.
+                    Slider(value: Binding(get: { hand.sizeCM }, set: {
+                        hand.sizeCM = $0
+                        onSize(true)
+                    }), in: SealHand.sizes, step: 0.1) { if !$0 { onSize(false) } }
+                    Text(verbatim: String(format: "%.1f", hand.sizeCM))
+                        .font(.system(size: 13).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, alignment: .trailing)
+                }
+                .frame(width: 4 * 58 + 3 * 10)
+            }
             // The shelf grows with every seal made: past four rows it scrolls, so the last row
             // and the way to make another are always within reach.
             let rows = (Seal.builtIn.count + shelf.made.count + 1 + 3) / 4

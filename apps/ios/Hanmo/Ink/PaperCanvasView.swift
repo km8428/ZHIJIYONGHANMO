@@ -3,6 +3,19 @@ import SwiftUI
 import UIKit.UIGestureRecognizerSubclass
 import simd
 
+/// Where the sheet has gone from rest: `zoom` times as large about `center`, in the canvas, and
+/// moved by `pan`.
+@MainActor
+final class SheetView: ObservableObject {
+    @Published fileprivate(set) var zoom: CGFloat = 1
+    @Published fileprivate(set) var pan: CGPoint = .zero
+
+    fileprivate func set(zoom: CGFloat, pan: CGPoint) {
+        if self.zoom != zoom { self.zoom = zoom }
+        if self.pan != pan { self.pan = pan }
+    }
+}
+
 /// Bridge between SwiftUI and the canvas view.
 @MainActor
 final class CanvasController: ObservableObject {
@@ -10,6 +23,9 @@ final class CanvasController: ObservableObject {
     @Published var canUndo = false
     @Published var canRedo = false
     @Published var isZoomed = false
+    /// How far the sheet is zoomed and moved from where it lies at rest, for what lies under it
+    /// to go with it. Kept apart from the rest: it changes with every frame of a pinch.
+    let sheetView = SheetView()
     /// The writing on the sheet can be played back from a blank sheet.
     @Published var canReplay = false
     /// Playback: seconds played and in all, and whether it is running.
@@ -976,6 +992,12 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         }
     }
 
+    /// Tells what lies under the sheet where it now is, at every step of a pinch or a slide and
+    /// of the way back: the felt goes with the sheet as one thing, not after it.
+    private func syncSheet() {
+        controller?.sheetView.set(zoom: zoom, pan: pan)
+    }
+
     private func syncController() {
         guard let controller else { return }
         let canUndo = renderer?.canUndo ?? false
@@ -985,6 +1007,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         if controller.canUndo != canUndo { controller.canUndo = canUndo }
         if controller.canRedo != canRedo { controller.canRedo = canRedo }
         if controller.isZoomed != isZoomed { controller.isZoomed = isZoomed }
+        controller.sheetView.set(zoom: zoom, pan: pan)
         if controller.canReplay != canReplay { controller.canReplay = canReplay }
     }
 
@@ -1035,10 +1058,13 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
 
     // MARK: View transform
 
+    /// How clear of the edges of the desk left free the sheet lies at rest: the felt under it shows around it.
+    static let restPad: CGFloat = 30
+
     /// Sheet rectangle in view points.
     var sheetRect: CGRect {
         guard let renderer, renderer.width > 0 else { return .zero }
-        let pad: CGFloat = 16
+        let pad = Self.restPad
         let pw = CGFloat(renderer.width), ph = CGFloat(renderer.height)
         let rest = restRect
         let fit = max(0.0001, min((rest.width - 2 * pad) / pw, (rest.height - 2 * pad) / ph))
@@ -1096,6 +1122,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         let e = CGFloat(1 - pow(1 - t, 3))
         zoom = back.zoom + (1 - back.zoom) * e
         pan = CGPoint(x: back.pan.x * (1 - e), y: back.pan.y * (1 - e))
+        syncSheet()
         needsFull = true
         lastActivity = now
         lastInput = now
@@ -1148,6 +1175,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             pan.y += point.y - (after.minY + anchor.y * after.height)
             lastPinchPoint = point
             clampPan()
+            syncSheet()
             wake()
         default:
             clampPan()
@@ -1176,6 +1204,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             pan.x += d.x
             pan.y += d.y
             clampPan()
+            syncSheet()
             wake()
         case .ended, .cancelled:
             clampPan()

@@ -21,6 +21,7 @@ struct HanmoApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .tint(Color("AccentColor"))
                 .environmentObject(store)
                 .environmentObject(pro)
                 // Syncing runs only while it is both paid for and asked for.
@@ -128,7 +129,8 @@ struct RootView: View {
     /// Where the sheet lies on the desk at rest: fitted into the canvas, as the canvas does it.
     private func sheetRect(_ work: Artwork) -> CGRect {
         let aspect = CGFloat(work.widthCM / work.heightCM)
-        let box = canvas(for: work, aspect: aspect).insetBy(dx: 16, dy: 16)
+        let pad = PaperCanvasView.restPad
+        let box = canvas(for: work, aspect: aspect).insetBy(dx: pad, dy: pad)
         let w = min(box.width, box.height * aspect)
         return CGRect(x: box.midX - w / 2, y: box.midY - w / aspect / 2, width: w, height: w / aspect)
     }

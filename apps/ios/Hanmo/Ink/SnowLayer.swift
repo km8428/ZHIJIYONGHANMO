@@ -184,7 +184,7 @@ final class SnowLayer {
     /// The depth for the size as it is now. Flakes in the air grow or shrink where they are.
     private func setDepth() {
         let was = depthPx
-        depthPx = min(sheetW, sheetH) * Float(0.005 + 0.023 * size)
+        depthPx = SnowLook.depth(short: min(sheetW, sheetH), size: size)
         guard was > 0, was != depthPx else { return }
         for i in flakes.indices {
             flakes[i].radius *= depthPx / was
@@ -238,12 +238,12 @@ final class SnowLayer {
     private func newFlake(in lo: SIMD2<Float>, _ hi: SIMD2<Float>, anywhere: Bool) -> Flake {
         let short = min(sheetW, sheetH)
         let big = Float.random(in: 0...1)
-        let radius = depthPx * (0.17 + 0.23 * big * big)
+        let radius = SnowLook.radius(depth: depthPx, big: big)
         let span = hi.y - lo.y
         return Flake(x: Float.random(in: (lo.x - 0.06 * short)...(hi.x + 0.06 * short)),
                      y: anywhere ? Float.random(in: (lo.y - span)...lo.y) : lo.y - radius - Float.random(in: 0...(0.05 * span)),
                      radius: radius,
-                     fall: short * (0.075 + 0.085 * big + 0.03 * Float.random(in: 0...1)) * Float(0.85 + 0.5 * size),
+                     fall: short * (0.075 + 0.085 * big + 0.03 * Float.random(in: 0...1)) * Float(SnowLook.haste(size: size)),
                      phase: Float.random(in: 0...(2 * .pi)),
                      swing: Float.random(in: 0.6...1.8),
                      reach: short * Float.random(in: 0.006...0.03),
@@ -264,7 +264,7 @@ final class SnowLayer {
                      v: anywhere ? Float.random(in: -radius...h) : -radius - Float.random(in: 0...(0.15 * h)),
                      z: z,
                      radius: radius,
-                     fall: (0.11 + 0.05 * Float.random(in: 0...1)) * pace * Float(0.85 + 0.5 * size),
+                     fall: (0.11 + 0.05 * Float.random(in: 0...1)) * pace * Float(SnowLook.haste(size: size)),
                      phase: Float.random(in: 0...(2 * .pi)),
                      swing: Float.random(in: 0.5...1.5),
                      reach: Float.random(in: 0.008...0.03) * pace,
@@ -359,7 +359,7 @@ final class SnowLayer {
         drift(step: step, now: now, w: (hi.x - lo.x) / unit, h: (hi.y - lo.y) / unit)
 
         if on {
-            let wanted = Int(240 - 110 * size)
+            let wanted = SnowLook.count(size: size)
             if needsFlakes {
                 needsFlakes = false
                 flakes = (0..<wanted).map { _ in newFlake(in: lo, hi, anywhere: true) }
@@ -897,4 +897,17 @@ private final class SnowGrid {
                             wait: Float.random(in: 0...0.18),
                             seed: Float.random(in: 0...1)))
     }
+}
+
+/// What the snow is like for the size (0…1) it is set to in 特效: the desk's snow and the snow
+/// drawn over a clip of it go by the same.
+enum SnowLook {
+    /// How deep it can lie on a sheet `short` across its shorter side.
+    static func depth(short: Float, size: Double) -> Float { short * Float(0.005 + 0.023 * size) }
+    /// A flake's radius; `big` (0…1) is how large it is among the others.
+    static func radius(depth: Float, big: Float) -> Float { depth * (0.17 + 0.23 * big * big) }
+    /// How many are in the air: fewer, the larger they are.
+    static func count(size: Double) -> Int { Int(240 - 110 * size) }
+    /// How much faster the larger ones come down.
+    static func haste(size: Double) -> Double { 0.85 + 0.5 * size }
 }

@@ -2,16 +2,102 @@ import SwiftUI
 
 // MARK: - Surfaces
 
+/// The appearance the system is in. The desk's own views are told a scheme that follows the desk
+/// (light on a light desk, for what is written on it to show), so what is to follow the system,
+/// as felt and a tray set to 自动 do, asks for this one. Nil where nothing has said: the scheme
+/// there is the system's own.
+private struct SystemSchemeKey: EnvironmentKey {
+    static let defaultValue: ColorScheme? = nil
+}
+
+/// A swatch is being drawn: a small corner of a surface, in a panel.
+private struct SwatchKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var systemScheme: ColorScheme? {
+        get { self[SystemSchemeKey.self] }
+        set { self[SystemSchemeKey.self] = newValue }
+    }
+    var swatch: Bool {
+        get { self[SwatchKey.self] }
+        set { self[SwatchKey.self] = newValue }
+    }
+}
+
+/// A surface's picture laid in tiles over whatever it is given, one tile `width` points wide.
+/// A swatch shows only the corner of it, and has a small picture of just that corner
+/// (`<name>-swatch`, design/desk-surfaces/make.py): a panel of swatches does not have every
+/// large picture there is opened to show a thumb's width of each.
+struct SurfaceTile: View {
+    let name: String
+    let width: CGFloat
+    @Environment(\.swatch) private var swatch
+    /// How much of the surface the small picture is of, in points (`SWATCH` in make.py).
+    private static let corner = CGSize(width: 112, height: 48)
+
+    var body: some View {
+        if swatch, let small = UIImage(named: name + "-swatch") {
+            Color.clear
+                .overlay(alignment: .topLeading) {
+                    Image(uiImage: small).resizable().frame(width: Self.corner.width, height: Self.corner.height)
+                }
+                .clipped()
+        } else if let picture = UIImage(named: name) {
+            Rectangle().fill(ImagePaint(image: Image(uiImage: picture), scale: width / max(1, picture.size.width)))
+        }
+    }
+}
+
 /// The desk top, in whichever material is chosen (or a given one, for swatches).
 struct WoodSurface: View {
     @CurrentDesk private var current
     @Environment(\.displayScale) private var displayScale
     var material: DeskMaterial?
+    /// How light the painted surface's picture is over all (`MATTE` in
+    /// design/desk-surfaces/make.py prints it), and how wide one tile of it lies, in points.
+    private static let matteLight = 0.9489
+    private static let matteTile: CGFloat = 640
+    /// How wide one tile of the linen's picture lies.
+    private static let linenTile: CGFloat = 300
 
     var body: some View {
         let m = material ?? current
         GeometryReader { geo in
-            if #available(iOS 17, *), Compat.shaderEffects {
+            if let name = m.picture, UIImage(named: name) != nil {
+                // A photograph of the wood, as large on every screen: its grain is as wide on a
+                // phone as on a tablet.
+                SurfaceTile(name: name, width: DeskMaterial.pictureTile)
+                    // The room's light: it falls from the upper left and dies away across the top.
+                    .overlay(LinearGradient(colors: [.white.opacity(0.07), .clear, .black.opacity(0.16)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing))
+            } else if m.kind == 5, UIImage(named: "Desk-linen") != nil {
+                // Linen is a melange: pale yarns and dyed ones woven in at random. Its picture
+                // says which yarn is where; the dyed one is the cloth's colour, deepened, the
+                // pale one that colour bleached most of the way to white.
+                let c = RGB((m.dark.r + m.light.r) / 2, (m.dark.g + m.light.g) / 2, (m.dark.b + m.light.b) / 2)
+                let deep = Color(red: c.r * 0.74, green: c.g * 0.72, blue: c.b * 0.68)
+                let pale: (Double) -> Double = { $0 + (1 - $0) * 0.45 + 0.1 * $0 }
+                let tile = SurfaceTile(name: "Desk-linen", width: Self.linenTile)
+                Group {
+                    if #available(iOS 17, *), Compat.shaderEffects {
+                        tile.colorEffect(ShaderLibrary.duotone(.color(deep), .color(Color(red: min(1, pale(c.r)), green: min(1, pale(c.g)), blue: min(1, pale(c.b))))))
+                    } else {
+                        tile.colorMultiply(Color(red: min(1, c.r / 0.5), green: min(1, c.g / 0.5), blue: min(1, c.b / 0.5)))
+                    }
+                }
+                .overlay(LinearGradient(colors: [.white.opacity(0.04), .clear, .black.opacity(0.07)],
+                                        startPoint: .topLeading, endPoint: .bottomTrailing))
+            } else if m.kind == 3, UIImage(named: "Desk-matte") != nil {
+                // A plain top is painted: a photograph of a painted surface, in the top's colour.
+                let c = RGB((m.dark.r + m.light.r) / 2, (m.dark.g + m.light.g) / 2, (m.dark.b + m.light.b) / 2)
+                SurfaceTile(name: "Desk-matte", width: Self.matteTile)
+                    .colorMultiply(Color(red: min(1, c.r / Self.matteLight), green: min(1, c.g / Self.matteLight),
+                                         blue: min(1, c.b / Self.matteLight)))
+                    .overlay(LinearGradient(colors: [.white.opacity(0.05), .clear, .black.opacity(0.07)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing))
+            } else if #available(iOS 17, *), Compat.shaderEffects {
                 Rectangle()
                     .fill(m.dark.color)
                     .colorEffect(ShaderLibrary.deskSurface(.float2(geo.size), .float(m.kind), .color(m.dark.color), .color(m.light.color),
@@ -25,49 +111,261 @@ struct WoodSurface: View {
     }
 }
 
-/// 毛毡
+/// 毛毡: a mat of felt a few points thick, cut by hand. Its ragged, frayed edge, where that
+/// lifts off the desk and the shadow under it are a render of a mat (design/desk-tools/felt.py)
+/// laid round this one, whatever its size.
 struct FeltMat: View {
-    @AppStorage("feltColor") private var feltID = "slate"
-    @Environment(\.displayScale) private var displayScale
+    @AppStorage("feltColor") private var feltID = FeltColor.automaticID
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.systemScheme) private var system
+
+    /// The render's: the desk kept round the mat, the mat's side, and how much of a side is its
+    /// corner (`MARGIN` and `SIDE` in felt.py).
+    private static let margin: CGFloat = 30
+    private static let side: CGFloat = 260
+    private static let corner: CGFloat = 56
 
     var body: some View {
-        GeometryReader { geo in
-            wool(size: geo.size)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(Color.black.opacity(0.25), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.55), radius: 9, x: 3, y: 6)
+        let fill = FeltFill(color: FeltColor.find(feltID, dark: (system ?? scheme) == .dark).rgb)
+        if #available(iOS 17, *), Compat.shaderEffects, UIImage(named: "Felt-mask") != nil {
+            fill
+                // The edge strays a little out past where the mat is taken to end.
+                .padding(-4)
+                .mask { edge("Felt-mask") }
+                .overlay { edge("Felt-shade") }
+        } else {
+            let shape = RoundedRectangle(cornerRadius: 5)
+            fill
+                .clipShape(shape)
+                // Thick enough to catch the light along its top edge and to shade its lower one.
+                .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.2), .clear, .black.opacity(0.35)],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 1.5))
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.5), radius: 10, x: 4, y: 8)
+                .shadow(color: .black.opacity(0.5), radius: 1.5, x: 1, y: 2)
         }
     }
 
-    @ViewBuilder
-    private func wool(size: CGSize) -> some View {
-        let felt = FeltColor.find(feltID).rgb
-        let shape = RoundedRectangle(cornerRadius: 5)
-        if #available(iOS 17, *), Compat.shaderEffects {
-            shape
-                .fill(felt.color)
-                // The colour goes in as an argument: a shader whose arguments have not changed
-                // is not run again, so changing only the fill would leave the old felt showing.
-                .colorEffect(ShaderLibrary.feltWool(.float2(size), .color(felt.color)))
-        } else if let picture = SurfacePicture.felt(felt, size: size, scale: displayScale) {
-            Image(uiImage: picture).resizable().clipShape(shape)
-        } else {
-            shape.fill(felt.color)
+    @available(iOS 17, *)
+    private func edge(_ picture: String) -> some View {
+        GeometryReader { geo in
+            Rectangle()
+                .fill(.black)
+                .colorEffect(ShaderLibrary.feltEdge(
+                    .float2(geo.size.width - 2 * Self.margin, geo.size.height - 2 * Self.margin),
+                    .float3(Self.margin, Self.side, Self.corner), .image(Image(picture))))
+        }
+        .padding(-Self.margin)
+    }
+}
+
+/// The felt under the sheet: it is zoomed and moved as the sheet is, about its own middle, which
+/// is the middle of where the sheet lies at rest.
+struct FeltUnderSheet: View {
+    @ObservedObject var view: SheetView
+
+    var body: some View {
+        FeltMat()
+            .scaleEffect(view.zoom)
+            .offset(x: view.pan.x, y: view.pan.y)
+    }
+}
+
+/// Felted wool of one colour, filling whatever it is given.
+struct FeltFill: View {
+    var color: RGB
+    @Environment(\.displayScale) private var displayScale
+    /// How light the felt's picture is over all (`FELT` in design/desk-surfaces/make.py): the
+    /// colour is divided by it, for the felt to come out the colour chosen.
+    private static let light = 0.8
+    /// How wide one tile of the picture lies, in points.
+    private static let tile: CGFloat = 460
+
+    var body: some View {
+        GeometryReader { geo in
+            if UIImage(named: "Felt") != nil {
+                // A picture of grey felt, dyed.
+                SurfaceTile(name: "Felt", width: Self.tile)
+                    .colorMultiply(Color(red: min(1, Double(color.r) / Self.light), green: min(1, Double(color.g) / Self.light),
+                                         blue: min(1, Double(color.b) / Self.light)))
+            } else if #available(iOS 17, *), Compat.shaderEffects {
+                Rectangle()
+                    .fill(color.color)
+                    // The colour goes in as an argument: a shader whose arguments have not changed
+                    // is not run again, so changing only the fill would leave the old felt showing.
+                    .colorEffect(ShaderLibrary.feltWool(.float2(geo.size), .color(color.color)))
+            } else if let picture = SurfacePicture.felt(color, size: geo.size, scale: displayScale) {
+                Image(uiImage: picture).resizable()
+            } else {
+                Rectangle().fill(color.color)
+            }
         }
     }
 }
 
+/// 特效：光影. Sunlight across the desk and all that lies on it: the shadow of a window's bars,
+/// or of bamboo outside it. Only light: nothing of it is part of the work.
+/// It is alive: the sun goes over, so a window's light creeps across the desk and back, and the
+/// wind stirs the bamboo. How warm the light is, which way the window's falls and how fast it
+/// goes, and how hard it blows are set in 特效.
+struct DeskLight: View {
+    @AppStorage("deskLight") private var kind = ""
+    @AppStorage(Keys.warmth) private var warmth = DeskLight.daylight
+    @AppStorage(Keys.angle) private var angle = 0.0
+    @AppStorage(Keys.speed) private var speed = 0.3
+    @AppStorage(Keys.wind) private var wind = 0.35
+    @AppStorage(Keys.size) private var size = 1.0
+    @AppStorage(Keys.slant) private var slant = 0.0
+    /// 光照强度, 0…1: how deep the shade is, and how much brighter than the desk the sun on it.
+    @AppStorage(Keys.power) private var power = 0.5
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var clock = Clock()
+    /// 导出: the light as it is so far through a clip of so many seconds (`part`, 0…1), and not
+    /// as the clock has it: a clip's frames are drawn one by one, each at its own time. A clip
+    /// plays round and round, so over it the light goes out and comes back to where it began.
+    var at: (part: Double, seconds: Double)?
+
+    /// What throws the shadow: a window of one make or another, or a tree in leaf. Each is a
+    /// picture, `Light-<id>` (design/desk-light/render.py).
+    struct Style: Identifiable {
+        let id: String
+        let name: LocalizedStringKey
+        let window: Bool
+    }
+    static let styles = [
+        Style(id: "window", name: "格子窗", window: true), Style(id: "window-tian", name: "田字窗", window: true),
+        Style(id: "blinds", name: "百叶窗", window: true), Style(id: "leaves", name: "竹叶", window: false),
+        Style(id: "maple", name: "枫叶", window: false), Style(id: "broadleaf", name: "阔叶", window: false),
+    ]
+    static func isWindow(_ id: String) -> Bool { styles.first { $0.id == id }?.window ?? true }
+
+    /// Below this a window's light stands still, and the air about leaves.
+    static let stirs = 0.01
+    /// How fast the sun goes over (a window's light) and the wind blows (leaves), by what
+    /// 移动速度 and 风速 are set to: nothing where they are set to stand still. The desk and a
+    /// clip of it go by the same.
+    static func rates(window: Bool, speed: Double, wind: Double) -> (drift: Double, flutter: Double) {
+        (window && speed > stirs ? 0.03 + 0.5 * speed : 0, !window && wind > stirs ? 0.5 + 2.2 * wind : 0)
+    }
+    /// Whether the light of `kind` moves at all, as it is set.
+    static func moves(_ kind: String, speed: Double, wind: Double) -> Bool {
+        let rates = rates(window: isWindow(kind), speed: speed, wind: wind)
+        return !kind.isEmpty && (rates.drift > 0 || rates.flutter > 0)
+    }
+
+    enum Keys {
+        static let warmth = "deskLightWarmth", angle = "deskLightAngle", speed = "deskLightSpeed", wind = "deskLightWind"
+        static let size = "deskLightSize", slant = "deskLightSlant", last = "deskLightLast", power = "deskLightPower"
+    }
+    static let sizes: ClosedRange<Double> = 0.5...2
+    static let angles: ClosedRange<Double> = -45...45
+
+    /// How far the sun has gone over and the wind has blown: each runs on at its own rate, and a
+    /// change of rate carries on from where it is, without a jump.
+    private final class Clock {
+        var last: Date?
+        var drift = 0.0, flutter = 0.0
+        func run(to date: Date, drift: Double, flutter: Double) {
+            let passed = last.map { min(0.1, max(0, date.timeIntervalSince($0))) } ?? 0
+            last = date
+            self.drift += passed * drift
+            self.flutter += passed * flutter
+        }
+    }
+
+    /// The light's colour temperature, in kelvin: from a low evening sun to an overcast sky.
+    static let warmths: ClosedRange<Double> = 2800...7500
+    static let daylight = 5200.0
+
+    /// The colour of a black body at `kelvin`, its brightest channel 1 (Tanner Helland's fit).
+    static func colour(kelvin: Double) -> (r: Double, g: Double, b: Double) {
+        let t = kelvin / 100
+        let r = t <= 66 ? 255 : 329.698727446 * pow(t - 60, -0.1332047592)
+        let g = t <= 66 ? 99.4708025861 * log(t) - 161.1195681661 : 288.1221695283 * pow(t - 60, -0.0755148492)
+        let b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * log(t - 10) - 305.0447927307
+        let c = [r, g, b].map { min(255, max(0, $0)) / 255 }
+        let top = c.max() ?? 1
+        return (c[0] / top, c[1] / top, c[2] / top)
+    }
+
+    /// What the light multiplies the desk by where it falls, and what the shade takes from the
+    /// sky: the one as warm as the sun is, half way from white, the other its opposite.
+    private var tints: (lit: Color, shade: Color) {
+        let c = Self.colour(kelvin: warmth), white = Self.colour(kelvin: 6600)
+        func part(_ v: Double, _ w: Double) -> Double { min(1, 1 + 0.5 * (v / w - 1)) }
+        let lit = (part(c.r, white.r), part(c.g, white.g), part(c.b, white.b))
+        let top = max(lit.0, lit.1, lit.2)
+        let sun = (lit.0 / top, lit.1 / top, lit.2 / top)
+        // The shade is lit by the sky, bluer the warmer the sun.
+        let sky = (1 / sun.0, 1 / sun.1, 1 / sun.2), most = max(sky.0, sky.1, sky.2)
+        func half(_ v: Double) -> Double { 1 + 0.5 * (v / most - 1) }
+        return (Color(red: sun.0, green: sun.1, blue: sun.2), Color(red: half(sky.0), green: half(sky.1), blue: half(sky.2)))
+    }
+
+    @available(iOS 17, *)
+    private func lit(_ picture: UIImage, window: Bool, drift: Double, flutter: Double, wind: Double, loop: Double = 0) -> some View {
+        let tints = tints
+        return GeometryReader { geo in
+            // Twice over: the shade laid on the desk, then the sun's own light lifted off it.
+            ForEach([false, true], id: \.self) { lift in
+                Rectangle()
+                    .fill(.white)
+                    .colorEffect(ShaderLibrary.deskLight(
+                        .float2(geo.size),
+                        .float4(angle * .pi / 180, drift, flutter, wind),
+                        .float4(size, window ? slant : 0, window ? 1 : 0, lift ? -1 - power : power),
+                        .float(loop),
+                        .color(tints.lit), .color(tints.shade), .image(Image(uiImage: picture))))
+                    .blendMode(lift ? .colorDodge : .multiply)
+            }
+        }
+    }
+
+    var body: some View {
+        if !kind.isEmpty, let picture = UIImage(named: "Light-\(kind)") {
+            Group {
+                if #available(iOS 17, *), Compat.shaderEffects {
+                    let window = Self.isWindow(kind)
+                    let rates = Self.rates(window: window, speed: speed, wind: wind)
+                    let moving = !still && (rates.drift > 0 || rates.flutter > 0)
+                    if let at {
+                        // The window's light goes out and back once, at the pace it goes on the
+                        // desk. The leaves' wind is told how far through the clip is
+                        // and how much of it blows in one: every sway of theirs is then made to
+                        // come round a whole number of times (`loop`, in the shader).
+                        lit(picture, window: window, drift: rates.drift * at.seconds / 4 * sin(2 * .pi * at.part),
+                            flutter: at.part, wind: rates.flutter > 0 ? wind : 0, loop: rates.flutter * at.seconds)
+                    } else {
+                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { context in
+                            let _ = clock.run(to: context.date, drift: moving ? rates.drift : 0, flutter: moving ? rates.flutter : 0)
+                            lit(picture, window: window, drift: clock.drift, flutter: clock.flutter, wind: window || still ? 0 : wind)
+                        }
+                    }
+                } else {
+                    Color.clear.overlay {
+                        Image(uiImage: picture).resizable().scaledToFill().scaleEffect(1.08)
+                    }
+                    .clipped()
+                    .blendMode(.multiply)
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Lettering on the tray, cut into its wood and filled with gold.
 struct DeskLabel: View {
-    @CurrentDesk private var desk
+    @Environment(\.trayLettering) private var lettering
     let text: LocalizedStringKey
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .medium, design: .serif))
             .tracking(2)
-            .foregroundStyle(desk.textColor.opacity(desk.isLight ? 0.7 : 0.62))
-            .shadow(color: desk.textShadow, radius: 1, y: 1)
+            .foregroundStyle(lettering.color.opacity(0.85))
+            .shadow(color: lettering.cut, radius: 0, y: 1)
     }
 }
 
@@ -81,6 +379,8 @@ struct BrushHead: View {
     var load: Double = 0
     var scale: CGFloat = 1
 
+    private var picture: String { "Brush-\(kind.id)" }
+
     /// Drawn size of the tuft and ferrule, in points.
     static func metrics(_ kind: BrushKind, scale: CGFloat = 1) -> (length: CGFloat, diameter: CGFloat, ferrule: CGFloat) {
         let diameterCM = 0.35 + 0.45 * pow(kind.widthCM, 0.9)
@@ -89,7 +389,7 @@ struct BrushHead: View {
     }
 
     var body: some View {
-        Image(decorative: "Brush-\(kind.id)")
+        Image(decorative: picture)
             .renderingMode(.original)
             .resizable()
             .interpolation(.high)
@@ -104,7 +404,7 @@ struct BrushHead: View {
     /// The Ink render has the same framing as Dry. Its alpha stops at the horn, and
     /// mid-grey leaves the live ink colour unchanged while the wet hairs catch the light.
     private var wetTuft: some View {
-        let relief = Image(decorative: "Brush-\(kind.id)-ink")
+        let relief = Image(decorative: picture + "-ink")
             .renderingMode(.original)
             .resizable()
             .interpolation(.high)
@@ -183,6 +483,7 @@ struct RubberBlock: View {
 /// The brushes, laid so that only their heads reach in from the edge of the screen, and the rubber
 /// and the seal after them. The one in use is drawn further out.
 struct BrushDock: View {
+    @Environment(\.trayLettering) private var lettering
     @CurrentDesk private var desk
     @ObservedObject var session: DeskSession
     let meter: LoadMeter
@@ -195,6 +496,11 @@ struct BrushDock: View {
     var leading: CGFloat?
     /// 印章: the seal is in the hand, and everything else back on the rest.
     var sealing = false
+    /// Whether there is the room to write each tool's name beside it.
+    var named = true
+    /// How far the rest runs on past the tray's rim, out of sight: the brushes lose that much
+    /// handle, the stone, short as it is, is not pushed out with them.
+    var tucked: CGFloat = 0
     let onPick: (BrushKind) -> Void
     let onRubber: () -> Void
     let onSeal: () -> Void
@@ -267,31 +573,37 @@ struct BrushDock: View {
     }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            // As wide as with every brush on it, so that the ones shown lie where they would
-            // among the rest, whichever they are.
-            ForEach(BrushKind.presets) { kind in
-                let m = BrushHead.metrics(kind, scale: scale)
-                HStack(spacing: 9) {
-                    Text(kind.localizedName)
-                        .font(.system(size: 11, weight: .bold, design: .serif))
-                        .tracking(1)
-                        .fixedSize()
-                    Color.clear.frame(width: m.length + m.ferrule + 26 * scale + slide)
-                }
-                .padding(.leading, 10)
-                .frame(height: 0)
-                .hidden()
-                .accessibilityHidden(true)
-            }
-            rest
-        }
+        offEdgeRest
         // Each on a view of its own: two popovers on one view do not both present.
         .restPopover(isPresented: brushPanel, arrowEdge: arrowEdge, end: panelEnd,
                      beside: rowSpan[panelBrush ?? session.brush.id]) { brushChoices }
         .restPopover(isPresented: rubberPanel, arrowEdge: arrowEdge, end: panelEnd,
                      beside: rowSpan[Self.rubberRow]) { rubberChoices }
         .onChanged(of: brushPanel.wrappedValue) { panelBrush = $0 ? session.brush.id : nil }
+    }
+
+    private var offEdgeRest: some View {
+        ZStack(alignment: .trailing) {
+            // As wide as with every brush on it, so that the ones shown lie where they would
+            // among the rest, whichever they are.
+            ForEach(BrushKind.presets) { kind in
+                let m = BrushHead.metrics(kind, scale: scale)
+                HStack(spacing: 9) {
+                    if named {
+                        Text(kind.localizedName)
+                            .font(.system(size: 11, weight: .bold, design: .serif))
+                            .tracking(1)
+                            .fixedSize()
+                    }
+                    Color.clear.frame(width: m.length + m.ferrule + 26 * scale + slide)
+                }
+                .padding(.leading, named ? 10 : 0)
+                .frame(height: 0)
+                .hidden()
+                .accessibilityHidden(true)
+            }
+            rest
+        }
     }
 
     private var rest: some View {
@@ -304,28 +616,30 @@ struct BrushDock: View {
                     onPick(kind)
                 } label: {
                     HStack(spacing: 9) {
-                        Text(kind.localizedName)
-                            .font(.system(size: 11, weight: selected ? .bold : .regular, design: .serif))
-                            .tracking(1)
-                            .foregroundStyle(desk.textColor.opacity(selected ? 0.95 : 0.55))
-                            .shadow(color: desk.textShadow, radius: 1, y: 1)
-                            .fixedSize()
-                            // The brush in use stands for the ones put away: a touch brings them up.
-                            .overlay(alignment: .leading) {
-                                if selected, count < BrushKind.presets.count {
-                                    Image(systemName: "chevron.up.chevron.down")
-                                        .font(.system(size: 8, weight: .bold))
-                                        .foregroundStyle(desk.textColor.opacity(0.6))
-                                        .offset(x: -13)
-                                        .transition(.opacity)
+                        if named {
+                            Text(kind.localizedName)
+                                .font(.system(size: 11, weight: selected ? .bold : .regular, design: .serif))
+                                .tracking(1)
+                                .foregroundStyle(selected ? lettering.bright : lettering.color.opacity(0.8))
+                                .shadow(color: lettering.cut, radius: 0, y: 1)
+                                .fixedSize()
+                                // The brush in use stands for the ones put away: a touch brings them up.
+                                .overlay(alignment: .leading) {
+                                    if selected, count < BrushKind.presets.count {
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 8, weight: .bold))
+                                            .foregroundStyle(lettering.color.opacity(0.8))
+                                            .offset(x: -13)
+                                            .transition(.opacity)
+                                    }
                                 }
-                            }
+                        }
                         LiveBrushHead(kind: kind, inUse: selected, meter: meter, scale: scale)
                             .frame(width: m.length + m.ferrule + 26 * scale + slide, height: m.diameter + 8)
                             .shadow(color: .black.opacity(selected ? 0.5 : 0.6), radius: selected ? 7 : 2.5, x: selected ? 5 : 2, y: selected ? 10 : 3)
                     }
                     .frame(height: max(30, m.diameter + 10))
-                    .padding(.leading, 10)
+                    .padding(.leading, named ? 10 : 0)
                     .fixedSize()
                     .contentShape(Rectangle())
                     // The ink fading off a brush put back goes along with it, not left hanging where it was.
@@ -377,25 +691,31 @@ private extension BrushDock {
     var seal: some View {
         let selected = sealing
         let m = SealStone.metrics(scale: scale)
+        // Where the tray's rim cuts the tools off, the stone at rest lies against it as they
+        // do, its knob past the rim: drawn whole and short of the edge it looks taken up.
+        let drawn = m.thickness * 1.24 * (SealArt.side.map { $0.size.width / max($0.size.height, 1) } ?? 2.27)
+        let back = named ? slide * 0.55 : (m.bare + 43 * scale + slide) - drawn * 0.8 + 12 - tucked
         return Button(action: onSeal) {
             HStack(spacing: 9) {
-                Text("印章")
-                    .font(.system(size: 11, weight: selected ? .bold : .regular, design: .serif))
-                    .tracking(1)
-                    .foregroundStyle(desk.textColor.opacity(selected ? 0.95 : 0.55))
-                    .shadow(color: desk.textShadow, radius: 1, y: 1)
-                    .fixedSize()
+                if named {
+                    Text("印章")
+                        .font(.system(size: 11, weight: selected ? .bold : .regular, design: .serif))
+                        .tracking(1)
+                        .foregroundStyle(selected ? lettering.bright : lettering.color.opacity(0.8))
+                        .shadow(color: lettering.cut, radius: 0, y: 1)
+                        .fixedSize()
+                }
                 SealStone(scale: scale)
                     // Its head runs off the end of the rest, as the brushes' handles do.
                     .frame(width: m.bare + 43 * scale + slide, height: m.thickness + 8)
                     .shadow(color: .black.opacity(selected ? 0.5 : 0.6), radius: selected ? 7 : 2.5, x: selected ? 5 : 2, y: selected ? 10 : 3)
             }
             .frame(height: max(30, m.thickness + 10))
-            .padding(.leading, 10)
+            .padding(.leading, named ? 10 : 0)
             .fixedSize()
             .contentShape(Rectangle())
             // Shorter than a brush, it has less far to go back to leave as much of itself showing.
-            .offset(x: selected ? 0 : slide * 0.55)
+            .offset(x: selected ? 0 : back)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("印章")
@@ -408,18 +728,20 @@ private extension BrushDock {
         let m = RubberBlock.metrics(scale: scale)
         return Button(action: onRubber) {
             HStack(spacing: 9) {
-                Text("橡皮")
-                    .font(.system(size: 11, weight: selected ? .bold : .regular, design: .serif))
-                    .tracking(1)
-                    .foregroundStyle(desk.textColor.opacity(selected ? 0.95 : 0.55))
-                    .shadow(color: desk.textShadow, radius: 1, y: 1)
-                    .fixedSize()
+                if named {
+                    Text("橡皮")
+                        .font(.system(size: 11, weight: selected ? .bold : .regular, design: .serif))
+                        .tracking(1)
+                        .foregroundStyle(selected ? lettering.bright : lettering.color.opacity(0.8))
+                        .shadow(color: lettering.cut, radius: 0, y: 1)
+                        .fixedSize()
+                }
                 RubberBlock()
                     .frame(width: m.bare + 66 * scale + slide, height: m.thickness + 8)
                     .shadow(color: .black.opacity(selected ? 0.5 : 0.6), radius: selected ? 7 : 2.5, x: selected ? 5 : 2, y: selected ? 10 : 3)
             }
             .frame(height: max(30, m.thickness + 10))
-            .padding(.leading, 10)
+            .padding(.leading, named ? 10 : 0)
             .fixedSize()
             .contentShape(Rectangle())
             .offset(x: selected ? 0 : slide)
@@ -430,27 +752,139 @@ private extension BrushDock {
     }
 }
 
-// MARK: - Paper stack
+// MARK: - Paper
 
-struct PaperStack: View {
-    let paper: PaperKind
+/// 含墨: how much ink the brush is carrying, as a line round the rim of the ink dish, from the
+/// bottom round by the left to the right. It is fed straight from the meter.
+struct LoadRing: View {
+    @Environment(\.trayLettering) private var lettering
+    @ObservedObject var meter: LoadMeter
+    let color: Color
+    private static let sweep = 0.75
 
     var body: some View {
         ZStack {
-            ForEach(0..<5, id: \.self) { i in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(paper.tint.color)
-                    .brightness(-0.05 + Double(i) * 0.012)
-                    .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(.black.opacity(0.07), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.12), radius: 1.5, x: 0, y: 1)
-                    .rotationEffect(.degrees([-8, 6, -4, 3, 0][i]))
-                    .offset(x: CGFloat([-7, 7, -4, 4, 0][i]), y: CGFloat([6, -5, 5, -3, 0][i]))
-            }
-            Text(paper.localizedName)
-                .font(.system(size: 13, weight: .medium, design: .serif))
-                .foregroundStyle(paper.flecks > 0 ? Color(red: 0.95, green: 0.8, blue: 0.4) : Color.black.opacity(0.42))
+            // A groove in the tray, for the line to lie in.
+            Circle().trim(from: 0, to: Self.sweep)
+                .stroke(Color.black.opacity(0.14), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+            Circle().trim(from: 0, to: Self.sweep)
+                .stroke(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 0.5, lineCap: .round))
+                .padding(-2.2)
+            Circle().trim(from: 0, to: Self.sweep * min(1, max(0, meter.value)))
+                .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .opacity(meter.value > 0.01 ? 1 : 0)
+            // Past this mark the brush is over-full and will blot.
+            Circle().trim(from: Self.sweep * 0.8 - 0.002, to: Self.sweep * 0.8 + 0.002)
+                .stroke(Color(red: 0.72, green: 0.15, blue: 0.11), lineWidth: 5.5)
         }
-        .padding(16)
+        .rotationEffect(.degrees(90))
+        .animation(.easeOut(duration: 0.2), value: meter.value)
+        .allowsHitTesting(false)
+        .accessibilityElement()
+        .accessibilityLabel("含墨")
+        .accessibilityValue(Text(verbatim: "\(Int((meter.value * 100).rounded()))%"))
+    }
+}
+
+// MARK: - Paper stack
+
+/// 纸: the papers there are, laid one on another, each its own colour and tooth, the one in use
+/// on top. The pile takes whatever room it is given, wide or tall: its sheets are that shape.
+struct PaperStack: View {
+    let paper: PaperKind
+    /// Written on the top sheet under the paper's name: its size.
+    var caption: String?
+
+    /// How each sheet under the top one lies askew: its turn in degrees, and how far it is
+    /// pushed off, as a share of the room left round the pile.
+    private static let askew: [(turn: Double, x: CGFloat, y: CGFloat)] = [(-6.5, -0.7, 0.55), (5, 0.75, -0.5), (-3.2, -0.45, -0.6), (2.4, 0.5, 0.45)]
+
+    var body: some View {
+        GeometryReader { geo in
+            // Room round the pile for the sheets that lie askew, and for their shadows.
+            let room = min(16, min(geo.size.width, geo.size.height) * 0.16)
+            let under = PaperKind.presets.filter { $0.id != paper.id }.suffix(Self.askew.count)
+            ZStack {
+                ForEach(Array(under.enumerated()), id: \.element.id) { i, kind in
+                    let lie = Self.askew[i % Self.askew.count]
+                    PaperSheet(paper: kind, variant: i + 1)
+                        .rotationEffect(.degrees(lie.turn))
+                        .offset(x: lie.x * room * 0.6, y: lie.y * room * 0.6)
+                }
+                PaperSheet(paper: paper, top: true)
+                    .overlay {
+                        VStack(spacing: 3) {
+                            Text(paper.localizedName)
+                                .font(.system(size: 13, weight: .medium, design: .serif))
+                            if let caption {
+                                Text(verbatim: caption)
+                                    .font(.system(size: 10, weight: .regular, design: .serif))
+                                    .tracking(1)
+                                    .opacity(0.8)
+                            }
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 6)
+                        .foregroundStyle(paper.flecks > 0 ? Color(red: 0.95, green: 0.8, blue: 0.4) : Color.black.opacity(0.45))
+                    }
+            }
+            .padding(room)
+            .animation(.spring(duration: 0.35, bounce: 0.2), value: paper.id)
+        }
+    }
+}
+
+/// One sheet of a paper: its colour, the tooth of its surface and the gold on it where it is
+/// flecked. Its creases, its buckling, its lifted corners and the shadow under them are a render
+/// of a sheet (design/desk-tools/paper.py), stretched to the sheet's shape and laid over.
+private struct PaperSheet: View {
+    let paper: PaperKind
+    var top = false
+    /// Which of the rendered sheets it is: no two in a pile lie creased alike.
+    var variant = 0
+
+    /// How much larger the render is than the sheet in it, for the shadow round it.
+    private static let room: CGFloat = 124.0 / 100
+    private static let renders = 3
+
+    var body: some View {
+        let name = "Sheet-\(variant % Self.renders)"
+        // Every other one the other way up, so that more than three lie differently.
+        let turned = (variant / Self.renders) % 2 == 1
+        ZStack {
+            Rectangle().fill(paper.tint.color)
+            // The tooth: a photographed rough surface, stronger on the coarser papers.
+            if UIImage(named: "Desk-matte") != nil {
+                Rectangle()
+                    .fill(ImagePaint(image: Image("Desk-matte"), scale: 0.22))
+                    .blendMode(.multiply)
+                    .opacity(0.35 + 0.6 * paper.grain)
+            }
+            if paper.flecks > 0 {
+                Canvas { context, size in
+                    var seed: UInt64 = 0x9E3779B97F4A7C15
+                    func next() -> CGFloat {
+                        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                        return CGFloat(seed >> 40) / CGFloat(1 << 24)
+                    }
+                    let count = Int(size.width * size.height / 90)
+                    for _ in 0..<count {
+                        let r = 0.4 + 1.1 * next() * next()
+                        let dot = CGRect(x: next() * size.width, y: next() * size.height, width: r * 2, height: r * 1.6)
+                        context.fill(Path(ellipseIn: dot), with: .color(Color(red: 0.96, green: 0.8, blue: 0.42).opacity(0.5 + 0.5 * next())))
+                    }
+                }
+            }
+        }
+        .compositingGroup()
+        .mask { Image(decorative: name + "-mask").resizable().scaleEffect(Self.room) }
+        .overlay {
+            Image(decorative: name + "-shade").resizable().scaleEffect(Self.room)
+                // The sheets under the top one lie in its shade a little.
+                .opacity(top ? 1 : 0.85)
+        }
+        .scaleEffect(x: turned ? -1 : 1, y: turned ? -1 : 1)
     }
 }
 
@@ -516,14 +950,14 @@ struct LoadGauge: View {
             .fixedSize()
             GeometryReader { geo in
                 ZStack(alignment: .bottom) {
-                    Capsule().fill(desk.textColor.opacity(0.2))
+                    GaugeSlot()
                     Capsule()
                         .fill(color)
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5))
                         .frame(height: max(0, geo.size.height * load))
                     // Above this mark the brush is over-full and will blot.
                     Rectangle()
-                        .fill(Color.white.opacity(0.45))
+                        .fill(Color(red: 0.62, green: 0.13, blue: 0.1).opacity(0.9))
                         .frame(height: 1)
                         .offset(y: -geo.size.height * 0.8)
                 }
@@ -538,20 +972,33 @@ struct LoadGauge: View {
             DeskLabel(text: "含墨").fixedSize()
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(desk.textColor.opacity(0.2))
+                    GaugeSlot()
                     Capsule()
                         .fill(color)
                         .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5))
                         .frame(width: max(0, geo.size.width * load))
                     // Above this mark the brush is over-full and will blot.
                     Rectangle()
-                        .fill(Color.white.opacity(0.45))
+                        .fill(Color(red: 0.62, green: 0.13, blue: 0.1).opacity(0.9))
                         .frame(width: 1)
                         .offset(x: geo.size.width * 0.8)
                 }
             }
             .frame(height: 12)
         }
+    }
+}
+
+/// The slot the gauge's ink stands in: bone, rimmed in brass, let into the tray.
+struct GaugeSlot: View {
+    @Environment(\.trayLettering) private var lettering
+
+    var body: some View {
+        Capsule()
+            .fill(lettering.slot.shadow(.inner(color: .black.opacity(lettering.plain ? 0.3 : 0.55), radius: 2, x: 1, y: 2)))
+            // In wood the slot is lined with brass; in metal it is only milled.
+            .overlay(Capsule().strokeBorder(Color(red: 0.69, green: 0.54, blue: 0.24).opacity(lettering.plain ? 0 : 1), lineWidth: 1.5).padding(-1.5))
+            .shadow(color: lettering.plain ? .white.opacity(0.25) : .black.opacity(0.6), radius: 0.5, y: 1)
     }
 }
 
