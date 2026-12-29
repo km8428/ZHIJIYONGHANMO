@@ -1,137 +1,76 @@
-// The new-sheet effect: the old sheet crumpled into a ball, the new one unrolled onto the desk.
-// SwiftUI layer effects; apps/web/src/desk/paperSwap.ts carries the same two in GLSL.
+// The new-sheet effect: the old sheet torn off by its top left corner, over the new one.
 #include <metal_stdlib>
 #include <SwiftUI/SwiftUI_Metal.h>
 using namespace metal;
 
-static float2 swapHash(float2 p) {
-    p = float2(dot(p, float2(127.1, 311.7)), dot(p, float2(269.5, 183.3)));
-    return fract(sin(p) * 43758.5453);
+/// How far `p` is outside a sheet of `size`; less than nothing inside it.
+static float outside(float2 p, float2 size) {
+    float2 d = abs(p - size * 0.5) - size * 0.5;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
 }
 
-/// How far from the centre the edge of an `hs`-half-sized rectangle lies along `dir`.
-static float rectReach(float2 dir, float2 hs) {
-    float2 a = abs(dir);
-    return min(hs.x / max(a.x, 1e-4), hs.y / max(a.y, 1e-4));
+/// The place on the sheet that lies face down over `p`, `x` past the crease (before it, less
+/// than nothing), once it has gone over a cylinder of radius `r`.
+static float2 turnedOver(float2 p, float x, float2 dir, float r) {
+    if (x > 0.0) return p - dir * (2.0 * x + M_PI_F * r);
+    return p + dir * (-x - r * (M_PI_F - asin(clamp(-x / r, 0.0, 1.0))));
 }
 
-/// Nearest and second-nearest distances to the jittered cell centres around `q`, and the
-/// nearest cell.
-static float4 swapCells(float2 q) {
-    float2 g = floor(q), f = fract(q);
-    float d1 = 8, d2 = 8;
-    float2 cell = g;
-    for (int j = -1; j <= 1; j++) {
-        for (int i = -1; i <= 1; i++) {
-            float2 o = float2(i, j);
-            float2 r = o + swapHash(g + o) - f;
-            float d = dot(r, r);
-            if (d < d1) {
-                d2 = d1;
-                d1 = d;
-                cell = g + o;
-            } else if (d < d2) {
-                d2 = d;
+/// `sheet` is where the old sheet lay (x, y, width, height) and `page` its picture. The crease
+/// runs square to `dir`, `fold` from the top left corner; what is past it still lies flat, what
+/// is before it has gone up round a cylinder of radius `r` and lies back, face down, on the rest.
+/// Seen from straight above. Clear where the new sheet and the desk show.
+[[ stitchable ]] half4 sheetTurn(float2 position, half4 color, float4 sheet, float2 dir, float fold, float r,
+                                 float3 tint, texture2d<half> page) {
+    constexpr sampler linear(address::clamp_to_edge, filter::linear);
+    float2 size = sheet.zw, p = position - sheet.xy;
+    float x = dot(p, dir) - fold;
+    half4 seen = half4(0.0);
+
+    if (x > -r - 1.0) {
+        // Its back, the writing showing through a little, as it does on thin paper.
+        float2 q = turnedOver(p, x, dir, r);
+        float on = saturate(0.5 - outside(q, size)) * saturate(x + r + 0.5);
+        if (on > 0.0) {
+            half4 c = page.sample(linear, q / size);
+            // Light on the bend shows on dark paper too, where shading it alone would not.
+            float light, glint = 0.03;
+            if (x > 0.0) {
+                light = 0.93 + 0.05 * (1.0 - exp(-x / (r * 1.5)));
+            } else {
+                float angle = asin(clamp(-x / r, 0.0, 1.0));
+                light = 0.68 + 0.25 * cos(angle) + 0.12 * exp(-pow((angle - 0.7) * 3.0, 2.0));
+                glint = 0.03 + 0.17 * exp(-pow((angle - 0.6) * 2.6, 2.0));
             }
+            glint *= 1.0 - dot(tint, float3(0.3, 0.59, 0.11));
+            half3 back = mix(half3(tint), c.rgb / max(c.a, 0.01h), 0.2h) * half(light) + half(glint);
+            seen = half4(back, 1.0) * c.a * half(on);
+        }
+        // Under that, its face where it turns up off the desk.
+        if (x <= 0.0 && seen.a < 1.0) {
+            float angle = asin(clamp(-x / r, 0.0, 1.0));
+            float2 low = p + dir * (-x - r * angle);
+            float face = saturate(0.5 - outside(low, size)) * saturate(x + r + 0.5);
+            half4 c = page.sample(linear, low / size);
+            c.rgb *= half(1.0 - 0.45 * angle / (M_PI_F * 0.5));
+            seen += c * half(face) * (1.0h - seen.a);
         }
     }
-    return float4(sqrt(d1), sqrt(d2), cell);
-}
 
-/// Height of crumpled paper at `q`: three octaves of creases, each crease line between two
-/// cells a ridge or a valley at random, the facets between them nearly flat.
-static float crumpleHeight(float2 q) {
-    float h = 0, amp = 1, f = 1;
-    for (int o = 0; o < 3; o++) {
-        float4 c = swapCells(q * f + float(o) * 17.0);
-        float side = swapHash(c.zw + 3.3).x < 0.5 ? -1.0 : 1.0;
-        h += amp * side * (c.y - c.x);
-        amp *= 0.42;
-        f *= 2.1;
+    // The shade of what is up, thrown down and to the right by the light from the top left.
+    float2 s = p - r * float2(0.3, 0.5);
+    float sx = dot(s, dir) - fold;
+    float blur = r * 0.9 + 1.0;
+    float over = smoothstep(blur, -blur, outside(turnedOver(s, max(sx, -r), dir, r), size));
+    over *= 1.0 - smoothstep(0.0, blur * 1.6, -sx - r);
+    seen.a += half(0.3 * over * saturate(fold / 12.0)) * (1.0h - seen.a);
+
+    // What has not come up yet.
+    if (x > 0.0) {
+        half4 c = page.sample(linear, p / size) * half(saturate(0.5 - outside(p, size)));
+        seen += c * (1.0h - seen.a);
     }
-    return h;
-}
-
-/// The sheet in `layer` crumpled `t` (0 flat … 1 a ball) of the way, about its centre.
-/// The ball ends 0.42 of the half short side across.
-[[ stitchable ]] half4 paperCrumple(float2 pos, SwiftUI::Layer layer, float2 size, float t, float seed) {
-    float2 hs = size * 0.5;
-    float m = min(hs.x, hs.y);
-    if (m < 1.0) return half4(0);
-    float e = t * t * (3 - 2 * t);
-    float2 p = pos - hs;
-    float rho = length(p);
-    float2 dir = rho > 1e-3 ? p / rho : float2(1, 0);
-    float phi = atan2(dir.y, dir.x);
-    float ballR = m * 0.42;
-
-    // A lumpy outline, jagged while the paper is half folded.
-    float lump = 0.09 * sin(3 * phi + seed * 6.1) + 0.06 * sin(5 * phi + seed * 2.3) + 0.04 * sin(9 * phi + seed * 4.7);
-    float jag = 0.04 * sin(17 * phi + seed * 9.0) + 0.025 * sin(29 * phi + seed * 3.0) + 0.015 * sin(53 * phi + seed);
-    float reach = rectReach(dir, hs);
-    float edge = mix(reach, ballR * (1 + lump + 0.6 * jag), e) + m * jag * 0.6 * sin(M_PI_F * e);
-    if (rho > edge + 1) return half4(0);
-    float s = min(rho / edge, 1.0);
-
-    // The creases, in a frame that shrinks with the paper, finer as it is squeezed tighter.
-    float scale = mix(m, ballR, e);
-    float2 q = p / scale * mix(1.3, 1.9, e) + seed * 7.0;
-    const float eps = 0.015;
-    float h = crumpleHeight(q);
-    float2 slope = float2(crumpleHeight(q + float2(eps, 0)) - h, crumpleHeight(q + float2(0, eps)) - h) / eps;
-
-    // Where on the flat sheet this bit comes from: wound towards the middle, and pushed about
-    // by the folds, so the writing breaks and bends at the creases.
-    float twist = e * 0.8 * (1 - s);
-    float sn = sin(twist), cs = cos(twist);
-    float2 rd = float2(dir.x * cs - dir.y * sn, dir.x * sn + dir.y * cs);
-    float2 src = hs + rd * s * rectReach(rd, hs) + e * m * (0.025 * slope + 0.3 * float2(h, -h));
-    src = clamp(src, float2(1), size - 1);
-    half4 c = layer.sample(src);
-
-    // Light from the top left on a ball whose surface is the creased height field: sharp
-    // light and shade either side of each crease, a glint on the ridges, darker round the rim.
-    float dome = sqrt(max(0.0, 1 - s * s));
-    float3 ball = normalize(float3(p / edge, dome + 0.15));
-    float3 n = normalize(mix(float3(0, 0, 1), ball, e) + float3(-slope * 0.32 * e, 0));
-    float3 l = normalize(float3(-0.45, -0.6, 0.9));
-    float lit = saturate(dot(n, l));
-    float glint = pow(saturate(dot(reflect(-l, n), float3(0, 0, 1))), 18.0);
-    float shade = mix(1.0, 0.56 + 0.56 * lit + 0.12 * glint, e);
-    shade *= mix(1.0, 0.76 + 0.24 * smoothstep(0.0, 0.4, dome), e);
-    float a = saturate(edge - rho + 0.5);
-    return half4(c.rgb * half(shade), c.a) * half(a);
-}
-
-/// The sheet in `layer` (drawn `pad` below the top of the view) unrolled `t` of the way down
-/// from a roll of radius `r0` at its top edge. The roll thins as it gives out paper.
-[[ stitchable ]] half4 paperUnroll(float2 pos, SwiftUI::Layer layer, float2 size, float pad, float t, float r0) {
-    float h = size.y;
-    if (h < 1.0) return half4(0);
-    float y = pos.y - pad;
-    float d = h * t;
-    float rest = h - d;
-    if (rest > 0.5) {
-        float r = max(2.5, r0 * sqrt(rest / h));
-        float u = (y - d) / r;
-        if (abs(u) <= 1) {
-            // Round the roll from where it meets the desk: the upper half is what shows, and
-            // the outermost turn, the one unwinding, is on top.
-            float as = asin(u);
-            float top = M_PI_F - as;
-            float most = rest / r;
-            float th = top <= most ? top : (as >= 0 && as <= most ? as : -1);
-            if (th >= 0) {
-                half4 c = layer.sample(float2(pos.x, pad + d + r * th));
-                float ny = sin(th), nz = -cos(th);
-                float lit = saturate(-0.35 * ny + 0.94 * nz);
-                float shade = 0.5 + 0.55 * lit + 0.12 * pow(lit, 24.0);
-                return half4(c.rgb * half(shade), c.a);
-            }
-        }
-    }
-    if (y >= 0 && y < d) return layer.sample(pos);
-    return half4(0);
+    return seen;
 }
 
 // A ripple crossing the Pro card in Settings, as on still ink touched at `origin`: the card

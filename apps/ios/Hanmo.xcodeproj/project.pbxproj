@@ -29,6 +29,7 @@
 		3E588B7CB39FCB8580485076 /* Panels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F084301ECD06A473EA951A51 /* Panels.swift */; };
 		3F6172AF8B0A8B0D002C8E65 /* DeskMaterial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81F0D9B41DD28C0C003687D9 /* DeskMaterial.swift */; };
 		51967DF5DA1A334BED00DBB6 /* DeskObjects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73E7100B3E836BB080BB13B0 /* DeskObjects.swift */; };
+		546BB4032FB7C8D5179025C9 /* SavedToast.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29FB93BCB9D368CCFF5FFD0C /* SavedToast.swift */; };
 		54CE55E01512B90077202C27 /* Decor in Resources */ = {isa = PBXBuildFile; fileRef = 33E568EDEC1479AC546B9988 /* Decor */; };
 		55F9D92F82AAF3C93B3F1989 /* Device.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDEF695C7C1FDD84ECB1B270 /* Device.swift */; };
 		573652A0BB60395A81DEBE7A /* SealHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC322FC1EBEE3F8D9B8ACA3B /* SealHaptics.swift */; };
@@ -95,6 +96,7 @@
 		1AAB55941B7D39D0C8797F0D /* chongxi_seal.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = chongxi_seal.otf; sourceTree = "<group>"; };
 		1B2C8DB29F6F86268F3D1536 /* DemoScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoScript.swift; sourceTree = "<group>"; };
 		1E333D4CCB3BE0A9311C141C /* PaperSwap.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = PaperSwap.metal; sourceTree = "<group>"; };
+		29FB93BCB9D368CCFF5FFD0C /* SavedToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedToast.swift; sourceTree = "<group>"; };
 		2E666C46B69E38D26576DE28 /* SharePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharePanel.swift; sourceTree = "<group>"; };
 		33E49D82403D911080FC9E80 /* ReplayPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplayPlayer.swift; sourceTree = "<group>"; };
 		33E568EDEC1479AC546B9988 /* Decor */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Decor; path = Hanmo/Decor; sourceTree = SOURCE_ROOT; };
@@ -183,6 +185,7 @@
 				430C13A157AEFCFAC153AECC /* PlaybackView.swift */,
 				FB6FD0461068461CCC93E9CB /* ReplayClip.swift */,
 				33E49D82403D911080FC9E80 /* ReplayPlayer.swift */,
+				29FB93BCB9D368CCFF5FFD0C /* SavedToast.swift */,
 				187062C72127EDDFD73FF9FB /* SealMaker.swift */,
 				70B3CF9D6EFF733F650A6967 /* SealTray.swift */,
 				4CCC784859E499F6C77B1FD3 /* SharePage.swift */,
@@ -506,6 +509,7 @@
 				0988E6AD376F57BAFC4074DA /* ReplayScene.swift in Sources */,
 				8BA40F8FFD68EC046DD5E3BB /* ReviewPrompt.swift in Sources */,
 				8F6F120B0E826326121D2831 /* SampleBaker.swift in Sources */,
+				546BB4032FB7C8D5179025C9 /* SavedToast.swift in Sources */,
 				8ECB245A8B9188A0D6BFE247 /* Seal.swift in Sources */,
 				F732990914E96BDABC01C612 /* SealArt.swift in Sources */,
 				573652A0BB60395A81DEBE7A /* SealHaptics.swift in Sources */,
@@ -663,6 +667,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "翰墨";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "把写好的字保存到相册";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "把写好的字保存到相册";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -695,6 +700,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "翰墨";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "把写好的字保存到相册";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "把写好的字保存到相册";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
