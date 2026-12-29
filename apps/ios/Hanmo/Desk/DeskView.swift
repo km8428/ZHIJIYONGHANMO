@@ -1599,10 +1599,15 @@ private struct DeskTitle: ViewModifier {
     let hidden: Bool
 
     func body(content: Content) -> some View {
-        if hidden {
-            content.navigationTitle("")
-        } else {
-            content.navigationTitle($title)
+        // Set from a view behind the desk, not on the desk itself: with the two ways round the
+        // desk, turning or folding the device would build it, and its canvas, again without the
+        // sheet.
+        content.background {
+            if hidden {
+                Color.clear.navigationTitle("")
+            } else {
+                Color.clear.navigationTitle($title)
+            }
         }
     }
 }
