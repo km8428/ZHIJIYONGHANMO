@@ -170,36 +170,40 @@ struct TrayMaterial: Identifiable, Hashable {
     var wood: DeskMaterial
     /// How much darker the tray's floor lies than its rim.
     var dim: Double
-    /// Brushed metal, not wood: what lies on it is plain, not gilt and brass.
-    var metal = false
+    /// Metal or jade, not wood: what lies on it is plain, not gilt and brass.
+    var plain = false
     /// Dark enough for light lettering.
     var dark = true
 
     /// Follows the system appearance: silver by day, graphite by night.
     static let automaticID = "auto"
-    private static let silver = TrayMaterial(
-        id: "silver", name: "银色",
-        wood: DeskMaterial(id: "tray-silver", name: "银色", kind: 0, dark: RGB(0.78, 0.79, 0.80), light: RGB(0.82, 0.83, 0.84), picture: "Tray-silver"),
-        dim: 0.12, metal: true, dark: false)
-    private static let graphite = TrayMaterial(
-        id: "graphite", name: "深空灰",
-        wood: DeskMaterial(id: "tray-graphite", name: "深空灰", kind: 0, dark: RGB(0.19, 0.195, 0.205), light: RGB(0.22, 0.225, 0.24), picture: "Tray-graphite"),
-        dim: 0.3, metal: true)
+    private static let silver = metals[0], graphite = metals[1]
 
-    static let presets: [TrayMaterial] = [
-        TrayMaterial(id: automaticID, name: "自动", wood: silver.wood, dim: silver.dim, metal: true, dark: false),
-        silver,
-        graphite,
-        TrayMaterial(id: "rosewood", name: "紫檀",
-                     wood: DeskMaterial(id: "tray-rosewood", name: "紫檀", kind: 0, dark: RGB(0.165, 0.050, 0.040), light: RGB(0.400, 0.150, 0.095),
-                                        plank: 4000, rings: 8, sheen: 0.7, knots: 0, picture: "Desk-rosewood"), dim: 0.36),
-        TrayMaterial(id: "elm", name: "老榆木",
-                     wood: DeskMaterial(id: "tray-elm", name: "老榆木", kind: 0, dark: RGB(0.300, 0.205, 0.120), light: RGB(0.560, 0.420, 0.270),
-                                        plank: 4000, rings: 3.6, sheen: 0.3, knots: 0, picture: "Desk-elm"), dim: 0.58),
-        TrayMaterial(id: "ebony", name: "乌木",
-                     wood: DeskMaterial(id: "tray-ebony", name: "乌木", kind: 0, dark: RGB(0.036, 0.032, 0.030), light: RGB(0.150, 0.128, 0.110),
-                                        plank: 4000, rings: 7.5, sheen: 0.9, knots: 0, picture: "Desk-ebony"), dim: 0.3),
-    ]
+    static let presets: [TrayMaterial] = [find(automaticID, dark: false)] + metals + jades + woods
+    /// Every metal a desk can be of, in the same order.
+    private static let metals = DeskMaterial.metals.map { desk in
+        TrayMaterial(id: String(desk.id.dropFirst("metal-".count)), name: desk.name, wood: desk,
+                     dim: desk.isLight ? 0.12 : 0.3, plain: true, dark: !desk.isLight)
+    }
+    /// Every jade a desk can be of, in the same order.
+    private static let jades = DeskMaterial.jades.map { desk in
+        var stone = desk
+        // On a tray it is no larger than on a dish, and as bright. The figure lies smaller, for a
+        // tray to have some of it.
+        stone.varnish = desk.isLight ? 0.85 : 0.42
+        stone.tile = 740
+        return TrayMaterial(id: desk.id, name: desk.name, wood: stone, dim: desk.isLight ? 0.12 : 0.3, plain: true, dark: !desk.isLight)
+    }
+    /// Every wood a desk can be of, in the same order.
+    private static let woods = DeskMaterial.presets.filter { $0.family == .wood }.map { desk in
+        var wood = desk
+        wood.id = "tray-" + desk.id
+        // A little of the window only: what lies on a tray is small, and is to be read.
+        wood.varnish *= 0.7
+        // Gilt lettering needs a floor that is deep enough, and does not show on a pale wood.
+        let dims = ["elm": 0.58, "bamboo": 0.58, "padauk": 0.45, "maple": 0.1]
+        return TrayMaterial(id: desk.id, name: desk.name, wood: wood, dim: dims[desk.id] ?? 0.33, dark: !desk.isLight)
+    }
 
     static func find(_ id: String, dark: Bool) -> TrayMaterial {
         if id == automaticID {
@@ -212,7 +216,7 @@ struct TrayMaterial: Identifiable, Hashable {
     }
 
     var lettering: TrayLettering {
-        if !metal { return .gilt }
+        if !plain { return dark ? .gilt : .burnt }
         return dark ? TrayLettering(color: .white.opacity(0.72), bright: .white, cut: .black.opacity(0.55), plain: true,
                                     slot: Color(white: 0.1))
                     : TrayLettering(color: Color(white: 0.12).opacity(0.88), bright: .black, cut: .white.opacity(0.7), plain: true,
@@ -235,6 +239,10 @@ struct TrayLettering {
     /// Cut into wood and filled with gold.
     static let gilt = TrayLettering(color: Gilt.color, bright: Color(red: 1, green: 0.95, blue: 0.8), cut: Gilt.cut, plain: false,
                                     slot: Color(red: 0.91, green: 0.885, blue: 0.81))
+
+    /// Burnt into a pale wood.
+    static let burnt = TrayLettering(color: Color(red: 0.26, green: 0.16, blue: 0.08).opacity(0.9), bright: Color(red: 0.12, green: 0.07, blue: 0.03),
+                                     cut: .white.opacity(0.5), plain: true, slot: Color(red: 0.96, green: 0.93, blue: 0.86))
 }
 
 private struct TrayLetteringKey: EnvironmentKey {
@@ -259,14 +267,16 @@ struct CurrentTray: DynamicProperty {
     var wrappedValue: TrayMaterial { TrayMaterial.find(id, dark: scheme == .dark) }
 }
 
-/// A tray's outline: `radii` at its corners, `inset` in from its edges.
+/// A tray's outline: `radii` at its corners, `inset` in from its edges. In from the edge a corner
+/// is never sharper than the tray's own, however little the screen's is rounded.
 struct TrayShape: Shape {
     var radii: RectangleCornerRadii
     var inset: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
-        let r = RectangleCornerRadii(topLeading: max(3, radii.topLeading - inset), bottomLeading: max(3, radii.bottomLeading - inset),
-                                     bottomTrailing: max(3, radii.bottomTrailing - inset), topTrailing: max(3, radii.topTrailing - inset))
+        func radius(_ r: CGFloat) -> CGFloat { inset > 0 ? max(3, max(r, TraySurface.radius) - inset) : max(3, r) }
+        let r = RectangleCornerRadii(topLeading: radius(radii.topLeading), bottomLeading: radius(radii.bottomLeading),
+                                     bottomTrailing: radius(radii.bottomTrailing), topTrailing: radius(radii.topTrailing))
         let box = CGRect(x: rect.minX + inset, y: rect.minY + inset,
                          width: max(1, rect.width - 2 * inset), height: max(1, rect.height - 2 * inset))
         return UnevenRoundedRectangle(cornerRadii: r, style: .circular).path(in: box)
@@ -298,9 +308,16 @@ struct TraySurface: View {
 
     var body: some View {
         let outline = UnevenRoundedRectangle(cornerRadii: radii, style: .circular)
+        let jade = tray.wood.kind == 7
+        // Light goes through jade, so what is in the shade is deeper in colour, not grey.
+        let c = tray.wood.dark, shade = Color(red: c.r * c.r * 0.55, green: c.g * c.g * 0.52, blue: c.b * c.b * 0.46)
         ZStack {
             ZStack {
                 WoodSurface(material: tray.wood)
+                if jade {
+                    // The rim is thin enough for the light to come through it.
+                    outline.strokeBorder(.white.opacity(tray.dark ? 0.10 : 0.34), lineWidth: Self.rim).blur(radius: 3)
+                }
                 // The floor lies lower than the rim, out of the light.
                 TrayShape(radii: radii, inset: Self.rim).fill(Color.black.opacity(tray.dim * 0.4))
             }
@@ -308,11 +325,11 @@ struct TraySurface: View {
             if #available(iOS 17, *), Compat.shaderEffects {
                 GeometryReader { geo in
                     Rectangle()
-                        .fill(.black)
+                        .fill(jade ? shade : .black)
                         .colorEffect(ShaderLibrary.trayRim(
                             .float2(geo.size.width - 2 * Self.margin, geo.size.height - 2 * Self.margin),
                             .float4(radii.topLeading, radii.topTrailing, radii.bottomTrailing, radii.bottomLeading),
-                            .float2(Self.margin, Self.inner), .image(Image("Tray-rim"))))
+                            .float2(Self.margin, Self.inner), .float2(Self.rim, Self.radius), .image(Image(jade ? "Tray-rim-jade" : "Tray-rim"))))
                 }
                 .padding(-Self.margin)
             } else {
@@ -341,11 +358,13 @@ private struct TrayModifier: ViewModifier {
     var edges: Edge.Set
     var screen: ScreenCorners?
 
-    /// A corner between two sides that lie against the screen is the screen's corner; any other
-    /// is the tray's own.
+    /// A corner between two sides that lie against the screen is the screen's corner, however
+    /// little that is rounded (along the hinge of a closed iPhone Duo, less than the tray's own);
+    /// any other, and any in a screen with square corners, is the tray's own.
     private var radii: RectangleCornerRadii {
         func corner(_ a: Edge.Set, _ b: Edge.Set, _ screen: CGFloat?) -> CGFloat {
-            edges.contains(a) && edges.contains(b) ? max(TraySurface.radius, screen ?? TraySurface.radius) : TraySurface.radius
+            guard edges.contains(a), edges.contains(b), let screen, screen > 0 else { return TraySurface.radius }
+            return screen
         }
         return RectangleCornerRadii(topLeading: corner(.top, .leading, screen?.topLeft),
                                     bottomLeading: corner(.bottom, .leading, screen?.bottomLeft),
@@ -439,12 +458,14 @@ struct BarGroup<Content: View>: ToolbarContent {
 /// bar's button instead, which the system stands in the column by itself.
 struct NewSheetBarItem: ToolbarContent {
     @EnvironmentObject private var asked: NewSheetAsk
+    @CurrentDesk private var desk
 
     var body: some ToolbarContent {
-        if BarGroup<EmptyView>.columned {
+        if asked.columned {
             if #available(iOS 26, *) { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { asked.count += 1 } label: { Label("铺纸", icon: .plus) }
+                    .onDeskBar(desk)
             }
         }
     }
@@ -453,6 +474,9 @@ struct NewSheetBarItem: ToolbarContent {
 /// A new sheet asked for from one of the home's pages; the home lays it.
 final class NewSheetAsk: ObservableObject {
     @Published var count = 0
+    /// The screen has the system's column down the right, and the button stands in it. Kept here
+    /// for the bars to follow as the screen is turned or opened out.
+    @Published var columned = BarGroup<EmptyView>.columned
 }
 
 /// A button of the bar where the bar's glass is our own: as wide as the system makes its own.

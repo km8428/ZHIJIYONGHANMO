@@ -78,6 +78,12 @@ struct BarLabelStyle: LabelStyle {
 }
 
 extension View {
+    /// For a system bar's button on the desk. The bar keeps the picture it first made of an
+    /// icon, so one for a dark desk would stay when a light one is chosen: it is made anew.
+    func onDeskBar(_ desk: DeskMaterial) -> some View {
+        environment(\.colorScheme, desk.isLight ? .light : .dark).id(desk.isLight)
+    }
+
     /// The rows of a menu that hangs from a bar's button: they are rows, with their titles, and
     /// not more of the bar's buttons.
     func menuRows() -> some View {
