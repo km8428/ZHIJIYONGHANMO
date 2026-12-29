@@ -1,10 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// The groups the desk's looks are chosen in, one shown at a time.
-enum DeskGroup: Int, CaseIterable, Identifiable {
-    case desk, felt, tray, dishes
+/// What a `GroupDial` turns through: numbered from 0 on, in the order they stand along it.
+protocol DialGroup: RawRepresentable, CaseIterable, Identifiable, Hashable where RawValue == Int, AllCases == [Self] {
+    var name: String { get }
+}
+
+extension DialGroup {
     var id: Int { rawValue }
+}
+
+/// The groups the desk's looks are chosen in, one shown at a time.
+enum DeskGroup: Int, DialGroup {
+    case desk, felt, tray, dishes
 
     var name: String {
         switch self {
@@ -16,48 +24,99 @@ enum DeskGroup: Int, CaseIterable, Identifiable {
     }
 }
 
+@MainActor
+enum DialSize {
+    /// How thick the capsule is: as the round buttons of the system's column are.
+    static let thickness: CGFloat = 48
+
+    private static var measured: [String: CGFloat] = [:]
+    /// How long a name is, measured once: it is asked for all along a drag.
+    static func width(_ name: String, size: CGFloat) -> CGFloat {
+        let key = "\(size) \(name)"
+        if let known = measured[key] { return known }
+        let width = (name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width
+        measured[key] = width
+        return width
+    }
+}
+
 /// A capsule of glass, as the tabs are, that turns from one group to the next: the names slide
 /// along it, the one in its middle, under a bead of clear glass, chosen, and fade out toward its ends.
 /// Held down, it grows where it stands into a menu of them all, and the finger that held it
 /// slides on to the one it wants. Let go where it was held, the menu stays, to be tapped.
 ///
 /// It fills the room it is given and stands at `edge` of it: at the foot, or upright at the side.
-struct GroupDial: View {
-    @Binding var group: DeskGroup
+struct GroupDial<Group: DialGroup>: View {
+    @Binding var group: Group
     var edge: Edge = .bottom
+    /// What is chosen with it, said aloud.
+    var label: LocalizedStringKey = "书桌"
+    /// Each name takes the room it needs, and not as much as the longest: the bead grows and
+    /// shrinks on its way from one to the next. The capsule is as long either way.
+    var fitted = false
 
     /// Where along the names the capsule's middle is, in names.
     @State private var position: CGFloat = 0
     @State private var turning = false
     @State private var open = false
+    /// How wide the room it is given is: it is no longer than that.
+    @State private var across = CGFloat.infinity
     /// The menu's row under the finger.
-    @State private var pointed: DeskGroup?
+    @State private var pointed: Group?
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var scheme
     @State private var tick = UISelectionFeedbackGenerator()
+    @State private var knock = UIImpactFeedbackGenerator(style: .light)
 
-    /// How thick the capsule is: as the round buttons of the system's column are.
-    static let thickness: CGFloat = 48
-    private static let row: CGFloat = 44
-    private static let margin: CGFloat = 6
-    private static let spring = Animation.spring(duration: 0.32, bounce: 0.16)
+    private static var row: CGFloat { 44 }
+    private static var margin: CGFloat { 6 }
+    private static var spring: Animation { .spring(duration: 0.32, bounce: 0.16) }
 
     private var upright: Bool { edge != .bottom }
-    private var groups: [DeskGroup] { DeskGroup.allCases }
+    private var groups: [Group] { Group.allCases }
 
     private func widest(_ size: CGFloat) -> CGFloat {
-        groups.map { ($0.name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width }.max() ?? 0
+        groups.map { DialSize.width($0.name, size: size) }.max() ?? 0
     }
-    /// From the middle of one name to the next, and the bead's length: the longest name, at rest,
-    /// is clear of the rim that bends it.
+    /// The room of the longest name, and of them all if they are not fitted: at rest it is clear
+    /// of the bead's rim, which bends it.
     private var pitch: CGFloat { min(124, max(66, widest(15) + 38)) }
+    /// The room of one name along the capsule, and the bead's length on it.
+    private func room(_ index: Int) -> CGFloat {
+        fitted ? min(124, max(52, DialSize.width(groups[index].name, size: 15) + 34)) : pitch
+    }
+    /// How far along the names the middle of one is.
+    private func middle(_ index: Int) -> CGFloat {
+        (0..<index).reduce(room(index) / 2) { $0 + room($1) }
+    }
+    /// The names a place is between, and how far it is from the one to the other: less than 0 or
+    /// more than 1 past the ends.
+    private func between(_ place: CGFloat) -> (Int, Int, CGFloat) {
+        let from = min(max(Int(place.rounded(.down)), 0), max(groups.count - 2, 0))
+        return (from, min(from + 1, groups.count - 1), place - CGFloat(from))
+    }
+    private func length(at place: CGFloat) -> CGFloat {
+        let (a, b, part) = between(place)
+        return room(a) + (room(b) - room(a)) * min(1, max(0, part))
+    }
+    private func distance(at place: CGFloat) -> CGFloat {
+        let (a, b, part) = between(place)
+        return middle(a) + (middle(b) - middle(a)) * part
+    }
+    /// The place that is `distance` along the names.
+    private func place(at distance: CGFloat) -> CGFloat {
+        let a = groups.indices.dropLast().last { middle($0) <= distance } ?? 0
+        let b = min(a + 1, groups.count - 1)
+        guard b > a else { return 0 }
+        return CGFloat(a) + (distance - middle(a)) / (middle(b) - middle(a))
+    }
     private var size: CGSize {
         if open { return CGSize(width: max(148, widest(17) + 76), height: CGFloat(groups.count) * Self.row + 2 * Self.margin) }
-        return upright ? CGSize(width: Self.thickness, height: pitch * 2.8) : CGSize(width: pitch * 2.8, height: Self.thickness)
+        return upright ? CGSize(width: DialSize.thickness, height: pitch * 2.8) : CGSize(width: min(pitch * 2.8, across), height: DialSize.thickness)
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Self.thickness / 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DialSize.thickness / 2, style: .continuous)
         ZStack(alignment: upright ? .trailing : .bottom) {
             if open {
                 Color.clear.contentShape(Rectangle()).onTapGesture { close() }
@@ -84,10 +143,11 @@ struct GroupDial: View {
             }
             .overlay { DialTouch(upright: upright, onTurn: turn, onHold: hold, onTap: tap) }
             .accessibilityRepresentation {
-                Picker("书桌", selection: $group) { ForEach(groups) { Text(verbatim: $0.name).tag($0) } }
+                Picker(label, selection: $group) { ForEach(groups) { Text(verbatim: $0.name).tag($0) } }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: upright ? .trailing : .bottom)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { across = $0 > 0 ? $0 : .infinity }
         // The names run and are dragged one way, whichever way the language does.
         .environment(\.layoutDirection, .leftToRight)
         .onAppear { position = CGFloat(group.rawValue) }
@@ -107,14 +167,15 @@ struct GroupDial: View {
     /// its row, or on the one under the finger.
     private var beadSize: CGSize {
         if open { return CGSize(width: size.width - 2 * Self.margin, height: Self.row - 2) }
-        let across = Self.thickness - 6
-        return upright ? CGSize(width: across, height: pitch) : CGSize(width: pitch, height: across)
+        let across = DialSize.thickness - 6
+        let along = length(at: position)
+        return upright ? CGSize(width: across, height: along) : CGSize(width: along, height: across)
     }
     /// How far below the middle it is.
     private var beadDown: CGFloat {
         open ? (CGFloat((pointed ?? group).rawValue) - CGFloat(groups.count - 1) / 2) * Self.row : 0
     }
-    private static let slide = Animation.spring(duration: 0.22, bounce: 0.2)
+    private static var slide: Animation { .spring(duration: 0.22, bounce: 0.2) }
 
     private func bead<V: View>(@ViewBuilder _ part: () -> V) -> some View {
         part()
@@ -124,25 +185,26 @@ struct GroupDial: View {
     }
 
     private var names: some View {
-        ZStack {
+        let here = distance(at: position), fade = fitted ? 0.2 : 0.32
+        return ZStack {
             ZStack {
                 ForEach(groups) { item in
-                    let away = CGFloat(item.rawValue) - position
+                    let away = CGFloat(item.rawValue) - position, off = middle(item.rawValue) - here
                     Text(verbatim: item.name)
                         .font(.system(size: 15, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                         .foregroundStyle(ink.opacity(1 - 0.35 * min(1, abs(away))))
-                        .frame(width: pitch - 28)
+                        .frame(width: room(item.rawValue) - 28)
                         // Upright, the names lie along it, read from the top down.
                         .rotationEffect(.degrees(upright ? 90 : 0))
-                        .offset(x: upright ? 0 : away * pitch, y: upright ? away * pitch : 0)
+                        .offset(x: upright ? 0 : off, y: upright ? off : 0)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .mask {
-                LinearGradient(stops: [.init(color: .clear, location: 0.03), .init(color: .black, location: 0.32),
-                                       .init(color: .black, location: 0.68), .init(color: .clear, location: 0.97)],
+                LinearGradient(stops: [.init(color: .clear, location: 0.03), .init(color: .black, location: fade),
+                                       .init(color: .black, location: 1 - fade), .init(color: .clear, location: 0.97)],
                                startPoint: upright ? .top : .leading, endPoint: upright ? .bottom : .trailing)
             }
         }
@@ -171,13 +233,13 @@ struct GroupDial: View {
 
     // MARK: What the finger does
 
-    private func choose(_ item: DeskGroup) {
+    private func choose(_ item: Group) {
         guard item != group else { return }
-        tick.selectionChanged()
+        if fitted { knock.impactOccurred(); knock.prepare() } else { tick.selectionChanged() }
         group = item
     }
 
-    private func nearest(_ place: CGFloat) -> DeskGroup {
+    private func nearest(_ place: CGFloat) -> Group {
         groups[min(max(Int(place.rounded()), 0), groups.count - 1)]
     }
 
@@ -185,21 +247,21 @@ struct GroupDial: View {
         guard !open else { return }
         switch step {
         case .moved(let by):
-            if !turning { turning = true; tick.prepare() }
-            var place = position - by / pitch
+            if !turning { turning = true; tick.prepare(); knock.prepare() }
+            var place = self.place(at: distance(at: position) - by)
             // Past the ends it drags.
-            if place < 0 || place > CGFloat(groups.count - 1) { place = position - by / pitch * 0.35 }
+            if place < 0 || place > CGFloat(groups.count - 1) { place = self.place(at: distance(at: position) - by * 0.35) }
             position = place
             choose(nearest(place))
         case .ended(let speed):
-            let item = nearest(position - speed / pitch * 0.12)
+            let item = nearest(place(at: distance(at: position) - speed * 0.12))
             choose(item)
             turning = false
             withAnimation(Self.spring) { position = CGFloat(item.rawValue) }
         }
     }
 
-    private func row(at point: CGPoint) -> DeskGroup? {
+    private func row(at point: CGPoint) -> Group? {
         guard open, point.x > -30, point.x < size.width + 30 else { return nil }
         let index = Int(((point.y - Self.margin) / Self.row).rounded(.down))
         return groups.indices.contains(index) ? groups[index] : nil
@@ -234,8 +296,14 @@ struct GroupDial: View {
         } else {
             // A name to either side of the middle one is brought to it.
             let from = upright ? point.y - size.height / 2 : point.x - size.width / 2
-            choose(nearest(position + from / pitch))
+            let at = distance(at: position) + from
+            if let item = groups.min(by: { reach($0, at) < reach($1, at) }) { choose(item) }
         }
+    }
+
+    /// How far outside a name's room a point along them is: less than 0 in it.
+    private func reach(_ item: Group, _ at: CGFloat) -> CGFloat {
+        abs(middle(item.rawValue) - at) - room(item.rawValue) / 2
     }
 
     private func close() {
@@ -270,7 +338,7 @@ private struct GlassRim<S: InsettableShape>: View {
     var body: some View {
         GeometryReader { room in
             // How far down the rim has turned from facing up to facing sideways.
-            let round = min(room.size.width, room.size.height, GroupDial.thickness) / 2
+            let round = min(room.size.width, room.size.height, DialSize.thickness) / 2
             let turn = min(0.42, round / max(room.size.height, 1) * 0.8)
             shape.inset(by: 0.4).strokeBorder(rim(turn, .white.opacity(glow), sides: false), lineWidth: 1.2)
                 .blur(radius: 0.7)

@@ -242,6 +242,9 @@ static float trayDepth(float2 p, float2 b, float4 r, float2 well) {
         half4 both = mix(down, across, half(smoothstep(-12.0, 12.0, in_.y - in_.x)));
         c = mix(c, both, half(smoothstep(-14.0, 0.0, past)));
     }
+    // The render's shadow has not quite died away where the reading ends, which on a pale desk
+    // shows as an edge of its own: it is let down to nothing before that.
+    c *= half(1.0 - smoothstep(reach.x * 0.15, reach.x * 0.95, d));
     // On the tray itself its shade is of the colour this is filled with; off it, a shadow is black.
     c.rgb += color.rgb * (c.a - c.rgb) * half(smoothstep(0.5, -0.5, d));
     return c * color.a;

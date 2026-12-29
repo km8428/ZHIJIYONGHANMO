@@ -26,7 +26,7 @@ struct DeskView: View {
     @StateObject private var canvas = CanvasController()
 
     private enum Panel: Identifiable {
-        case brush, ink, paper, desk, share, eraser, copybook, effects, seal
+        case brush, ink, paper, desk, eraser, copybook, effects, seal
         var id: Self { self }
     }
     @State private var panel: Panel?
@@ -37,7 +37,7 @@ struct DeskView: View {
     /// 制印: the sheet a seal of one's own is cut on.
     @State private var makingSeal = false
     @State private var wantsSealMaker = false
-    @State private var shareAnchor = ShareAnchor.Box()
+    @State private var sharing = false
     /// The work's ink has been read and put on the sheet.
     @State private var laid = false
     @State private var dirty = false
@@ -135,10 +135,6 @@ struct DeskView: View {
                 .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { bars = $0 }
                 .background {
                     if compact {
-                        // The share sheet needs a view on screen to come from; the button may be
-                        // in the overflow menu.
-                        ShareAnchor(anchor: shareAnchor)
-                            .popover(isPresented: panelBinding(.share)) { sharePanel }
                         Color.clear.popover(isPresented: panelBinding(.copybook)) { copybookPanel }
                         Color.clear.popover(isPresented: panelBinding(.desk)) { DeskPopover() }
                         Color.clear.popover(isPresented: panelBinding(.effects)) { effectsPanel }
@@ -169,7 +165,9 @@ struct DeskView: View {
         }
         .overlay { dockLayer }
         // 特效：光影 falls on everything on the desk, the tray and what lies in it too.
-        .overlay { DeskLight() }
+        // Under the page that shares, none of the desk is seen: its light waits, and takes no
+        // frames from what goes on there.
+        .overlay { DeskLight(paused: sharing) }
         .overlay { if resetting { resetCover } }
         .overlay(alignment: .top) {
             coupletSwitcher
@@ -231,6 +229,7 @@ struct DeskView: View {
                 PlaybackView(artwork: artwork, recording: replay) { self.replay = nil }
             }
         }
+        .fullScreenCover(isPresented: $sharing) { sharePage }
         .persistentSystemOverlays(.hidden)
         // Not before the work's own ink is on the sheet.
         .allowsHitTesting(laid)
@@ -393,9 +392,7 @@ struct DeskView: View {
     @ViewBuilder
     private func otherButtons(width: CGFloat) -> some View {
         menuButtons(width: width)
-        tallButton("分享或保存图片", .share, width: width) { panel = .share }
-            .background { ShareAnchor(anchor: shareAnchor) }
-            .popover(isPresented: panelBinding(.share)) { sharePanel }
+        tallButton("分享或保存图片", .share, width: width) { sharing = true }
         // The same under one button, by name, as on every other layout. What it opens comes from
         // the button of its own beside it.
         moreMenu {
@@ -636,11 +633,9 @@ struct DeskView: View {
     @ViewBuilder
     private var trailingButtons: some View {
         Group {
-            Button { panel = .share } label: {
+            Button { sharing = true } label: {
                 Label("分享或保存图片", icon: .share)
             }
-            .background { if !compact { ShareAnchor(anchor: shareAnchor) } }
-            .popover(isPresented: panelBinding(.share, shown: !compact)) { sharePanel }
             // Everything else under one button of our own, in one flat list, on every device.
             // Left to the system, what does not fit a narrow bar goes into its overflow menu,
             // and a menu of ours put there with the rest is a menu to open inside the menu.
@@ -709,26 +704,15 @@ struct DeskView: View {
     }
 
     @ViewBuilder
-    private var sharePanel: some View {
+    private var sharePage: some View {
         if let part = artwork.couplet, !part.spec.single {
-            CoupletSharePanel(canvas: canvas, current: artwork) { urls in
-                panel = nil
-                shareAnchor.present(urls)
-            }
-            .panelBackground()
+            CoupletSharePanel(canvas: canvas, current: artwork)
         } else {
-            singleSharePanel
+            SharePanel(canvas: canvas, title: artwork.title, hasGuides: artwork.guide.style != .none,
+                       hasCopybook: artwork.copybook?.isHidden == false && canvas.hasCopybookImage,
+                       snowSize: artwork.snow?.size, desk: desk, session: session, paper: artwork.paper,
+                       diamond: artwork.couplet?.spec.single == true)
         }
-    }
-
-    private var singleSharePanel: some View {
-        SharePanel(canvas: canvas, title: artwork.title, hasGuides: artwork.guide.style != .none,
-                   hasCopybook: artwork.copybook?.isHidden == false && canvas.hasCopybookImage,
-                   snowSize: artwork.snow?.size, desk: desk) { url in
-            panel = nil
-            shareAnchor.present(url)
-        }
-        .panelBackground(scrolls: true, tall: true)
     }
 
     private var copybookPanel: some View {
@@ -1480,16 +1464,17 @@ struct DeskView: View {
         case "ink": .ink
         case "paper": .paper
         case "desk": .desk
-        case "share": .share
         case "copybook": .copybook
         case "effects": .effects
         default: nil
         }
         let replaying = defaults.bool(forKey: "shotReplay")
-        guard wanted != nil || replaying else { return }
+        let shared = defaults.string(forKey: "shotPanel") == "share"
+        guard wanted != nil || replaying || shared else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             if let wanted { panel = wanted }
             if replaying { replay = canvas.recording }
+            if shared { sharing = true }
         }
     }
     #endif
