@@ -125,8 +125,8 @@ struct PanelSlider: View {
     let range: ClosedRange<Double>
     var reading: String?
     /// Symbols at the track's two ends, for what less and more of it is.
-    var low: String?
-    var high: String?
+    var low: Icon?
+    var high: Icon?
     /// What the track is painted with from end to end, in place of a fill up to the value.
     var colours: [Color]?
     /// Where the fill starts from: the middle, for a value that goes either way.
@@ -180,9 +180,9 @@ struct PanelSlider: View {
                             .offset(x: origin == nil ? 0 : min(x, from) - round)
                         HStack {
                             // The near end is under the fill, unless the fill starts from the middle.
-                            if let low { Image(systemName: low).foregroundStyle(origin == nil ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.secondary)) }
+                            if let low { IconView(low, size: 15, inverted: origin == nil) }
                             Spacer()
-                            if let high { Image(systemName: high) }
+                            if let high { IconView(high, size: 15) }
                         }
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -381,7 +381,7 @@ struct EffectsPanel: View {
     private var snowSettings: some View {
         heading("下雪", "雪从纸的上方落下，积在笔画上。擦掉笔画，上面的雪也会掉下去。", on: snowing)
         if snow != nil {
-            PanelSlider(title: "雪的大小", value: size, range: 0...1, low: "snowflake", high: "cloud.snow.fill") {
+            PanelSlider(title: "雪的大小", value: size, range: 0...1, low: .snowflake, high: .cloudSnow) {
                 guard let dragged else { return }
                 snow?.size = dragged
                 session.snowSize = dragged
@@ -422,18 +422,18 @@ struct EffectsPanel: View {
         }
         if !light.isEmpty {
             PanelSlider(title: "光照强度", value: $power, range: 0...1, reading: "\(Int((power * 100).rounded()))%",
-                        low: "sun.min", high: "sun.max.fill")
+                        low: .sunMin, high: .sunMax)
             PanelSlider(title: "色温", value: $warmth, range: DeskLight.warmths,
                         reading: "\(Int((warmth / 100).rounded()) * 100)K", colours: Self.warmColours)
             PanelSlider(title: "尺寸", value: $lightSize, range: DeskLight.sizes, reading: String(format: "%.1f×", lightSize),
-                        low: "minus.magnifyingglass", high: "plus.magnifyingglass")
+                        low: .zoomOut, high: .zoomIn)
             PanelSlider(title: "角度", value: $angle, range: DeskLight.angles, reading: "\(Int(angle.rounded()))°",
-                        low: "rotate.left", high: "rotate.right", origin: 0)
+                        low: .rotateLeft, high: .rotateRight, origin: 0)
             if DeskLight.isWindow(light) {
-                PanelSlider(title: "影长", value: $slant, range: 0...1, low: "sun.max", high: "sun.horizon")
-                PanelSlider(title: "移动速度", value: $speed, range: 0...1, low: "pause", high: "forward")
+                PanelSlider(title: "影长", value: $slant, range: 0...1, low: .sunMax, high: .sunHorizon)
+                PanelSlider(title: "移动速度", value: $speed, range: 0...1, low: .pause, high: .forward)
             } else {
-                PanelSlider(title: "风速", value: $wind, range: 0...1, low: "pause", high: "wind")
+                PanelSlider(title: "风速", value: $wind, range: 0...1, low: .pause, high: .wind)
             }
         }
     }
@@ -690,7 +690,7 @@ struct BrushPanel: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer()
-                            if selected { Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)) }
+                            if selected { IconView(.checkmark, size: 18) }
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)

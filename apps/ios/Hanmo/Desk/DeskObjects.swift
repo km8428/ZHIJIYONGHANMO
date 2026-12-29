@@ -638,8 +638,7 @@ struct BrushDock: View {
                                 // The brush in use stands for the ones put away: a touch brings them up.
                                 .overlay(alignment: .leading) {
                                     if selected, count < BrushKind.presets.count {
-                                        Image(systemName: "chevron.up.chevron.down")
-                                            .font(.system(size: 8, weight: .bold))
+                                        IconView(.chevronUpDown, size: 10)
                                             .foregroundStyle(lettering.color.opacity(0.8))
                                             .offset(x: -13)
                                             .transition(.opacity)
@@ -1019,7 +1018,7 @@ struct GaugeSlot: View {
 
 struct DeskButton: View {
     @CurrentDesk private var desk
-    let symbol: String
+    let symbol: Icon
     let label: LocalizedStringKey
     var enabled = true
     /// Shown filled in: the tool this button stands for is the one in use.
@@ -1028,9 +1027,7 @@ struct DeskButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(active ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.primary.opacity(enabled ? 0.9 : 0.3)))
+            IconView(symbol, size: 21, inverted: active)
                 .frame(width: 44, height: 44)
                 .background { if active { Circle().fill(Color.primary.opacity(0.86)) } }
                 .contentShape(Circle())
@@ -1047,11 +1044,10 @@ struct DeskButton: View {
 /// The look of a `DeskButton`, for controls that are not plain buttons (a share link, a menu).
 struct DeskGlyph: View {
     @CurrentDesk private var desk
-    let symbol: String
+    let symbol: Icon
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 16, weight: .semibold))
+        IconView(symbol, size: 21)
             .foregroundStyle(.primary.opacity(0.9))
             .frame(width: 44, height: 44)
             .contentShape(Circle())

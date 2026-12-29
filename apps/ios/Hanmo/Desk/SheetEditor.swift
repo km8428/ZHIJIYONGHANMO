@@ -142,10 +142,10 @@ struct SheetEditor: View {
                                 Button {
                                     renamed = preset.name
                                     renaming = preset
-                                } label: { Label("重命名", systemImage: "pencil") }
+                                } label: { Label("重命名", icon: .pencil) }
                                 Button(role: .destructive) {
                                     store.deletePreset(preset.id)
-                                } label: { Label("删除", systemImage: "trash") }
+                                } label: { Label("删除", icon: .trash) }
                             }
                     }
                     Button {
@@ -153,7 +153,7 @@ struct SheetEditor: View {
                         naming = true
                     } label: {
                         VStack(spacing: 6) {
-                            Image(systemName: "plus").font(.system(size: 18, weight: .medium))
+                            IconView(.plus, size: 23)
                             Text("存为常用").font(.system(size: 13, weight: .medium))
                         }
                         .foregroundStyle(Color.accentInk)
@@ -193,11 +193,11 @@ struct SheetEditor: View {
                            range: SheetSpec.sizeRange, step: 1, unit: "cm")
             }
             HStack(spacing: 6) {
-                EditorChip(title: "横竖互换", systemImage: "arrow.left.arrow.right", selected: false) {
+                EditorChip(title: "横竖互换", icon: .swap, selected: false) {
                     (spec.widthCM, spec.heightCM) = (spec.heightCM, spec.widthCM)
                     if let r = ratio { ratio = 1 / r }
                 }
-                EditorChip(title: "锁定比例", systemImage: ratio == nil ? "lock.open" : "lock", selected: ratio != nil) {
+                EditorChip(title: "锁定比例", icon: ratio == nil ? .lockOpen : .lock, selected: ratio != nil) {
                     ratio = ratio == nil ? spec.widthCM / spec.heightCM : nil
                 }
             }
@@ -428,8 +428,7 @@ private struct EditorSection<Content: View>: View {
                         .font(.system(size: 12.5).monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
+                    IconView(.chevronDown, size: 14)
                         .foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(open ? 0 : -90))
                 }
@@ -446,7 +445,7 @@ private struct EditorSection<Content: View>: View {
 
 private struct EditorChip<Icon: View>: View {
     let title: LocalizedStringKey
-    var systemImage: String?
+    var glyph: Hanmo.Icon?
     let selected: Bool
     @ViewBuilder var icon: Icon
     let action: () -> Void
@@ -454,7 +453,7 @@ private struct EditorChip<Icon: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if let systemImage { Image(systemName: systemImage).font(.system(size: 13)) }
+                if let glyph { IconView(glyph, size: 17) }
                 icon
                 Text(title).font(.system(size: 14, weight: selected ? .semibold : .regular)).lineLimit(1)
             }
@@ -470,8 +469,8 @@ private struct EditorChip<Icon: View>: View {
 }
 
 extension EditorChip where Icon == EmptyView {
-    init(title: LocalizedStringKey, systemImage: String? = nil, selected: Bool, action: @escaping () -> Void) {
-        self.init(title: title, systemImage: systemImage, selected: selected, icon: { EmptyView() }, action: action)
+    init(title: LocalizedStringKey, icon glyph: Hanmo.Icon? = nil, selected: Bool, action: @escaping () -> Void) {
+        self.init(title: title, glyph: glyph, selected: selected, icon: { EmptyView() }, action: action)
     }
 }
 
@@ -556,10 +555,10 @@ private struct ScrubField: View {
                 Text(unit).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Button { set(value - step) } label: {
-                Image(systemName: "minus").frame(width: 26, height: 40).contentShape(Rectangle())
+                IconView(.minus, size: 17).frame(width: 26, height: 40).contentShape(Rectangle())
             }
             Button { set(value + step) } label: {
-                Image(systemName: "plus").frame(width: 26, height: 40).contentShape(Rectangle())
+                IconView(.plus, size: 17).frame(width: 26, height: 40).contentShape(Rectangle())
             }
         }
         .buttonStyle(.plain)
@@ -812,7 +811,7 @@ struct ChangeSheetView: View {
             SheetEditor(spec: $spec)
                 .safeAreaInset(edge: .bottom) {
                     if resized {
-                        Label("尺寸改了：会换一张新纸，纸上的字迹清空。", systemImage: "exclamationmark.triangle")
+                        Label("尺寸改了：会换一张新纸，纸上的字迹清空。", icon: .warning)
                             .font(.system(size: 13))
                             .padding(.horizontal, 14).padding(.vertical, 8)
                             .background(Capsule().fill(.regularMaterial))
@@ -1237,7 +1236,7 @@ private struct DecorStyleTile: View {
                 ZStack {
                     PaperKind.find(paperID).tint.color
                     if style == nil {
-                        Image(systemName: "nosign").font(.system(size: 18)).foregroundStyle(.secondary)
+                        IconView(.nosign, size: 23).foregroundStyle(.secondary)
                     } else if let image {
                         Image(uiImage: image).resizable().interpolation(.high)
                     }
@@ -1321,7 +1320,7 @@ private struct DecorTile: View {
                 ZStack {
                     PaperKind.find(paperID).tint.color
                     if asset == nil {
-                        Image(systemName: "nosign").font(.system(size: 18)).foregroundStyle(.secondary)
+                        IconView(.nosign, size: 23).foregroundStyle(.secondary)
                     } else if let image {
                         Image(uiImage: image).resizable().interpolation(.high)
                     }

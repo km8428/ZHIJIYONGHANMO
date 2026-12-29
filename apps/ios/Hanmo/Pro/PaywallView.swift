@@ -27,11 +27,11 @@ struct PaywallView: View {
     @EnvironmentObject private var pro: ProStore
     @Environment(\.dismiss) private var dismiss
 
-    private static let features: [(symbol: String, title: LocalizedStringKey, detail: LocalizedStringKey)] = [
-        ("square.stack.3d.up", "作品不限数量", "免费版最多 \(ProStore.freeWorks) 件，示例作品不占额度"),
-        ("film", "导出书写回放", "把一笔一画的书写过程存成视频"),
-        ("icloud", "iCloud 同步", "作品在你的各台设备之间保持一致"),
-        ("seal", "刻自己的印章", "打上名号或闲章，朱文白文、方印长印"),
+    private static let features: [(symbol: Icon, title: LocalizedStringKey, detail: LocalizedStringKey)] = [
+        (.grid, "作品不限数量", "免费版最多 \(ProStore.freeWorks) 件，示例作品不占额度"),
+        (.film, "导出书写回放", "把一笔一画的书写过程存成视频"),
+        (.cloud, "iCloud 同步", "作品在你的各台设备之间保持一致"),
+        (.seal, "刻自己的印章", "打上名号或闲章，朱文白文、方印长印"),
     ]
 
     /// How wide the page is, as a step on the way in.
@@ -104,8 +104,7 @@ struct PaywallView: View {
                     Button {
                         close()
                     } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .semibold))
+                        IconView(.xmark, size: 18)
                             .foregroundStyle(.secondary)
                             .frame(width: 32, height: 32)
                             .background(Circle().fill(Color.primary.opacity(0.07)))
@@ -153,8 +152,7 @@ struct PaywallView: View {
             VStack(alignment: .leading, spacing: 20) {
                 ForEach(Self.features, id: \.symbol) { feature in
                     HStack(alignment: .top, spacing: 16) {
-                        Image(systemName: feature.symbol)
-                            .font(.system(size: 20, weight: .medium))
+                        IconView(feature.symbol, size: 26)
                             .frame(width: 30)
                             .padding(.top, 1)
                         VStack(alignment: .leading, spacing: 3) {
@@ -185,7 +183,7 @@ struct PaywallView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if pro.isPro {
-                Label("已解锁 Pro", systemImage: "checkmark.seal.fill")
+                Label("已解锁 Pro", icon: .proBadge)
                     .font(.system(size: 17, weight: .semibold, design: .serif))
                     .frame(maxWidth: .infinity, minHeight: 52)
             } else {

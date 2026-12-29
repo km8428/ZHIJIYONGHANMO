@@ -288,8 +288,7 @@ struct OnboardingTrial: View {
             lay(again: true)
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "trash")
-                    .font(.system(size: 13, weight: .medium))
+                IconView(.trash, size: 17)
                 // Beside the title on a narrow screen there is room for the picture alone.
                 if named {
                     Text("清除")

@@ -152,45 +152,48 @@ struct GalleryView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if folder != nil {
-            ToolbarItem(placement: .topBarLeading) {
+            BarGroup(placement: .topBarLeading, tint: cream) {
                 // Also a drop target: dragging a work here takes it out of the folder.
-                Button { leaveFolder() } label: { Label("返回作品集", systemImage: "chevron.left") }
+                Button { leaveFolder() } label: { Label("返回作品集", icon: .chevronLeft) }
                     .dropDestination(for: String.self) { ids, _ in
                         move(ids, to: nil)
                     }
             }
         }
         if selecting {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            BarGroup(placement: .topBarTrailing, tint: cream) {
                 Menu {
+                  Group {
                     if folder != nil {
                         Button {
                             finish { store.move(selection, to: nil) }
                         } label: {
-                            Label("移出文件夹", systemImage: "arrow.up.left")
+                            Label("移出文件夹", icon: .arrowUpLeft)
                         }
                     }
                     ForEach(store.folders.filter { $0.id != folder?.id }) { target in
                         Button {
                             finish { store.move(selection, to: target.id) }
                         } label: {
-                            Label(target.name, systemImage: "folder")
+                            Label(verbatim: target.name, icon: .folder)
                         }
                     }
                     Button {
                         let target = store.createFolder(name: String(localized: "文件夹 \(store.folders.count + 1)"))
                         finish { store.move(selection, to: target.id) }
                     } label: {
-                        Label("新建文件夹并移入", systemImage: "folder.badge.plus")
+                        Label("新建文件夹并移入", icon: .folderPlus)
                     }
+                  }
+                  .menuRows()
                 } label: {
-                    Label("移动", systemImage: "folder")
+                    Label("移动", icon: .folder)
                 }
                 .disabled(selection.isEmpty)
                 Button {
                     confirmingDelete = true
                 } label: {
-                    Label("删除", systemImage: "trash")
+                    Label("删除", icon: .trash)
                 }
                 .disabled(selection.isEmpty)
                 .confirmationDialog("删除选中的 \(selection.count) 件作品？此操作无法撤销", isPresented: $confirmingDelete, titleVisibility: .visible) {
@@ -200,19 +203,22 @@ struct GalleryView: View {
                 Button {
                     finish {}
                 } label: {
-                    Label("完成", systemImage: "checkmark")
+                    Label("完成", icon: .checkmark)
                 }
             }
         } else {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            BarGroup(placement: .topBarTrailing, tint: cream) {
                 if foldsIntoMenu {
                     // Before iOS 27 a narrow bar does not overflow by itself: the rest go under one button.
                     Menu {
-                        settingsButton
-                        layoutButton
-                        folderButton
+                        Group {
+                            settingsButton
+                            layoutButton
+                            folderButton
+                        }
+                        .menuRows()
                     } label: {
-                        Label("更多", systemImage: "ellipsis")
+                        Label("更多", icon: .ellipsis)
                     }
                 } else {
                     settingsButton
@@ -223,14 +229,14 @@ struct GalleryView: View {
                     Button {
                         selecting = true
                     } label: {
-                        Label("选择", systemImage: "checkmark.circle")
+                        Label("选择", icon: .checkCircle)
                     }
                 }
                 Button {
                     // The free plan holds only so many works of one's own.
                     if pro.canAdd(to: store.ownCount) { creating = true } else { paywall = .works }
                 } label: {
-                    Label("铺纸", systemImage: "plus")
+                    Label("铺纸", icon: .plus)
                 }
             }
         }
@@ -239,12 +245,13 @@ struct GalleryView: View {
     /// Whether the narrow bar's extra buttons go under a menu of our own; from iOS 27 the
     /// system overflows the bar by itself, all in one list.
     private var foldsIntoMenu: Bool {
-        if #available(iOS 27, *) { return false }
+        // Nor does it overflow a bar whose glass is our own.
+        if #available(iOS 27, *), !BarGroup<EmptyView>.own { return false }
         return compact
     }
 
     private var settingsButton: some View {
-        Button { showingSettings = true } label: { Label("设置", systemImage: "gearshape") }
+        Button { showingSettings = true } label: { Label("设置", icon: .gear) }
     }
 
     @ViewBuilder
@@ -254,7 +261,7 @@ struct GalleryView: View {
                 waterfall.toggle()
             } label: {
                 Label(waterfall ? "切换到网格视图" : "切换到瀑布流视图",
-                      systemImage: waterfall ? "square.grid.2x2" : "rectangle.3.group")
+                      icon: waterfall ? .grid : .waterfall)
             }
         }
     }
@@ -267,7 +274,7 @@ struct GalleryView: View {
                 folderName = ""
                 namingFolder = true
             } label: {
-                Label("新建文件夹", systemImage: "folder.badge.plus")
+                Label("新建文件夹", icon: .folderPlus)
             }
         }
     }
@@ -345,10 +352,10 @@ struct GalleryView: View {
                 .shadow(color: .black.opacity(waterfall ? 0.13 : 0.2), radius: waterfall ? 1 : 3, x: 0, y: waterfall ? 1 : 2)
                 .overlay(alignment: .bottomTrailing) {
                     if selecting {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 26, weight: .medium))
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, selected ? Color.accentColor : Color.black.opacity(0.25))
+                        IconView(selected ? .checkCircleFill : .circle, size: 34, carved: selected ? .light : .dark)
+                            // The tick is cut out of the disc: what shows through it is the white behind.
+                            .foregroundStyle(selected ? Color.accentColor : Color.white)
+                            .background { Circle().fill(selected ? Color.white : Color.black.opacity(0.25)).padding(5) }
                             .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
                             .padding(8)
                     }
@@ -400,7 +407,7 @@ struct GalleryView: View {
                     newTitle = work.title
                     renaming = work
                 } label: {
-                    Label("重命名", systemImage: "pencil")
+                    Label("重命名", icon: .pencil)
                 }
                 if work.replayable == true {
                     Button {
@@ -408,7 +415,7 @@ struct GalleryView: View {
                             replay = (work, recording)
                         }
                     } label: {
-                        Label("书写回放", systemImage: "play.circle")
+                        Label("书写回放", icon: .playCircle)
                     }
                 }
                 Button {
@@ -418,25 +425,25 @@ struct GalleryView: View {
                     }
                     withAnimation(.spring(duration: 0.4, bounce: 0.15)) { _ = store.duplicate(work) }
                 } label: {
-                    Label("复制一份", systemImage: "plus.square.on.square")
+                    Label("复制一份", icon: .duplicate)
                 }
                 Button {
                     selecting = true
                     selection.insert(work.id)
                 } label: {
-                    Label("选择", systemImage: "checkmark.circle")
+                    Label("选择", icon: .checkCircle)
                 }
                 if work.folderID != nil {
                     Button {
                         _ = move([work.id.uuidString], to: nil)
                     } label: {
-                        Label("移出文件夹", systemImage: "arrow.up.left")
+                        Label("移出文件夹", icon: .arrowUpLeft)
                     }
                 }
                 Button(role: .destructive) {
                     deleting = work
                 } label: {
-                    Label("删除", systemImage: "trash")
+                    Label("删除", icon: .trash)
                 }
             }
         }
@@ -505,8 +512,7 @@ struct GalleryView: View {
                     }
                     .overlay(alignment: .bottom) {
                         if inside.isEmpty {
-                            Image(systemName: "tray")
-                                .font(.system(size: 30, weight: .light))
+                            IconView(.tray, size: 39, carved: .dark)
                                 .foregroundStyle(cream.opacity(0.35))
                                 .frame(height: frontHeight)
                         }
@@ -556,8 +562,7 @@ struct GalleryView: View {
         .overlay(shape.strokeBorder(cream.opacity(0.2), lineWidth: 1))
         .overlay {
             if inside.isEmpty {
-                Image(systemName: "tray")
-                    .font(.system(size: 30, weight: .light))
+                IconView(.tray, size: 39, carved: .dark)
                     .foregroundStyle(cream.opacity(0.35))
             }
         }
@@ -612,12 +617,12 @@ struct GalleryView: View {
                 folderName = item.name
                 namingFolder = true
             } label: {
-                Label("重命名", systemImage: "pencil")
+                Label("重命名", icon: .pencil)
             }
             Button(role: .destructive) {
                 withAnimation(.spring(duration: 0.35)) { store.deleteFolder(item.id) }
             } label: {
-                Label("删除文件夹（作品移回首页）", systemImage: "trash")
+                Label("删除文件夹（作品移回首页）", icon: .trash)
             }
         }
     }
