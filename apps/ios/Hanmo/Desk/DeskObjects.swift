@@ -57,6 +57,7 @@ struct SurfaceTile: View {
 struct WoodSurface: View {
     @CurrentDesk private var current
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.scenePhase) private var scenePhase
     var material: DeskMaterial?
     /// How light the painted surface's picture is over all (`MATTE` in
     /// design/desk-surfaces/make.py prints it), and how wide one tile of it lies, in points.
@@ -64,6 +65,22 @@ struct WoodSurface: View {
     private static let matteTile: CGFloat = 640
     /// How wide one tile of the linen's picture lies.
     private static let linenTile: CGFloat = 300
+
+    /// What a picture of the desk top is of.
+    private struct Request: Equatable {
+        var material: DeskMaterial
+        var size: CGSize
+        var scale: CGFloat
+        /// Nothing can be drawn from the background: asked again once the app is back.
+        var background: Bool
+
+        func matches(_ other: Request) -> Bool {
+            material == other.material && size == other.size && scale == other.scale
+        }
+    }
+    @State private var drawn: (request: Request, picture: UIImage)?
+    /// A picture has been asked for before: the size or material is changing now.
+    @State private var asked = false
 
     var body: some View {
         let m = material ?? current
@@ -100,17 +117,52 @@ struct WoodSurface: View {
                                          blue: min(1, c.b / Self.matteLight)))
                     .overlay(LinearGradient(colors: [.white.opacity(0.05), .clear, .black.opacity(0.07)],
                                             startPoint: .topLeading, endPoint: .bottomTrailing))
-            } else if #available(iOS 17, *), Compat.shaderEffects {
-                Rectangle()
-                    .fill(m.dark.color)
-                    .colorEffect(ShaderLibrary.deskSurface(.float2(geo.size), .float(m.kind), .color(m.dark.color), .color(m.light.color),
-                                                           .float4(m.plank, m.rings, m.sheen, m.knots)))
-            } else if let picture = SurfacePicture.desk(m, size: geo.size, scale: displayScale) {
-                Image(uiImage: picture).resizable()
             } else {
-                Rectangle().fill(m.light.color)
+                let request = Request(material: m, size: geo.size, scale: displayScale, background: scenePhase == .background)
+                surface(request)
+                    .task(id: request) { await draw(request) }
             }
         }
+    }
+
+    /// The still picture once there is one of this size; until then the live shader, which looks
+    /// the same and costs the main thread nothing while a window is being resized.
+    @ViewBuilder
+    private func surface(_ r: Request) -> some View {
+        let m = r.material
+        if let picture = picture(for: r) {
+            Image(uiImage: picture).resizable()
+        } else if #available(iOS 17, *), Compat.shaderEffects {
+            Rectangle()
+                .fill(m.dark.color)
+                .colorEffect(ShaderLibrary.deskSurface(.float2(r.size), .float(m.kind), .color(m.dark.color), .color(m.light.color),
+                                                       .float4(m.plank, m.rings, m.sheen, m.knots)))
+        } else {
+            Rectangle().fill(m.light.color)
+        }
+    }
+
+    private func picture(for r: Request) -> UIImage? {
+        if let drawn, drawn.request.matches(r) { return drawn.picture }
+        if let kept = SurfacePicture.keptDesk(r.material, size: r.size, scale: r.scale) { return kept }
+        // Without shader effects there is nothing to show meanwhile: drawn here and now.
+        return Compat.shaderEffects ? nil : SurfacePicture.desk(r.material, size: r.size, scale: r.scale)
+    }
+
+    /// Draws the picture off the main thread, once the size has stopped changing.
+    private func draw(_ r: Request) async {
+        guard !r.background, r.size.width > 0, r.size.height > 0 else { return }
+        if let drawn, drawn.request.matches(r) { return }
+        if asked, SurfacePicture.keptDesk(r.material, size: r.size, scale: r.scale) == nil {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+        }
+        asked = true
+        let picture = await Task.detached(priority: .userInitiated) {
+            SurfacePicture.desk(r.material, size: r.size, scale: r.scale)
+        }.value
+        guard !Task.isCancelled, let picture else { return }
+        drawn = (r, picture)
     }
 }
 
@@ -590,7 +642,7 @@ struct BrushDock: View {
     var arrowEdge: Edge = .trailing
     /// Where the dock ends, in the window, for a panel that opens past it: see `restPopover`.
     var panelEnd: CGFloat?
-    var sealChoices: AnyView?
+    var sealChoices: (() -> AnyView)?
 
     private var slide: CGFloat { 46 * scale }
 
@@ -794,7 +846,7 @@ private extension BrushDock {
         .buttonStyle(.plain)
         .accessibilityLabel("印章")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .restPopover(isPresented: sealPanel, arrowEdge: arrowEdge, end: panelEnd) { sealChoices }
+        .restPopover(isPresented: sealPanel, arrowEdge: arrowEdge, end: panelEnd) { sealChoices?() }
     }
 
     var rubber: some View {

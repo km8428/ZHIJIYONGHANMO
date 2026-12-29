@@ -33,8 +33,177 @@ private struct CompositeUniforms {
     var gold: SIMD4<Float>
 }
 
+/// Immutable Metal pipelines and samplers shared across every `PaperRenderer`.
+private final class PaperPipelines {
+    private static let lock = NSLock()
+    private static var cache: [ObjectIdentifier: PaperPipelines] = [:]
+
+    let stampPSO: MTLRenderPipelineState
+    let layerPSO: MTLRenderPipelineState
+    let transferPSO: MTLRenderPipelineState
+    let wetStepPSO: MTLComputePipelineState?
+    let stepPSO: MTLRenderPipelineState
+    let genPSO: MTLRenderPipelineState
+    let compositePSO: MTLRenderPipelineState
+    let finePSO: MTLRenderPipelineState
+    let mergePSO: MTLRenderPipelineState
+    let coverPSO: MTLRenderPipelineState
+    let coverFinePSO: MTLRenderPipelineState
+    let dropAlphaPSO: MTLRenderPipelineState
+    let copyPSO: MTLRenderPipelineState
+    let erasePSO: MTLRenderPipelineState
+    let eraseFinePSO: MTLRenderPipelineState
+    let sealCoverPSO: MTLRenderPipelineState?
+    let sealFinePSO: MTLRenderPipelineState?
+    let sensePSO: MTLRenderPipelineState?
+    let sampler: MTLSamplerState
+    let mipSampler: MTLSamplerState
+    let emptyFineTex: MTLTexture
+
+    static func shared(for device: MTLDevice) -> PaperPipelines? {
+        let key = ObjectIdentifier(device)
+        lock.lock()
+        if let hit = cache[key] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        guard let made = PaperPipelines(device: device) else { return nil }
+        lock.lock()
+        cache[key] = made
+        lock.unlock()
+        return made
+    }
+
+    private init?(device: MTLDevice) {
+        guard let library = device.makeDefaultLibrary(),
+              let queue = device.makeCommandQueue() else { return nil }
+
+        func pipeline(_ vertex: String, _ fragment: String, _ formats: [MTLPixelFormat], additive: Bool = false, maximum: Bool = false, fading: Bool = false,
+                      covering: Bool = false, droppingAlpha: Bool = false, over: Bool = false) -> MTLRenderPipelineState? {
+            let d = MTLRenderPipelineDescriptor()
+            d.vertexFunction = library.makeFunction(name: vertex)
+            d.fragmentFunction = library.makeFunction(name: fragment)
+            for (i, format) in formats.enumerated() {
+                let a = d.colorAttachments[i]!
+                a.pixelFormat = format
+                if additive || maximum {
+                    a.isBlendingEnabled = true
+                    if maximum {
+                        a.rgbBlendOperation = .max
+                        a.alphaBlendOperation = .max
+                    }
+                    a.sourceRGBBlendFactor = .one
+                    a.destinationRGBBlendFactor = .one
+                    a.sourceAlphaBlendFactor = .one
+                    a.destinationAlphaBlendFactor = .one
+                }
+                if fading {
+                    a.isBlendingEnabled = true
+                    a.sourceRGBBlendFactor = .zero
+                    a.sourceAlphaBlendFactor = .zero
+                    a.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                    a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                }
+                if covering {
+                    a.isBlendingEnabled = true
+                    a.sourceRGBBlendFactor = .zero
+                    a.sourceAlphaBlendFactor = .zero
+                    a.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                    a.destinationAlphaBlendFactor = .one
+                }
+                if over {
+                    a.isBlendingEnabled = true
+                    a.sourceRGBBlendFactor = .one
+                    a.sourceAlphaBlendFactor = .zero
+                    a.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                    a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                }
+                if droppingAlpha {
+                    a.isBlendingEnabled = true
+                    a.alphaBlendOperation = .min
+                    a.sourceRGBBlendFactor = .one
+                    a.destinationRGBBlendFactor = .one
+                }
+            }
+            do {
+                return try device.makeRenderPipelineState(descriptor: d)
+            } catch {
+                print("Pipeline \(fragment) failed: \(error)")
+                return nil
+            }
+        }
+
+        wetStepPSO = library.makeFunction(name: "wet_tile_step").flatMap {
+            try? device.makeComputePipelineState(function: $0)
+        }
+        guard let stamp = pipeline("stamp_vert", "stamp_frag", [.rgba16Float, .rgba16Float], additive: true),
+              let layerP = pipeline("stamp_vert", "stamp_layer_frag", [.rgba16Float], maximum: true),
+              let transfer = pipeline("fs_vert", "transfer_frag", [.rgba16Float, .rgba16Float], additive: true),
+              let step = pipeline("fs_vert", "step_frag", [.rgba16Float, .rgba16Float]),
+              let gen = pipeline("fs_vert", "papergen_frag", [.rgba8Unorm]),
+              let comp = pipeline("fs_vert", "composite_frag", [.bgra8Unorm]),
+              let fineP = pipeline("stamp_vert", "stamp_fine_frag", [.rgba16Float], maximum: true),
+              let merge = pipeline("fs_vert", "fold_frag", [.rgba16Float], additive: true),
+              let cover = pipeline("fs_vert", "cover_frag", [.rgba16Float, .rgba16Float], covering: true),
+              let coverFine = pipeline("fs_vert", "cover_fine_frag", [.rgba16Float], covering: true),
+              let dropAlpha = pipeline("fs_vert", "nothing_frag", [.rgba16Float], droppingAlpha: true),
+              let copy = pipeline("fs_vert", "copy_frag", [.rgba16Float]),
+              let erase = pipeline("fs_vert", "erase_frag", [.rgba16Float, .rgba16Float], fading: true),
+              let eraseFine = pipeline("fs_vert", "erase_fine_frag", [.rgba16Float], fading: true) else { return nil }
+        sensePSO = pipeline("snow_fs_vert", "snow_sense_frag", [.r8Unorm])
+        sealCoverPSO = pipeline("fs_vert", "seal_cover_frag", [.rgba16Float, .rgba16Float], fading: true)
+        sealFinePSO = pipeline("fs_vert", "seal_fine_frag", [.rgba16Float], over: true)
+        erasePSO = erase
+        eraseFinePSO = eraseFine
+        finePSO = fineP
+        mergePSO = merge
+        coverPSO = cover
+        coverFinePSO = coverFine
+        dropAlphaPSO = dropAlpha
+        copyPSO = copy
+        stampPSO = stamp
+        layerPSO = layerP
+        transferPSO = transfer
+        stepPSO = step
+        genPSO = gen
+        compositePSO = comp
+
+        let sd = MTLSamplerDescriptor()
+        sd.minFilter = .linear
+        sd.magFilter = .linear
+        sd.sAddressMode = .clampToEdge
+        sd.tAddressMode = .clampToEdge
+        guard let sampler = device.makeSamplerState(descriptor: sd) else { return nil }
+        self.sampler = sampler
+        sd.mipFilter = .linear
+        guard let mipSampler = device.makeSamplerState(descriptor: sd) else { return nil }
+        self.mipSampler = mipSampler
+
+        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 1, height: 1, mipmapped: false)
+        td.usage = [.renderTarget, .shaderRead]
+        td.storageMode = .private
+        guard let empty = device.makeTexture(descriptor: td) else { return nil }
+        if let cb = queue.makeCommandBuffer() {
+            let rp = MTLRenderPassDescriptor()
+            rp.colorAttachments[0].texture = empty
+            rp.colorAttachments[0].loadAction = .clear
+            rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            rp.colorAttachments[0].storeAction = .store
+            cb.makeRenderCommandEncoder(descriptor: rp)?.endEncoding()
+            cb.commit()
+        }
+        emptyFineTex = empty
+    }
+}
+
 /// Owns the ink/water textures of one sheet and runs the simulation on them.
 final class PaperRenderer {
+    static func prewarm() {
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        _ = PaperPipelines.shared(for: device)
+    }
+
     let device: MTLDevice
     let queue: MTLCommandQueue
 
@@ -61,6 +230,7 @@ final class PaperRenderer {
     private let sampler: MTLSamplerState
     /// For the copybook's picture, shown far smaller than it is stored more often than not.
     private let mipSampler: MTLSamplerState
+    private let emptyFineTex: MTLTexture
     /// 字帖: where the picture to write over lies. Shown once its picture is set too.
     var copybook: Copybook?
     private var copyTex: MTLTexture?
@@ -187,114 +357,31 @@ final class PaperRenderer {
     var isWet: Bool { liveCount > 0 }
 
     init?(device: MTLDevice) {
-        guard let queue = device.makeCommandQueue(), let library = device.makeDefaultLibrary() else { return nil }
+        guard let queue = device.makeCommandQueue(),
+              let pipes = PaperPipelines.shared(for: device) else { return nil }
         self.device = device
         self.queue = queue
-
-        func pipeline(_ vertex: String, _ fragment: String, _ formats: [MTLPixelFormat], additive: Bool = false, maximum: Bool = false, fading: Bool = false,
-                      covering: Bool = false, droppingAlpha: Bool = false, over: Bool = false) -> MTLRenderPipelineState? {
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vertex)
-            d.fragmentFunction = library.makeFunction(name: fragment)
-            for (i, format) in formats.enumerated() {
-                let a = d.colorAttachments[i]!
-                a.pixelFormat = format
-                if additive || maximum {
-                    a.isBlendingEnabled = true
-                    if maximum {
-                        a.rgbBlendOperation = .max
-                        a.alphaBlendOperation = .max
-                    }
-                    a.sourceRGBBlendFactor = .one
-                    a.destinationRGBBlendFactor = .one
-                    a.sourceAlphaBlendFactor = .one
-                    a.destinationAlphaBlendFactor = .one
-                }
-                if fading {
-                    // What is there, times one minus the alpha drawn.
-                    a.isBlendingEnabled = true
-                    a.sourceRGBBlendFactor = .zero
-                    a.sourceAlphaBlendFactor = .zero
-                    a.destinationRGBBlendFactor = .oneMinusSourceAlpha
-                    a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-                }
-                if covering {
-                    // The same for the colour alone: water and gold, both in alpha, are left.
-                    a.isBlendingEnabled = true
-                    a.sourceRGBBlendFactor = .zero
-                    a.sourceAlphaBlendFactor = .zero
-                    a.destinationRGBBlendFactor = .oneMinusSourceAlpha
-                    a.destinationAlphaBlendFactor = .one
-                }
-                if over {
-                    // The colour drawn, over what is there less the alpha drawn; alpha only fades.
-                    a.isBlendingEnabled = true
-                    a.sourceRGBBlendFactor = .one
-                    a.sourceAlphaBlendFactor = .zero
-                    a.destinationRGBBlendFactor = .oneMinusSourceAlpha
-                    a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-                }
-                if droppingAlpha {
-                    // The smaller of the two alphas; the colour as it is.
-                    a.isBlendingEnabled = true
-                    a.alphaBlendOperation = .min
-                    a.sourceRGBBlendFactor = .one
-                    a.destinationRGBBlendFactor = .one
-                }
-            }
-            do {
-                return try device.makeRenderPipelineState(descriptor: d)
-            } catch {
-                print("Pipeline \(fragment) failed: \(error)")
-                return nil
-            }
-        }
-
-        wetStepPSO = library.makeFunction(name: "wet_tile_step").flatMap {
-            try? device.makeComputePipelineState(function: $0)
-        }
-        guard let stamp = pipeline("stamp_vert", "stamp_frag", [.rgba16Float, .rgba16Float], additive: true),
-              let layerP = pipeline("stamp_vert", "stamp_layer_frag", [.rgba16Float], maximum: true),
-              let transfer = pipeline("fs_vert", "transfer_frag", [.rgba16Float, .rgba16Float], additive: true),
-              let step = pipeline("fs_vert", "step_frag", [.rgba16Float, .rgba16Float]),
-              let gen = pipeline("fs_vert", "papergen_frag", [.rgba8Unorm]),
-              let comp = pipeline("fs_vert", "composite_frag", [.bgra8Unorm]),
-              let fineP = pipeline("stamp_vert", "stamp_fine_frag", [.rgba16Float], maximum: true),
-              let merge = pipeline("fs_vert", "fold_frag", [.rgba16Float], additive: true),
-              let cover = pipeline("fs_vert", "cover_frag", [.rgba16Float, .rgba16Float], covering: true),
-              let coverFine = pipeline("fs_vert", "cover_fine_frag", [.rgba16Float], covering: true),
-              let dropAlpha = pipeline("fs_vert", "nothing_frag", [.rgba16Float], droppingAlpha: true),
-              let copy = pipeline("fs_vert", "copy_frag", [.rgba16Float]),
-              let erase = pipeline("fs_vert", "erase_frag", [.rgba16Float, .rgba16Float], fading: true),
-              let eraseFine = pipeline("fs_vert", "erase_fine_frag", [.rgba16Float], fading: true) else { return nil }
-        sensePSO = pipeline("snow_fs_vert", "snow_sense_frag", [.r8Unorm])
-        sealCoverPSO = pipeline("fs_vert", "seal_cover_frag", [.rgba16Float, .rgba16Float], fading: true)
-        sealFinePSO = pipeline("fs_vert", "seal_fine_frag", [.rgba16Float], over: true)
-        erasePSO = erase
-        eraseFinePSO = eraseFine
-        finePSO = fineP
-        mergePSO = merge
-        coverPSO = cover
-        coverFinePSO = coverFine
-        dropAlphaPSO = dropAlpha
-        copyPSO = copy
-        stampPSO = stamp
-        layerPSO = layerP
-        transferPSO = transfer
-        stepPSO = step
-        genPSO = gen
-        compositePSO = comp
-
-        let sd = MTLSamplerDescriptor()
-        sd.minFilter = .linear
-        sd.magFilter = .linear
-        sd.sAddressMode = .clampToEdge
-        sd.tAddressMode = .clampToEdge
-        guard let sampler = device.makeSamplerState(descriptor: sd) else { return nil }
-        self.sampler = sampler
-        sd.mipFilter = .linear
-        guard let mipSampler = device.makeSamplerState(descriptor: sd) else { return nil }
-        self.mipSampler = mipSampler
+        wetStepPSO = pipes.wetStepPSO
+        stampPSO = pipes.stampPSO
+        layerPSO = pipes.layerPSO
+        transferPSO = pipes.transferPSO
+        stepPSO = pipes.stepPSO
+        genPSO = pipes.genPSO
+        compositePSO = pipes.compositePSO
+        finePSO = pipes.finePSO
+        mergePSO = pipes.mergePSO
+        coverPSO = pipes.coverPSO
+        coverFinePSO = pipes.coverFinePSO
+        dropAlphaPSO = pipes.dropAlphaPSO
+        copyPSO = pipes.copyPSO
+        erasePSO = pipes.erasePSO
+        eraseFinePSO = pipes.eraseFinePSO
+        sensePSO = pipes.sensePSO
+        sealCoverPSO = pipes.sealCoverPSO
+        sealFinePSO = pipes.sealFinePSO
+        sampler = pipes.sampler
+        mipSampler = pipes.mipSampler
+        emptyFineTex = pipes.emptyFineTex
     }
 
     // MARK: Copybook
@@ -317,8 +404,43 @@ final class PaperRenderer {
     }
 
     /// A premultiplied, mipmapped texture of a picture, no more than `maxSide` along either side.
-    private func imageTexture(_ cg: CGImage, maxSide: Int) -> MTLTexture? {
+    private func imageTexture(_ cg: CGImage, maxSide: Int, mipmapsInto batchCB: MTLCommandBuffer? = nil) -> MTLTexture? {
         let side = max(cg.width, cg.height)
+        // Fast path: `UIGraphicsImageRenderer` already produces premultiplied 32-bit sRGB pixels
+        // at the target size, so upload straight from its backing buffer without a second bitmap copy.
+        if side <= maxSide, cg.width > 0, cg.height > 0,
+           cg.bitsPerComponent == 8, cg.bitsPerPixel == 32,
+           cg.colorSpace?.model == .rgb {
+            let order = cg.bitmapInfo.intersection(.byteOrderMask)
+            let directFormat: MTLPixelFormat? = if order == .byteOrder32Little, cg.alphaInfo == .premultipliedFirst {
+                .bgra8Unorm
+            } else if (order == .byteOrderDefault || order == .byteOrder32Big), cg.alphaInfo == .premultipliedLast {
+                .rgba8Unorm
+            } else {
+                nil
+            }
+            if let directFormat,
+               let cfData = cg.dataProvider?.data,
+               CFDataGetLength(cfData) >= cg.bytesPerRow * cg.height,
+               let ptr = CFDataGetBytePtr(cfData) {
+                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: directFormat, width: cg.width, height: cg.height, mipmapped: true)
+                d.usage = [.shaderRead, .renderTarget]
+                if let tex = device.makeTexture(descriptor: d) {
+                    tex.replace(region: MTLRegionMake2D(0, 0, cg.width, cg.height), mipmapLevel: 0, withBytes: ptr, bytesPerRow: cg.bytesPerRow)
+                    if let batchCB {
+                        if let blit = batchCB.makeBlitCommandEncoder() {
+                            blit.generateMipmaps(for: tex)
+                            blit.endEncoding()
+                        }
+                    } else if let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() {
+                        blit.generateMipmaps(for: tex)
+                        blit.endEncoding()
+                        cb.commit()
+                    }
+                    return tex
+                }
+            }
+        }
         let k = min(1, Double(maxSide) / Double(max(1, side)))
         let w = max(1, Int((Double(cg.width) * k).rounded())), h = max(1, Int((Double(cg.height) * k).rounded()))
         // Premultiplied RGBA, top row first, in the screen's own colours.
@@ -332,7 +454,12 @@ final class PaperRenderer {
         d.usage = [.shaderRead, .renderTarget]
         guard let tex = device.makeTexture(descriptor: d) else { return nil }
         tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: bytes, bytesPerRow: ctx.bytesPerRow)
-        if let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() {
+        if let batchCB {
+            if let blit = batchCB.makeBlitCommandEncoder() {
+                blit.generateMipmaps(for: tex)
+                blit.endEncoding()
+            }
+        } else if let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() {
             blit.generateMipmaps(for: tex)
             blit.endEncoding()
             cb.commit()
@@ -360,11 +487,10 @@ final class PaperRenderer {
         return device.makeTexture(descriptor: d)
     }
 
-    /// Lays out a fresh, blank sheet. `detail` is how many times finer than the simulation the
-    /// crisp layer should be (the screen's own resolution, memory allowing).
-    /// Returns false without disturbing the existing sheet if any Metal allocation fails.
-    @discardableResult
-    func resize(width rawW: Int, height rawH: Int, detail: Float = 1) -> Bool {
+    /// Allocates the sheet's core simulation, detail and paper textures without blocking the
+    /// calling thread. Stroke-only scratch layers (`fineStroke`, `layer`, `layerDone` — ~195 MB
+    /// on a full sheet) are created lazily on first stroke so opening a work to view is lighter.
+    private func allocateSheet(width rawW: Int, height rawH: Int, detail: Float = 1) -> Bool {
         let maxSideInt = maxTextureSide
         let rw = max(1, rawW), rh = max(1, rawH)
         let fit = min(1.0, Double(maxSideInt) / Double(max(rw, rh)))
@@ -380,14 +506,11 @@ final class PaperRenderer {
         let newFineHeight = max(1, min(maxSideInt, Int((Float(h) * newFineScale).rounded())))
         let newGroupsLen = ((w + 15) / 16) * ((h + 15) / 16) * 4
         guard let f = makeTexture(.rgba16Float, newFineWidth, newFineHeight),
-              let fs = makeTexture(.rgba16Float, newFineWidth, newFineHeight),
               let w0 = makeTexture(.rgba16Float, w, h, storage: .private, writable: true),
               let w1 = makeTexture(.rgba16Float, w, h, storage: .private, writable: true),
               let d0 = makeTexture(.rgba16Float, w, h, writable: true),
               let d1 = makeTexture(.rgba16Float, w, h, writable: true),
-              let pt = makeTexture(.rgba8Unorm, w, h),
-              let l = makeTexture(.rgba16Float, w, h),
-              let ld = makeTexture(.rgba16Float, w, h),
+              let pt = makeTexture(.rgba8Unorm, w, h, storage: .private),
               let newInkGroups = device.makeBuffer(length: newGroupsLen, options: .storageModePrivate) else {
             return false
         }
@@ -397,7 +520,7 @@ final class PaperRenderer {
         fineWidth = newFineWidth
         fineHeight = newFineHeight
         fine = f
-        fineStroke = fs
+        fineStroke = nil
         fineBox = nil
         fineContent = nil
         pendingFine = []
@@ -406,14 +529,16 @@ final class PaperRenderer {
         wet = [w0, w1]
         dry = [d0, d1]
         paperTex = pt
-        layer = l
-        layerDone = ld
+        layer = nil
+        layerDone = nil
         undoStack = []
         undoBytes = 0
         base = nil
         stepOpen = false
         stepBox = nil
         stepHadGold = false
+        hasGold = false
+        strokeGold = false
         cur = 0
         tilesX = (w + tileSize - 1) / tileSize
         tilesY = (h + tileSize - 1) / tileSize
@@ -425,6 +550,119 @@ final class PaperRenderer {
         liveCount = 0
         simClock = 0
         simAge = 0
+        return true
+    }
+
+    private func ensureStrokeTextures(clearingInto cb: MTLCommandBuffer, clearLayers: Bool = true) {
+        if layer == nil || layerDone == nil {
+            layer = makeTexture(.rgba16Float, width, height, storage: .private)
+            layerDone = makeTexture(.rgba16Float, width, height, storage: .private)
+            if clearLayers {
+                for tex in [layer, layerDone].compactMap({ $0 }) { encodeClear(tex, into: cb) }
+            }
+        }
+        if fineStroke == nil, !Perf.noFine, fineWidth > 0, fineHeight > 0,
+           let fs = makeTexture(.rgba16Float, fineWidth, fineHeight, storage: .private) {
+            fineStroke = fs
+            encodeClear(fs, into: cb)
+        }
+    }
+
+    @discardableResult
+    private static func waitGPU(_ cb: MTLCommandBuffer) async -> Bool {
+        await withCheckedContinuation { cont in
+            cb.addCompletedHandler { done in cont.resume(returning: done.status == .completed) }
+            cb.commit()
+        }
+    }
+
+    /// Builds and fully populates a sheet off the main thread without blocking any thread on
+    /// `waitUntilCompleted()`, ready to be handed straight to `PaperCanvasView`.
+    static func prepare(device: MTLDevice, paper: PaperKind, guide: GuideConfig, evaporation: Float,
+                        widthCM: Double, heightCM: Double, screenPxPerCM: Double,
+                        ink: Data?, fine: Data?, decor: Decor?, diamond: Bool,
+                        copybook: Copybook?, copybookImage: UIImage?) async -> (renderer: PaperRenderer, pxPerCM: Float)? {
+        let size = simulationSize(widthCM: widthCM, heightCM: heightCM)
+        let detail = Float(screenPxPerCM / size.pxPerCM)
+        guard let renderer = PaperRenderer(device: device) else { return nil }
+        renderer.paper = paper
+        renderer.guide = guide
+        renderer.evaporation = evaporation
+        renderer.pxPerCM = Float(size.pxPerCM)
+        renderer.diamond = diamond
+        renderer.copybook = copybook
+        guard renderer.allocateSheet(width: size.width, height: size.height, detail: detail) else { return nil }
+
+        let validInk = (ink?.count == renderer.width * renderer.height * 8) ? ink : nil
+        var clearTask: Task<Bool, Never>?
+        if let cb1 = renderer.queue.makeCommandBuffer() {
+            for i in 0..<renderer.wet.count {
+                let rp = MTLRenderPassDescriptor()
+                rp.colorAttachments[0].texture = renderer.wet[i]
+                rp.colorAttachments[0].loadAction = .clear
+                rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+                rp.colorAttachments[0].storeAction = .store
+                if validInk == nil {
+                    rp.colorAttachments[1].texture = renderer.dry[i]
+                    rp.colorAttachments[1].loadAction = .clear
+                    rp.colorAttachments[1].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+                    rp.colorAttachments[1].storeAction = .store
+                }
+                cb1.makeRenderCommandEncoder(descriptor: rp)?.endEncoding()
+            }
+            if let fineTex = renderer.fine { renderer.encodeClear(fineTex, into: cb1) }
+            if let inkGroups = renderer.inkGroups, let blit = cb1.makeBlitCommandEncoder() {
+                blit.fill(buffer: inkGroups, range: 0..<inkGroups.length, value: 0)
+                blit.endEncoding()
+            }
+            renderer.encodePaperGen(into: cb1)
+            clearTask = Task { await waitGPU(cb1) }
+        }
+
+        // While the GPU clears wet/fine and synthesizes the paper fibres, populate dry[0] and
+        // rasterize any printed decoration on the CPU in parallel.
+        if let validInk {
+            validInk.withUnsafeBytes { raw in
+                renderer.dry[0].replace(region: MTLRegionMake2D(0, 0, renderer.width, renderer.height),
+                                        mipmapLevel: 0, withBytes: raw.baseAddress!, bytesPerRow: renderer.width * 8)
+            }
+        }
+        let decorImage: UIImage? = if let decor, !decor.isEmpty {
+            DecorPainter.image(decor, widthCM: widthCM, heightCM: heightCM,
+                               layout: guide.layout(widthCM: widthCM, heightCM: heightCM),
+                               longSide: min(6144, max(renderer.fineWidth, renderer.fineHeight)),
+                               diamond: diamond)
+        } else {
+            nil
+        }
+
+        let cleared = await (clearTask?.value ?? false)
+        if !cleared || Task.isCancelled { return nil }
+
+        guard let cb2 = renderer.queue.makeCommandBuffer() else { return nil }
+        if validInk != nil, let blit = cb2.makeBlitCommandEncoder() {
+            blit.copy(from: renderer.dry[0], to: renderer.dry[1])
+            blit.endEncoding()
+        }
+        if let fine {
+            renderer.encodeLoadFine(fine, into: cb2)
+        }
+        if let cg = decorImage?.cgImage {
+            renderer.decorTex = renderer.imageTexture(cg, maxSide: 8192, mipmapsInto: cb2)
+        }
+        if let cg = copybookImage?.cgImage {
+            renderer.copyTex = renderer.imageTexture(cg, maxSide: 2400, mipmapsInto: cb2)
+        }
+        guard await waitGPU(cb2) else { return nil }
+        return (renderer, Float(size.pxPerCM))
+    }
+
+    /// Lays out a fresh, blank sheet. `detail` is how many times finer than the simulation the
+    /// crisp layer should be (the screen's own resolution, memory allowing).
+    /// Returns false without disturbing the existing sheet if any Metal allocation fails.
+    @discardableResult
+    func resize(width rawW: Int, height rawH: Int, detail: Float = 1) -> Bool {
+        guard allocateSheet(width: rawW, height: rawH, detail: detail) else { return false }
         clear()
         regeneratePaper()
         return true
@@ -550,9 +788,8 @@ final class PaperRenderer {
         cb.makeRenderCommandEncoder(descriptor: rp)?.endEncoding()
     }
 
-    /// Builds the fibre structure of the current paper kind.
-    func regeneratePaper() {
-        guard let paperTex, let cb = queue.makeCommandBuffer() else { return }
+    private func encodePaperGen(into cb: MTLCommandBuffer) {
+        guard let paperTex else { return }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = paperTex
         rp.colorAttachments[0].loadAction = .dontCare
@@ -565,6 +802,12 @@ final class PaperRenderer {
         enc.setFragmentBytes(&u, length: MemoryLayout<PaperGenUniforms>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
+    }
+
+    /// Builds the fibre structure of the current paper kind.
+    func regeneratePaper() {
+        guard let cb = queue.makeCommandBuffer() else { return }
+        encodePaperGen(into: cb)
         cb.commit()
     }
 
@@ -1049,7 +1292,10 @@ final class PaperRenderer {
         strokeID += 1
         // Without an undo step open (the demo), the last stroke's detail still has to be folded in.
         if !stepOpen { closeStep() }
-        guard let layer, let layerDone, let cb = queue.makeCommandBuffer() else { return }
+        guard width > 0, height > 0, let cb = queue.makeCommandBuffer() else { return }
+        let hadLayers = layer != nil && layerDone != nil
+        ensureStrokeTextures(clearingInto: cb, clearLayers: false)
+        guard let layer, let layerDone else { return }
         for tex in [layer, layerDone] {
             let rp = MTLRenderPassDescriptor()
             rp.colorAttachments[0].texture = tex
@@ -1058,6 +1304,7 @@ final class PaperRenderer {
             rp.colorAttachments[0].storeAction = .store
             cb.makeRenderCommandEncoder(descriptor: rp)?.endEncoding()
         }
+        _ = hadLayers
         cb.commit()
     }
 
@@ -1098,7 +1345,11 @@ final class PaperRenderer {
     /// resting one (accumulates).
     func encodeStamps(contact: [StampInstance], seep: [StampInstance], bounds: (min: SIMD2<Float>, max: SIMD2<Float>),
                       into cb: MTLCommandBuffer, now: CFTimeInterval = 0) {
-        guard !(contact.isEmpty && seep.isEmpty), let layer, let layerDone else { return }
+        guard !(contact.isEmpty && seep.isEmpty), width > 0, height > 0 else { return }
+        if layer == nil || layerDone == nil || (fineStroke == nil && !Perf.noFine) {
+            ensureStrokeTextures(clearingInto: cb, clearLayers: true)
+        }
+        guard let layer, let layerDone else { return }
         let bx0 = max(0, Int(bounds.min.x.rounded(.down)) - 12), by0 = max(0, Int(bounds.min.y.rounded(.down)) - 12)
         let bx1 = min(width, Int(bounds.max.x.rounded(.down)) + 13), by1 = min(height, Int(bounds.max.y.rounded(.down)) + 13)
         guard bx1 > bx0, by1 > by0 else { return }
@@ -1307,7 +1558,8 @@ final class PaperRenderer {
 
     func encodeComposite(into cb: MTLCommandBuffer, pass: MTLRenderPassDescriptor, rect: SIMD4<Float>, shadow: Bool, guides: Bool = true,
                          bare: Bool = false, copybook showCopybook: Bool = true, scissors: [MTLScissorRect]? = nil) {
-        guard let paperTex, let fine, let fineStroke, let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let paperTex, let fine, let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
+        let strokeTex = fineStroke ?? emptyFineTex
         let gold = paper.flecks > 0
         let layout = guideLayout
         let shown: Copybook? = showCopybook && copyTex != nil && copybook?.isHidden == false ? copybook : nil
@@ -1338,7 +1590,7 @@ final class PaperRenderer {
         enc.setFragmentTexture(dry[cur], index: 1)
         enc.setFragmentTexture(paperTex, index: 2)
         enc.setFragmentTexture(fine, index: 3)
-        enc.setFragmentTexture(fineStroke, index: 4)
+        enc.setFragmentTexture(strokeTex, index: 4)
         enc.setFragmentTexture(shown != nil ? copyTex : paperTex, index: 5)
         enc.setFragmentTexture(decorTex ?? paperTex, index: 6)
         enc.setFragmentSamplerState(sampler, index: 0)
@@ -1359,7 +1611,8 @@ final class PaperRenderer {
     /// Draws the ink's cover into `target`, a coarse grid laid over the whole sheet, inside
     /// `scissor` (grid cells). Nothing on the sheet changes.
     func encodeInkCover(into cb: MTLCommandBuffer, target: MTLTexture, scissor: MTLScissorRect) {
-        guard let sensePSO, !wet.isEmpty, let fine, let fineStroke else { return }
+        guard let sensePSO, !wet.isEmpty, let fine else { return }
+        let strokeTex = fineStroke ?? emptyFineTex
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = target
         rp.colorAttachments[0].loadAction = .load
@@ -1371,7 +1624,7 @@ final class PaperRenderer {
         enc.setFragmentTexture(wet[cur], index: 0)
         enc.setFragmentTexture(dry[cur], index: 1)
         enc.setFragmentTexture(fine, index: 2)
-        enc.setFragmentTexture(fineStroke, index: 3)
+        enc.setFragmentTexture(strokeTex, index: 3)
         enc.setFragmentSamplerState(sampler, index: 0)
         enc.setFragmentBytes(&grid, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -1427,12 +1680,20 @@ final class PaperRenderer {
     }
 
     func loadInk(_ data: Data) {
-        guard data.count == width * height * 8 else { return }
+        guard data.count == width * height * 8, dry.count >= 2 else { return }
         baseDirtyTiles = Array(repeating: true, count: tileUntil.count)
         data.withUnsafeBytes { raw in
-            for tex in dry {
-                tex.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
-                            withBytes: raw.baseAddress!, bytesPerRow: width * 8)
+            dry[0].replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                           withBytes: raw.baseAddress!, bytesPerRow: width * 8)
+        }
+        if let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() {
+            blit.copy(from: dry[0], to: dry[1])
+            blit.endEncoding()
+            cb.commit()
+        } else {
+            data.withUnsafeBytes { raw in
+                dry[1].replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                               withBytes: raw.baseAddress!, bytesPerRow: width * 8)
             }
         }
     }
@@ -1509,19 +1770,31 @@ final class PaperRenderer {
     }
 
     func loadFine(_ data: Data) {
+        guard let cb = queue.makeCommandBuffer() else { return }
+        let needsWait = encodeLoadFine(data, into: cb)
+        cb.commit()
+        if needsWait { cb.waitUntilCompleted() }
+    }
+
+    /// Loads `fine` data, encoding any rescale or legacy-alpha cleanup into `cb`.
+    /// Returns true if `cb` holds a rescale pass that synchronous callers must wait on.
+    @discardableResult
+    private func encodeLoadFine(_ data: Data, into cb: MTLCommandBuffer) -> Bool {
         let headerBytes = 7 * MemoryLayout<Int32>.size
-        guard let fine, data.count >= headerBytes else { return }
+        guard let fine, data.count >= headerBytes else { return false }
         let header = data.withUnsafeBytes { raw in (0..<7).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: Int32.self) } }
         let fullW = Int(header[1]), fullH = Int(header[2]), x = Int(header[3]), y = Int(header[4]), w = Int(header[5]), h = Int(header[6])
         let maxSide = maxTextureSide
         guard header[0] == Self.fineMagic, w > 0, h > 0, fullW > 0, fullH > 0,
               w <= 16384, h <= 16384, x >= 0, y >= 0, x + w <= fullW, y + h <= fullH,
-              data.count == headerBytes + w * h * 8 else { return }
-        defer { dropOldAlpha() }
+              data.count == headerBytes + w * h * 8 else { return false }
+        var legacyAlpha = false
+        var rescaled = false
         data.withUnsafeBytes { raw in
             let pixels = raw.baseAddress! + headerBytes
-            // Gold is a number below zero in alpha: as a half float, one with its sign bit set.
-            hasGold = Self.holdsGold(pixels, count: w * h)
+            let scan = Self.analyzeFineAlpha(pixels, count: w * h)
+            hasGold = scan.hasGold
+            legacyAlpha = scan.hasPositiveAlpha
             if fullW == fineWidth, fullH == fineHeight {
                 fine.replace(region: MTLRegionMake2D(x, y, w, h), mipmapLevel: 0, withBytes: pixels, bytesPerRow: w * 8)
                 fineContent = (x, y, x + w, y + h)
@@ -1535,56 +1808,75 @@ final class PaperRenderer {
             rp.colorAttachments[0].texture = fine
             rp.colorAttachments[0].loadAction = .load
             rp.colorAttachments[0].storeAction = .store
-            guard let cb = queue.makeCommandBuffer(), let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+            guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
             enc.setViewport(MTLViewport(originX: Double(x) * sx, originY: Double(y) * sy, width: Double(w) * sx, height: Double(h) * sy, znear: 0, zfar: 1))
             enc.setRenderPipelineState(copyPSO)
             enc.setFragmentTexture(source, index: 0)
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
-            cb.commit()
-            cb.waitUntilCompleted()
             fineContent = (max(0, Int(Double(x) * sx)), max(0, Int(Double(y) * sy)),
                            min(fineWidth, Int((Double(x + w) * sx).rounded(.up))), min(fineHeight, Int((Double(y + h) * sy).rounded(.up))))
+            rescaled = true
         }
+        if legacyAlpha {
+            encodeDropOldAlpha(into: cb, box: fineContent)
+        }
+        return rescaled
     }
 
-    /// Whether any of `count` RGBA16F pixels has gold in it: a number below zero in alpha, as a
-    /// half float one with its sign bit set. Every pixel of a sheet is looked at on the way to
-    /// the desk, so this is done a block at a time by vDSP rather than one by one.
-    private static func holdsGold(_ pixels: UnsafeRawPointer, count: Int) -> Bool {
+    /// Scans RGBA16F alpha half-floats in one allocation-free pass:
+    /// - negative non-zero half (`raw > 0x8000`) means 泥金 gold thickness (`-thickness`);
+    /// - positive non-zero half (`0 < raw < 0x8000`) only appears in legacy pre-gold files.
+    private static func analyzeFineAlpha(_ pixels: UnsafeRawPointer, count: Int) -> (hasGold: Bool, hasPositiveAlpha: Bool) {
+        var foundGold = false
+        var foundPositive = false
         let alpha = pixels + 6
-        guard Int(bitPattern: alpha) % MemoryLayout<UInt16>.alignment == 0 else {
-            return (0..<count).contains { alpha.loadUnaligned(fromByteOffset: $0 * 8, as: UInt16.self) > 0x8000 }
+        if Int(bitPattern: alpha) % MemoryLayout<UInt16>.alignment == 0 {
+            let halves = alpha.assumingMemoryBound(to: UInt16.self)
+            for i in 0..<count {
+                let a = halves[i &* 4]
+                if a == 0 { continue }
+                if a > 0x8000 {
+                    foundGold = true
+                    if foundPositive { return (true, true) }
+                } else if a < 0x8000 {
+                    foundPositive = true
+                    if foundGold { return (true, true) }
+                }
+            }
+        } else {
+            for i in 0..<count {
+                let a = alpha.loadUnaligned(fromByteOffset: i &* 8, as: UInt16.self)
+                if a == 0 { continue }
+                if a > 0x8000 {
+                    foundGold = true
+                    if foundPositive { return (true, true) }
+                } else if a < 0x8000 {
+                    foundPositive = true
+                    if foundGold { return (true, true) }
+                }
+            }
         }
-        let halves = alpha.assumingMemoryBound(to: UInt16.self)
-        let block = 1 << 16
-        var floats = [Float](repeating: 0, count: block)
-        var at = 0
-        while at < count {
-            let n = min(block, count - at)
-            var most: Float = 0
-            // Every fourth half is an alpha.
-            vDSP_vfltu16(halves + at * 4, 4, &floats, 1, vDSP_Length(n))
-            vDSP_maxv(floats, 1, &most, vDSP_Length(n))
-            if most > 0x8000 { return true }
-            at += n
-        }
-        return false
+        return (foundGold, foundPositive)
     }
 
     /// Files from before there was gold hold the strokes' cover, above zero, where gold now goes.
-    private func dropOldAlpha() {
-        guard let fine, let cb = queue.makeCommandBuffer() else { return }
+    private func encodeDropOldAlpha(into cb: MTLCommandBuffer, box: Box?) {
+        guard let fine else { return }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = fine
         rp.colorAttachments[0].loadAction = .load
         rp.colorAttachments[0].storeAction = .store
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+        if let b = box, b.x1 > b.x0, b.y1 > b.y0 {
+            enc.setScissorRect(MTLScissorRect(x: max(0, b.x0), y: max(0, b.y0),
+                                              width: min(fineWidth, b.x1) - max(0, b.x0),
+                                              height: min(fineHeight, b.y1) - max(0, b.y0)))
+        }
         enc.setRenderPipelineState(dropAlphaPSO)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
-        cb.commit()
     }
 
     /// Renders the sheet (paper, guides and ink) to an image, at most `maxSide` on its long side

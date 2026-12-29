@@ -70,7 +70,9 @@ struct RootView: View {
     @State private var turnDue = false
     /// The desk has faded in over the gallery.
     @State private var deskOpaque = false
-    /// A couplet's desk fades in once it is laid.
+    /// Whether the live sheet on the desk is uncovered beneath the flying hero sheet.
+    @State private var sheetRevealed = false
+    /// A couplet's desk fades in on its first line without a flying sheet.
     @State private var fadingIn = false
     /// The size of the whole screen, and what it was when the desk last said where its canvas is.
     @State private var screen: CGSize = .zero
@@ -79,6 +81,7 @@ struct RootView: View {
     @State private var welcoming = OnboardingView.wanted
 
     @Environment(\.requestReview) private var requestReview
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -89,7 +92,8 @@ struct RootView: View {
                 .allowsHitTesting(open == nil && hero == nil)
             if let work = open {
                 // The desk and its tools only fade; the sheet is what moves.
-                DeskView(artwork: work, shown: deskOpaque, onCanvasFrame: { canvasMoved($0, aspect: $1) }, onLaid: { deskLaid() }) { dismiss(work.id) }
+                DeskView(artwork: work, shown: deskOpaque, sheetShown: sheetRevealed,
+                         onCanvasFrame: { canvasMoved($0, aspect: $1) }, onLaid: { deskLaid() }) { dismiss(work.id) }
                     .id(work.id)
                     // Nothing inside the desk takes part in the flight's animation.
                     .transaction { $0.animation = nil }
@@ -109,19 +113,24 @@ struct RootView: View {
                     UserDefaults.standard.set(true, forKey: "onboarded")
                     welcoming = false
                     store.welcomed()
+                    DeskWarmup.start(shouldPoolVessels: { open == nil })
                 }
                 .zIndex(3)
             }
         }
         .onChanged(of: open?.id) { store.editing = $0 }
+        .onChanged(of: scenePhase) { if $0 == .active, !welcoming { DeskWarmup.start(shouldPoolVessels: { open == nil }) } }
         .onAppear {
             Perf.watchMainThread()
+            if !welcoming { DeskWarmup.start(shouldPoolVessels: { open == nil }) }
             // Launch argument for UI checks: open (or create) a sheet straight away.
             if ProcessInfo.processInfo.arguments.contains("-openDesk") {
                 // `-shotWork <id>` picks the work, for the store screenshots.
                 let wanted = UserDefaults.standard.string(forKey: "shotWork").flatMap(UUID.init(uuidString:))
                 open = store.works.first { $0.id == wanted } ?? store.works.first ?? store.create(title: "试笔", paperID: "sheng", size: PaperSize.presets[1], guide: GuideConfig())
                 deskShown = true
+                deskOpaque = true
+                sheetRevealed = true
             }
         }
     }
@@ -159,24 +168,32 @@ struct RootView: View {
         laid = false
         landed = false
         deskOpaque = false
+        deskShown = false
+        sheetRevealed = false
+        fadingIn = false
         // What the last desk said of its canvas is not this one's.
         frames.canvas = .zero
-        // A couplet is three sheets: the desk just fades in, on its first line.
+        let targetID = work.id
+        // A couplet is three sheets: the desk fades in directly on its first line.
         if work.couplet != nil {
             fadingIn = true
             open = work
+            DispatchQueue.main.async {
+                guard open?.id == targetID else { return }
+                withAnimation(.easeOut(duration: 0.25 * slow), lasting: 0.25 * slow) {
+                    deskShown = true
+                } completion: {
+                    guard open?.id == targetID else { return }
+                    deskOpaque = true
+                }
+            }
             return
         }
-        deskShown = false
         hero = work
         frames.flying = work.id
-        // The sheet leaves at the touch, before there is a desk: laying the desk keeps the main
-        // thread a good part of the flight, and the flight is handed over whole beforehand, to
-        // be drawn without it. Where the canvas is, the last desk on this screen has said; a
-        // desk that says otherwise turns the sheet towards it in the air.
         stage.show(store.thumbnail(for: work), tint: UIColor(work.paper.tint.color), at: thumbRect(work), corner: 6)
         arriving = true
-        stage.fly(to: sheetRect(work), corner: 0, duration: 0.5 * slow, bounce: 0.14) {
+        stage.fly(to: sheetRect(work), corner: 0, duration: 0.48 * slow, bounce: 0.12) {
             arriving = false
             landed = true
             // Wherever it was aimed, it lies where the desk now has its sheet.
@@ -184,6 +201,18 @@ struct RootView: View {
             uncover()
         }
         open = work
+        // Fade the desk scene (surface, four treasures and bar) in right away over the gallery
+        // while the sheet is in flight, keeping the desk's live sheet hidden until landing.
+        DispatchQueue.main.async {
+            guard open?.id == targetID else { return }
+            withAnimation(.easeOut(duration: 0.26 * slow), lasting: 0.26 * slow) {
+                deskShown = true
+            } completion: {
+                guard open?.id == targetID else { return }
+                deskOpaque = true
+                uncover()
+            }
+        }
     }
 
     /// The desk says where its canvas is.
@@ -213,17 +242,10 @@ struct RootView: View {
         laid = true
         if fadingIn {
             fadingIn = false
-            withAnimation(.easeOut(duration: 0.25), lasting: 0.25) { deskShown = true } completion: { deskOpaque = true }
+            sheetRevealed = true
             return
         }
-        // The desk fades in now, with its ink down and the main thread free again: begun any
-        // sooner, the fade would stand still while the desk was laid, and then jump.
-        withAnimation(.easeOut(duration: 0.26 * slow), lasting: 0.26 * slow) {
-            deskShown = true
-        } completion: {
-            deskOpaque = true
-            uncover()
-        }
+        uncover()
     }
 
     /// The sheet that flew in fades from over the real one, once it has landed and the real one
@@ -231,9 +253,17 @@ struct RootView: View {
     private func uncover() {
         guard landed, laid, deskOpaque else { return }
         landed = false
-        // Its thumbnail is back in the gallery, now that the desk hides it.
-        frames.flying = nil
-        stage.fade(duration: 0.18) { hero = nil }
+        sheetRevealed = true
+        let expectedID = hero?.id
+        // Give PaperCanvasView one display cycle at opacity 1 under the opaque hero image so its
+        // Metal drawable is on screen before the hero image begins fading out.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+            guard hero?.id == expectedID else { return }
+            frames.flying = nil
+            stage.fade(duration: 0.16) {
+                if hero?.id == expectedID { hero = nil }
+            }
+        }
     }
 
     private func dismiss(_ id: UUID) {
@@ -250,15 +280,15 @@ struct RootView: View {
         hero = work
         frames.flying = id
         stage.show(store.thumbnail(for: work), tint: UIColor(work.paper.tint.color), at: sheetRect(work), corner: 0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
-            withAnimation(.easeOut(duration: 0.16)) { deskShown = false }
-            stage.fly(to: thumbRect(work), corner: 6, duration: 0.5, bounce: 0.1) {
-                open = nil
-                hero = nil
-                stage.hide()
-                frames.flying = nil
-                askForReview()
-            }
+        sheetRevealed = false
+        CATransaction.flush()
+        withAnimation(.easeOut(duration: 0.2)) { deskShown = false }
+        stage.fly(to: thumbRect(work), corner: 6, duration: 0.46, bounce: 0.1) {
+            open = nil
+            hero = nil
+            stage.hide()
+            frames.flying = nil
+            askForReview()
         }
     }
 
@@ -418,4 +448,38 @@ private struct HeroLayer: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {}
+}
+
+/// Warms Metal shaders, 3D seal assets, decoded brush images and vessel textures on a background
+/// priority after the gallery is on screen so opening the first work does not stall on cold setup.
+enum DeskWarmup {
+    private static var started = false
+
+    @MainActor
+    static func start(shouldPoolVessels: @escaping @MainActor () -> Bool = { true }) {
+        guard !started else { return }
+        started = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard UIApplication.shared.applicationState == .active else {
+                started = false
+                return
+            }
+            await Task.detached(priority: .utility) {
+                SurfacePicture.prewarm()
+                PaperRenderer.prewarm()
+                InkstoneView.prewarmPipelines()
+                SnowLayer.prewarm()
+                SealArt.prewarm()
+                for kind in BrushKind.presets {
+                    _ = UIImage(named: "Brush-\(kind.id)")?.preparingForDisplay()
+                    _ = UIImage(named: "Brush-\(kind.id)-ink")?.preparingForDisplay()
+                }
+                _ = UIImage(named: "Eraser")?.preparingForDisplay()
+            }.value
+            if UIApplication.shared.applicationState == .active, shouldPoolVessels() {
+                InkstonePool.prewarm()
+            }
+        }
+    }
 }

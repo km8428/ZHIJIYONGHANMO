@@ -204,6 +204,7 @@ final class DeskMotion {
     private var primed = false
     private var quietUntil: CFTimeInterval = 0
     private var fake: Timer?
+    private var startWork: DispatchWorkItem?
 
     func attach(_ vessel: InkstoneView) {
         vessels.add(vessel)
@@ -218,20 +219,32 @@ final class DeskMotion {
             }
             return
         }
-        guard !manager.isDeviceMotionActive, manager.isDeviceMotionAvailable,
+        guard !manager.isDeviceMotionActive, startWork == nil, manager.isDeviceMotionAvailable,
               !UIAccessibility.isReduceMotionEnabled else { return }
-        primed = false
-        manager.deviceMotionUpdateInterval = 1.0 / 30.0
-        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let motion else { return }
-            self?.feed(SIMD2(Float(motion.gravity.x - motion.userAcceleration.x),
-                             Float(motion.gravity.y - motion.userAcceleration.y)))
+        // Starting CoreMotion talks synchronously to the sensor daemon; defer past the desk's
+        // entrance animation so the transition frames stay smooth.
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.startWork = nil
+            guard self.vessels.count > 0, !self.manager.isDeviceMotionActive,
+                  !UIAccessibility.isReduceMotionEnabled else { return }
+            self.primed = false
+            self.manager.deviceMotionUpdateInterval = 1.0 / 30.0
+            self.manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+                guard let motion else { return }
+                self?.feed(SIMD2(Float(motion.gravity.x - motion.userAcceleration.x),
+                                 Float(motion.gravity.y - motion.userAcceleration.y)))
+            }
         }
+        startWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
     }
 
     func detach(_ vessel: InkstoneView) {
         vessels.remove(vessel)
         if vessels.count == 0 {
+            startWork?.cancel()
+            startWork = nil
             manager.stopDeviceMotionUpdates()
             fake?.invalidate()
             fake = nil
@@ -286,7 +299,13 @@ struct InkstoneCanvas: UIViewRepresentable {
         Coordinator(ink: ink, brushID: brushKind.id, water: water, epoch: epoch)
     }
 
-    func makeUIView(context: Context) -> InkstoneView { InkstoneView(brush: brush, water: water, dish: dish) }
+    func makeUIView(context: Context) -> InkstoneView {
+        InkstonePool.acquire(brush: brush, water: water, dish: dish)
+    }
+
+    static func dismantleUIView(_ view: InkstoneView, coordinator: Coordinator) {
+        InkstonePool.release(view)
+    }
 
     func updateUIView(_ view: InkstoneView, context: Context) {
         let c = context.coordinator
@@ -306,9 +325,73 @@ struct InkstoneCanvas: UIViewRepresentable {
     }
 }
 
+/// Keeps one inkstone and one water bowl ready between desk sessions so reopening a work reuses
+/// their 26 simulation textures, baked stone base and Metal layers instead of reallocating them.
+@MainActor
+enum InkstonePool {
+    private static var inkstone: InkstoneView?
+    private static var waterBowl: InkstoneView?
+    private static var watchingMemory = false
+
+    private static func watchMemoryIfNeeded() {
+        guard !watchingMemory else { return }
+        watchingMemory = true
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                inkstone = nil
+                waterBowl = nil
+            }
+        }
+    }
+
+    static func prewarm() {
+        watchMemoryIfNeeded()
+        if inkstone == nil {
+            let v = InkstoneView(brush: BrushState(), water: false)
+            v.isPaused = true
+            inkstone = v
+        }
+        if waterBowl == nil {
+            let v = InkstoneView(brush: BrushState(), water: true)
+            v.isPaused = true
+            waterBowl = v
+        }
+    }
+
+    static func acquire(brush: BrushState, water: Bool, dish: Dish) -> InkstoneView {
+        watchMemoryIfNeeded()
+        if water, let view = waterBowl {
+            waterBowl = nil
+            view.rebind(brush: brush)
+            view.dish = dish
+            return view
+        }
+        if !water, let view = inkstone {
+            inkstone = nil
+            view.rebind(brush: brush)
+            view.dish = dish
+            return view
+        }
+        return InkstoneView(brush: brush, water: water, dish: dish)
+    }
+
+    static func release(_ view: InkstoneView) {
+        view.parkForPool()
+        if view.isWaterVessel {
+            if waterBowl == nil { waterBowl = view }
+        } else {
+            if inkstone == nil { inkstone = view }
+        }
+    }
+}
+
 /// The inkstone: dip the brush in the pool (蘸墨), stir it, and draw it over the wall to
 /// press out the excess (逼墨).
 final class InkstoneView: MTKView, MTKViewDelegate {
+    nonisolated static func prewarmPipelines() {
+        _ = InkstoneShared.shared
+    }
+
     private static let grid = 192
     private static let poolActive = 144
     private static let filmGrid = 640
@@ -335,8 +418,9 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     private static let diameterCM: Float = 15
 
     private let gpu = InkstoneShared.shared
-    private let brush: BrushState
+    private var brush: BrushState
     private let water: Bool
+    fileprivate var isWaterVessel: Bool { water }
     private var vel: [MTLTexture] = [], prs: [MTLTexture] = [], dye: [MTLTexture] = [], wave: [MTLTexture] = []
     private var surf: [MTLTexture] = []
     private var dvg: MTLTexture?
@@ -452,6 +536,43 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     /// Clears stirred ink/ripples when the water bowl is refilled with fresh water.
     func resetLiquid() {
         var targets = vel + prs + dye + wave + surf
+        if let dvg { targets.append(dvg) }
+        clearTextures(targets)
+        flowUntil = 0
+        dyeUntil = 0
+        poolDye = 0
+        rippleUntil = 0
+        simAccum = 0
+        surfInterpolates = false
+        dyeInterpolates = false
+        prevPoolTip = nil
+        velocity = .zero
+        impulse = 0
+        slosh = .zero
+        sloshSpeed = .zero
+        requestRedraw()
+    }
+
+    fileprivate func parkForPool() {
+        activeTouch = nil
+        if touching { touching = false }
+        hovering = false
+        tuftVisible = false
+        isPaused = true
+    }
+
+    fileprivate func rebind(brush: BrushState) {
+        self.brush = brush
+        activeTouch = nil
+        if touching { touching = false }
+        hovering = false
+        tuftVisible = false
+        press = 0
+        filmLevel = 0
+        drawnTip = nil
+        wallStained = false
+        filmUntil = 0
+        var targets = vel + prs + dye + wave + surf + film
         if let dvg { targets.append(dvg) }
         clearTextures(targets)
         flowUntil = 0

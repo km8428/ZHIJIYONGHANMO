@@ -1,9 +1,9 @@
 import Metal
 import SwiftUI
 
-/// The desk top and the felt as still pictures, for systems without SwiftUI shader effects
-/// (before iOS 17): the same functions in Surfaces.metal, run once into a texture instead of
-/// live behind the view. A picture is drawn again only when its size or material changes.
+/// The desk top and the felt as cached still pictures: the functions in Surfaces.metal have no
+/// time parameter, so rendering them once into a cached texture avoids running multi-octave fBM
+/// shaders across the full screen at 120Hz in the system compositor on every frame.
 enum SurfacePicture {
     private struct Uniforms {
         var size: SIMD2<Float>
@@ -17,6 +17,7 @@ enum SurfacePicture {
     private static let device = MTLCreateSystemDefaultDevice()
     private static let queue = device?.makeCommandQueue()
     private static let library = device?.makeDefaultLibrary()
+    private static let lock = NSLock()
     /// A pipeline that could not be made is remembered as such, not tried again at every redraw.
     private static var pipelines: [String: MTLRenderPipelineState?] = [:]
     private static let cache: NSCache<NSString, UIImage> = {
@@ -26,9 +27,25 @@ enum SurfacePicture {
         return cache
     }()
 
+    static func prewarm() {
+        for name in ["deskSurfaceFragment", "feltWoolFragment", "goldInkSwatchFragment"] {
+            _ = pipeline(name)
+        }
+    }
+
     static func desk(_ m: DeskMaterial, size: CGSize, scale: CGFloat) -> UIImage? {
         picture("deskSurfaceFragment", size: size, scale: scale, kind: m.kind, dark: m.dark, light: m.light,
                 p: SIMD4(m.plank, m.rings, m.sheen, m.knots))
+    }
+
+    /// The desk top if it has been drawn already; draws nothing.
+    static func keptDesk(_ m: DeskMaterial, size: CGSize, scale: CGFloat) -> UIImage? {
+        cache.object(forKey: key("deskSurfaceFragment", Int((size.width * scale).rounded()), Int((size.height * scale).rounded()),
+                                 kind: m.kind, dark: m.dark, light: m.light, p: SIMD4(m.plank, m.rings, m.sheen, m.knots)))
+    }
+
+    private static func key(_ fragment: String, _ w: Int, _ h: Int, kind: Float, dark: RGB, light: RGB, p: SIMD4<Float>) -> NSString {
+        "\(fragment) \(w)x\(h) \(kind) \(dark) \(light) \(p)" as NSString
     }
 
     static func felt(_ color: RGB, size: CGSize, scale: CGFloat) -> UIImage? {
@@ -42,7 +59,7 @@ enum SurfacePicture {
     private static func picture(_ fragment: String, size: CGSize, scale: CGFloat, kind: Float, dark: RGB, light: RGB, p: SIMD4<Float>) -> UIImage? {
         let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
         guard w > 0, h > 0, w <= 8192, h <= 8192 else { return nil }
-        let key = "\(fragment) \(w)x\(h) \(kind) \(dark) \(light) \(p)" as NSString
+        let key = Self.key(fragment, w, h, kind: kind, dark: dark, light: light, p: p)
         if let hit = cache.object(forKey: key) { return hit }
 
         guard let device, let queue, let pipeline = pipeline(fragment) else { return nil }
@@ -63,29 +80,40 @@ enum SurfacePicture {
         encoder.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()
+        // Turned away (the app is in the background), the texture holds nothing: that is not kept.
+        guard commands.status == .completed else { return nil }
 
-        var bytes = [UInt8](repeating: 0, count: w * h * 4)
-        texture.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+        let byteCount = w * h * 4
+        guard let buffer = NSMutableData(length: byteCount) else { return nil }
+        texture.getBytes(buffer.mutableBytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        guard let provider = CGDataProvider(data: buffer as CFData),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let image = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space,
                                   bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         else { return nil }
         let picture = UIImage(cgImage: image, scale: scale, orientation: .up)
-        cache.setObject(picture, forKey: key, cost: bytes.count)
+        cache.setObject(picture, forKey: key, cost: byteCount)
         return picture
     }
 
     private static func pipeline(_ fragment: String) -> MTLRenderPipelineState? {
-        if let made = pipelines[fragment] { return made }
+        lock.lock()
+        if let known = pipelines.index(forKey: fragment) {
+            let made = pipelines[known].value
+            lock.unlock()
+            return made
+        }
+        lock.unlock()
         guard let device, let library else { return nil }
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = library.makeFunction(name: "surfaceVertex")
         desc.fragmentFunction = library.makeFunction(name: fragment)
         desc.colorAttachments[0].pixelFormat = .bgra8Unorm
         let made = try? device.makeRenderPipelineState(descriptor: desc)
+        lock.lock()
         pipelines.updateValue(made, forKey: fragment)
+        lock.unlock()
         return made
     }
 }
