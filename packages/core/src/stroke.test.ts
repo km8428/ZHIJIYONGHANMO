@@ -29,6 +29,21 @@ describe('StrokeEngine', () => {
     expect(engine.takeStamps().contact.count).toBe(0);
   });
 
+  it('uses the ink up as fast as the brush wears, and not at all when locked', () => {
+    const left = (wear: number) => {
+      const brush = new BrushState();
+      brush.load = 0.7;
+      brush.wear = wear;
+      const engine = new StrokeEngine(brush);
+      engine.begin(sample(100, 100, 0));
+      for (let i = 1; i <= 30; i++) engine.move(sample(100 + i * 10, 100, i / 60));
+      engine.end();
+      return brush.load;
+    };
+    expect(left(0)).toBe(0.7);
+    expect(left(0.25)).toBeGreaterThan(left(1));
+  });
+
   it('leaves nothing with a dry brush', () => {
     const brush = new BrushState();
     const engine = new StrokeEngine(brush);

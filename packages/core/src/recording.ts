@@ -28,6 +28,8 @@ export interface RecordedStroke {
   pigment: number[];
   /** Gold in the ink (泥金); left out when there is none. */
   metal?: number;
+  /** How fast the ink was used up (`BrushState.wear`); left out when it is 1. */
+  wear?: number;
   paperID: string;
   evaporation: number;
   seed: number;
@@ -237,6 +239,7 @@ export class InkRecorder {
       load: brush.load,
       pigment: [...brush.pigment],
       ...(brush.metal > 0 ? { metal: brush.metal } : {}),
+      ...(brush.wear !== 1 ? { wear: brush.wear } : {}),
       paperID: paper.id,
       evaporation,
       seed,
@@ -533,6 +536,7 @@ export class InkPlayer {
       b.pigment = [stroke.pigment[0], stroke.pigment[1], stroke.pigment[2]];
     }
     b.metal = stroke.metal ?? 0;
+    b.wear = stroke.wear ?? 1;
     engine.paper = findPaper(stroke.paperID);
     sheet.evaporation = stroke.evaporation;
   }

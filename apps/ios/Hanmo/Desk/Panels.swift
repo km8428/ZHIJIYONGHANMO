@@ -4,13 +4,21 @@ import UniformTypeIdentifiers
 
 private struct PanelSection<Content: View>: View {
     let title: LocalizedStringKey
+    /// The state it is in, at the far end of the heading.
+    var note: LocalizedStringKey?
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold, design: .serif))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text(title).fontWeight(.semibold)
+                if let note {
+                    Spacer()
+                    Text(note)
+                }
+            }
+            .font(.system(size: 13, design: .serif))
+            .foregroundStyle(.secondary)
             content
         }
     }
@@ -854,6 +862,13 @@ struct InkPanel: View {
             }
             PanelSection(title: "浓淡") {
                 PanelSlider(title: nil, value: $session.ink.concentration.double, range: 0...1, low: .dropOutline, high: .inkDrop, named: "浓淡")
+            }
+            PanelSection(title: "墨水持久度", note: session.inkLocked ? "墨量已锁定" : nil) {
+                PanelSlider(title: nil, value: $session.endurance, range: 0...1, low: .lineFading, high: .lock, named: "墨水持久度")
+                    // The lock falls shut with a knock, and comes open with a lighter one.
+                    .sensoryFeedback(trigger: session.inkLocked) { _, locked in
+                        locked ? .impact(weight: .heavy, intensity: 1) : .impact(weight: .light, intensity: 0.7)
+                    }
             }
             PanelSection(title: "风干速度") {
                 PanelSlider(title: nil, value: $session.ink.drying.double, range: 0...1, low: .tortoise, high: .hare, named: "风干速度")

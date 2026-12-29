@@ -34,6 +34,8 @@ enum Icon: String, CaseIterable {
     // The two ends of a slider: thin ink and thick, a fine line and a broad one, a touch that
     // needs weight and one that answers to anything, a hand that shakes and one held steady.
     case dropOutline, dotSmall, dotLarge, touchFirm, touchLight, lineShaky, lineSteady
+    /// A line whose ink gives out.
+    case lineFading
 }
 
 // MARK: - Painter
@@ -497,6 +499,10 @@ enum IconArt {
             p.body(stroked(arc(pt(50, 50), 41, 125, 235), 7))
         case .lineShaky:
             p.body(line([pt(8, 60), pt(22, 34), pt(36, 62), pt(50, 36), pt(64, 64), pt(78, 38), pt(92, 58)], 9))
+        case .lineFading:
+            p.body(line([pt(12, 50), pt(38, 50)], 20))
+            p.body(disc(65, 50, 8.5))
+            p.body(disc(88, 50, 6))
         case .lineSteady:
             let l = CGMutablePath()
             l.move(to: pt(8, 62))

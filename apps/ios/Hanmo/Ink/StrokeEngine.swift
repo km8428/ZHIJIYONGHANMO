@@ -402,7 +402,7 @@ final class StrokeEngine {
 
     private func consume(area: Float) {
         let reservoir = 22 * maxWidth * maxWidth * Float(brush.kind.capacity)
-        brush.load = max(0, brush.load - area / reservoir)
+        brush.load = max(0, brush.load - brush.wear * area / reservoir)
     }
 
     private func seep(root r: SIMD2<Float>, tip tp: SIMD2<Float>, width w: Float, pigment: Float, water: Float) {
