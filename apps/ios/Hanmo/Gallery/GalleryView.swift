@@ -1168,7 +1168,6 @@ private struct DeskStylePage: View {
                         .environment(\.colorScheme, system)
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: group)
             // What is chosen, laid out as it will be: it stays while the page is scrolled. It lies
             // against the screen's edges, as on the desk, and runs on under the tabs, which stand
             // on it; the dishes are clear of them.

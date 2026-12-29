@@ -270,11 +270,52 @@ struct Dish: Identifiable, Hashable {
 /// A dish seen from above, empty.
 struct DishPicture: View {
     let dish: Dish
+    @Environment(\.swatch) private var isSwatch
+    @Environment(\.displayScale) private var scale
+
+    private nonisolated static let swatchSide: CGFloat = 96
+    private nonisolated(unsafe) static let swatchCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 32
+        return c
+    }()
+
+    nonisolated static func prewarmSwatches(scale: CGFloat = 3) {
+        for dish in Dish.presets {
+            _ = circularSwatch(for: dish, scale: scale)
+        }
+    }
+
+    nonisolated static func circularSwatch(for dish: Dish, scale: CGFloat) -> UIImage? {
+        let s = max(1, scale)
+        let key = "\(dish.id)@\(Int((s * 100).rounded()))" as NSString
+        if let hit = swatchCache.object(forKey: key) { return hit }
+        guard let source = UIImage(named: dish.picture) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = s
+        format.opaque = false
+        let rect = CGRect(x: 0, y: 0, width: swatchSide, height: swatchSide)
+        let rendered = UIGraphicsImageRenderer(size: rect.size, format: format).image { ctx in
+            ctx.cgContext.interpolationQuality = .high
+            ctx.cgContext.addEllipse(in: rect)
+            ctx.cgContext.clip()
+            source.draw(in: rect)
+        }
+        let prepared = rendered.preparingForDisplay() ?? rendered
+        swatchCache.setObject(prepared, forKey: key)
+        return prepared
+    }
 
     var body: some View {
-        Image(dish.picture).resizable().interpolation(.high)
-            .aspectRatio(1, contentMode: .fit)
-            .clipShape(Circle())
+        if isSwatch, let thumb = Self.circularSwatch(for: dish, scale: scale) {
+            Image(uiImage: thumb)
+                .resizable()
+                .aspectRatio(1, contentMode: .fit)
+        } else {
+            Image(dish.picture).resizable().interpolation(.high)
+                .aspectRatio(1, contentMode: .fit)
+                .clipShape(Circle())
+        }
     }
 }
 
