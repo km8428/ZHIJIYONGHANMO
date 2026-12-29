@@ -61,7 +61,7 @@ struct GalleryView: View {
         .environment(\.colorScheme, scheme)
         .fullScreenCover(isPresented: Binding(get: { replay != nil }, set: { if !$0 { replay = nil } })) {
             if let replay {
-                PlaybackView(artwork: replay.work, recording: replay.recording) { self.replay = nil }
+                PlaybackView(artwork: replay.work, recording: replay.recording) { TrayThings(session: DeskSession(), paper: replay.work.paper) }
             }
         }
         .sheet(isPresented: $creating, onDismiss: {

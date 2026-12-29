@@ -167,7 +167,7 @@ struct DeskView: View {
         // 特效：光影 falls on everything on the desk, the tray and what lies in it too.
         // Under the page that shares, none of the desk is seen: its light waits, and takes no
         // frames from what goes on there.
-        .overlay { DeskLight(paused: sharing) }
+        .overlay { DeskLight(paused: sharing || replay != nil) }
         .overlay { if resetting { resetCover } }
         .overlay(alignment: .top) {
             coupletSwitcher
@@ -226,7 +226,7 @@ struct DeskView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { replay != nil }, set: { if !$0 { replay = nil } })) {
             if let replay {
-                PlaybackView(artwork: artwork, recording: replay) { self.replay = nil }
+                PlaybackView(artwork: artwork, recording: replay, things: { TrayThings(session: session, paper: artwork.paper) })
             }
         }
         .fullScreenCover(isPresented: $sharing) { sharePage }
