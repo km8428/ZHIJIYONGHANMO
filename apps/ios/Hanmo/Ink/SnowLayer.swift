@@ -116,35 +116,71 @@ final class SnowLayer {
     private var sensing = false
     private var lastSense: CFTimeInterval = 0
 
+    private final class SnowPipelines {
+        private static let lock = NSLock()
+        private static var cache: [ObjectIdentifier: SnowPipelines] = [:]
+
+        let capPSO: MTLRenderPipelineState
+        let speckPSO: MTLRenderPipelineState
+        let sampler: MTLSamplerState
+
+        static func shared(for device: MTLDevice) -> SnowPipelines? {
+            let key = ObjectIdentifier(device)
+            lock.lock()
+            if let hit = cache[key] {
+                lock.unlock()
+                return hit
+            }
+            lock.unlock()
+            guard let made = SnowPipelines(device: device) else { return nil }
+            lock.lock()
+            cache[key] = made
+            lock.unlock()
+            return made
+        }
+
+        private init?(device: MTLDevice) {
+            guard let library = device.makeDefaultLibrary() else { return nil }
+            func pipeline(_ vertex: String, _ fragment: String) -> MTLRenderPipelineState? {
+                let d = MTLRenderPipelineDescriptor()
+                d.vertexFunction = library.makeFunction(name: vertex)
+                d.fragmentFunction = library.makeFunction(name: fragment)
+                let a = d.colorAttachments[0]!
+                a.pixelFormat = .bgra8Unorm
+                // Premultiplied, like the picture under it.
+                a.isBlendingEnabled = true
+                a.sourceRGBBlendFactor = .one
+                a.sourceAlphaBlendFactor = .one
+                a.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                return try? device.makeRenderPipelineState(descriptor: d)
+            }
+            let sd = MTLSamplerDescriptor()
+            sd.minFilter = .linear
+            sd.magFilter = .linear
+            sd.sAddressMode = .clampToEdge
+            sd.tAddressMode = .clampToEdge
+            guard let cap = pipeline("snow_fs_vert", "snow_cap_frag"),
+                  let speck = pipeline("snow_speck_vert", "snow_speck_frag"),
+                  let sampler = device.makeSamplerState(descriptor: sd) else { return nil }
+            capPSO = cap
+            speckPSO = speck
+            self.sampler = sampler
+        }
+    }
+
+    static func prewarm() {
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        _ = SnowPipelines.shared(for: device)
+    }
+
     init?(device: MTLDevice, size: Double) {
-        guard let library = device.makeDefaultLibrary() else { return nil }
+        guard let pipes = SnowPipelines.shared(for: device) else { return nil }
         self.device = device
         self.size = size
-        func pipeline(_ vertex: String, _ fragment: String) -> MTLRenderPipelineState? {
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vertex)
-            d.fragmentFunction = library.makeFunction(name: fragment)
-            let a = d.colorAttachments[0]!
-            a.pixelFormat = .bgra8Unorm
-            // Premultiplied, like the picture under it.
-            a.isBlendingEnabled = true
-            a.sourceRGBBlendFactor = .one
-            a.sourceAlphaBlendFactor = .one
-            a.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            return try? device.makeRenderPipelineState(descriptor: d)
-        }
-        let sd = MTLSamplerDescriptor()
-        sd.minFilter = .linear
-        sd.magFilter = .linear
-        sd.sAddressMode = .clampToEdge
-        sd.tAddressMode = .clampToEdge
-        guard let cap = pipeline("snow_fs_vert", "snow_cap_frag"),
-              let speck = pipeline("snow_speck_vert", "snow_speck_frag"),
-              let sampler = device.makeSamplerState(descriptor: sd) else { return nil }
-        capPSO = cap
-        speckPSO = speck
-        self.sampler = sampler
+        capPSO = pipes.capPSO
+        speckPSO = pipes.speckPSO
+        sampler = pipes.sampler
         for _ in 0..<3 {
             guard let buffer = device.makeBuffer(length: Self.maxSpecks * MemoryLayout<Speck>.stride, options: .storageModeShared) else { return nil }
             speckBuffers.append(buffer)

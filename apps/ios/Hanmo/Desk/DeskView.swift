@@ -8,6 +8,8 @@ struct DeskView: View {
     @State var artwork: Artwork
     /// The desk has faded in and is all there, and not yet on its way out.
     var shown = true
+    /// Whether the live sheet itself is uncovered (hidden while the hero sheet is in flight).
+    var sheetShown = true
     /// Where the canvas sits on screen, for the zoom out of and back into the gallery.
     /// Also the width over the height of the sheet now on the desk: the dock stands where that
     /// leaves the sheet most room, so where the canvas is goes with the sheet's shape.
@@ -191,6 +193,7 @@ struct DeskView: View {
         }
         .onChanged(of: rubber) { canvas.setRubber($0) }
         .onChanged(of: shown) { canvas.setDeskUp($0) }
+        .onChanged(of: sheetShown) { if $0 { canvas.redraw() } }
         .onChanged(of: sealing) { on in
             if on { sealHand.takeUp() }
             canvas.setSeal(on ? sealHand : nil)
@@ -663,7 +666,7 @@ struct DeskView: View {
     private var sheet: some View {
         let insets = sheetInsets
         return PaperCanvas(controller: canvas, brush: session.brushState, insets: insets)
-            .opacity(sheetHidden ? 0 : 1)
+            .opacity(sheetShown && !sheetHidden ? 1 : 0)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 canvasFrame = $0
                 onCanvasFrame(restFrame, sheetAspect)
@@ -970,15 +973,17 @@ struct DeskView: View {
         dock.leading = dockFrame.width > 1 ? dockFrame.minX + margin : nil
         dock.onSealFrame = { canvas.setSealRest($0) }
         dock.sealSolid = SealArt.solid
-        dock.sealChoices = AnyView(SealPanel(hand: sealHand, onPick: { panel = nil }, onMake: {
-            wantsSealMaker = true
-            panel = nil
-        }).panelBackground().onDisappear {
-            // Only once the panel has gone: a sheet does not come up over one that is leaving.
-            guard wantsSealMaker else { return }
-            wantsSealMaker = false
-            makingSeal = true
-        })
+        dock.sealChoices = {
+            AnyView(SealPanel(hand: sealHand, onPick: { panel = nil }, onMake: {
+                wantsSealMaker = true
+                panel = nil
+            }).panelBackground().onDisappear {
+                // Only once the panel has gone: a sheet does not come up over one that is leaving.
+                guard wantsSealMaker else { return }
+                wantsSealMaker = false
+                makingSeal = true
+            })
+        }
         return dock
         .popover(isPresented: panelBinding(.brush), arrowEdge: .trailing) { BrushPanel(session: session).panelBackground() }
         // On a view of its own: two popovers on one view do not both present.
@@ -1198,21 +1203,78 @@ struct DeskView: View {
 
     // MARK: Loading & saving
 
-    /// The work the desk opens with. Its ink is read off the main thread, so the sheet flying in
-    /// from the gallery is not held up; until it is down, nothing on the desk is touched or saved.
+    /// The work the desk opens with. Disk decompression, recording scaling, decoration painting
+    /// and Metal texture setup all run concurrently off the main thread so the desk scene can fade
+    /// in smoothly right as the sheet takes flight.
     private func lay() async {
         let active = NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification)
-        let sheet = await store.loadSheet(for: artwork)
-        // Left for the background meanwhile: the system turns away what is sent to the GPU from
-        // there, and the sheet would be called laid with its paper or its ink missing. What was
-        // read is kept, and goes on the sheet when the app is back.
+        let work = artwork
+        let source = store.sheetSource(for: work)
+        let paper = work.paper
+        let guide = work.guide
+        let decor = work.printedDecor
+        let diamond = work.couplet?.spec.single == true
+        let copybook = work.copybook
+        let evaporation = session.ink.evaporation
+        let screenPxPerCM = 132.0 * Double(UIScreen.main.nativeScale) / 2.54
+        let sim = simulationSize(widthCM: work.widthCM, heightCM: work.heightCM)
+
+        let payloads = await Task.detached(priority: .userInitiated) { () -> (ink: Data?, fine: Data?, recording: InkRecording?, copybookImage: UIImage?) in
+            async let copyImg: UIImage? = source.hasCopybook ? ArtworkStore.readCopybook(source.copybookURL) : nil
+            if let pending = source.pending {
+                let scaled = pending.ink != nil ? pending.recording?.scaled(width: sim.width, height: sim.height) : nil
+                return await (pending.ink, pending.fine, scaled, copyImg)
+            }
+            async let ink = ArtworkStore.readInk(source.inkURL, bytes: source.inkBytes)
+            async let fine = ArtworkStore.readFine(source.fineURL)
+            async let rec = ArtworkStore.readRecording(source.strokesURL)?.scaled(width: sim.width, height: sim.height)
+            return await (ink, fine, rec, copyImg)
+        }.value
+
+        guard !Task.isCancelled else { return }
         if UIApplication.shared.applicationState == .background {
             for await _ in active { break }
         }
         guard !Task.isCancelled else { return }
-        open(sheet)
+
+        if let device = canvas.view?.device ?? MTLCreateSystemDefaultDevice(),
+           let built = await Task.detached(priority: .userInitiated, operation: {
+               await PaperRenderer.prepare(
+                   device: device, paper: paper, guide: guide, evaporation: evaporation,
+                   widthCM: work.widthCM, heightCM: work.heightCM, screenPxPerCM: screenPxPerCM,
+                   ink: payloads.ink, fine: payloads.fine, decor: decor, diamond: diamond,
+                   copybook: copybook, copybookImage: payloads.copybookImage
+               )
+           }).value {
+            guard !Task.isCancelled else { return }
+            if UIApplication.shared.applicationState != .background {
+                adoptPrepared(built.renderer, pxPerCM: built.pxPerCM, recording: payloads.recording, blank: payloads.ink == nil)
+                laid = true
+                onLaid()
+                return
+            }
+        }
+
+        // Fallback if the app entered the background mid-GPU setup: wait for foreground and lay synchronously.
+        if UIApplication.shared.applicationState == .background {
+            for await _ in active { break }
+        }
+        guard !Task.isCancelled else { return }
+        open((payloads.ink, payloads.fine, payloads.recording))
         laid = true
         onLaid()
+    }
+
+    private func adoptPrepared(_ renderer: PaperRenderer, pxPerCM: Float, recording: InkRecording?, blank: Bool) {
+        canvas.adopt(renderer: renderer, pxPerCM: pxPerCM, recording: recording, blank: blank,
+                     snow: snow, settled: artwork.snow?.fill ?? 0)
+        canvas.onCopybook = { artwork.copybook = $0 }
+        canvas.onStrokeEnd = { markDirty() }
+        canvas.onDry = { showDry() }
+        if ProcessInfo.processInfo.arguments.contains("-demo") { canvas.view?.runDemo() }
+        #if DEBUG
+        showForScreenshot()
+        #endif
     }
 
     /// Puts `artwork` on the desk, with its ink as given or else read here and now.

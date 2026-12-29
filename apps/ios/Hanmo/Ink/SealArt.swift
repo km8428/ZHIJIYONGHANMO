@@ -4,13 +4,22 @@ import UIKit
 /// 印章: pictures of the seal and its paste as things, rendered ahead of time by
 /// design/seal/make_art.py and kept in the app's Seals folder.
 enum SealArt {
+    private static let lock = NSLock()
     private static var kept: [String: UIImage] = [:]
 
     static func picture(_ name: String) -> UIImage? {
-        if let image = kept[name] { return image }
+        lock.lock()
+        if let image = kept[name] {
+            lock.unlock()
+            return image
+        }
+        lock.unlock()
         guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Seals"),
-              let image = UIImage(contentsOfFile: url.path) else { return nil }
+              let raw = UIImage(contentsOfFile: url.path) else { return nil }
+        let image = raw.preparingForDisplay() ?? raw
+        lock.lock()
         kept[name] = image
+        lock.unlock()
         return image
     }
 
@@ -39,22 +48,36 @@ enum SealArt {
     }
 
     static func face(of seal: Seal) -> Face? {
-        if let kept = faces[seal.id] { return kept }
+        lock.lock()
+        if let kept = faces[seal.id] {
+            lock.unlock()
+            return kept
+        }
+        lock.unlock()
         // Only the seals the app comes with have a picture of their own.
         if !seal.made, let own = face(named: seal.id) {
+            lock.lock()
             faces[seal.id] = own
+            lock.unlock()
             return own
         }
         guard let url = seal.faceURL, let print = UIImage(contentsOfFile: url.path) else { return nil }
         let name = print.size.width < print.size.height * 0.75 ? "blank-tall" : "blank"
         guard var bare = face(named: name) else { return nil }
         bare.plain = true
+        lock.lock()
         faces[seal.id] = bare
+        lock.unlock()
         return bare
     }
 
     private static func face(named name: String) -> Face? {
-        if let kept = faces["#" + name] { return kept }
+        lock.lock()
+        if let kept = faces["#" + name] {
+            lock.unlock()
+            return kept
+        }
+        lock.unlock()
         struct Place: Decodable {
             let corners: [[Double]]
             let on: [Double]
@@ -66,7 +89,9 @@ enum SealArt {
         let face = Face(bare: bare, pasted: pasted,
                         pastedFrame: CGRect(x: place.on[0], y: place.on[1], width: place.on[2], height: place.on[3]),
                         corners: place.corners.map { CGPoint(x: $0[0], y: $0[1]) })
+        lock.lock()
         faces["#" + name] = face
+        lock.unlock()
         return face
     }
     private static var faces: [String: Face] = [:]
@@ -99,10 +124,22 @@ extension SealArt {
 }
 
 extension SealArt {
-    /// The stone as a shape to turn: three corners to a triangle, a picture wrapped round it
-    /// with the light already in it.
-    static func model(aspect: Double) -> SCNGeometry? {
-        let name = aspect < 0.75 ? "stone-model-tall" : "stone-model"
+    private struct ModelTemplate {
+        let places: SCNGeometrySource
+        let wrap: SCNGeometrySource
+        let element: SCNGeometryElement
+        let skin: UIImage
+    }
+
+    private static var templates: [String: ModelTemplate] = [:]
+
+    private static func template(named name: String) -> ModelTemplate? {
+        lock.lock()
+        if let kept = templates[name] {
+            lock.unlock()
+            return kept
+        }
+        lock.unlock()
         let step = 5 * MemoryLayout<Float32>.size
         guard let url = Bundle.main.url(forResource: name, withExtension: "bin", subdirectory: "Seals"),
               let data = try? Data(contentsOf: url), data.count >= 4 else { return nil }
@@ -113,11 +150,38 @@ extension SealArt {
                                        componentsPerVector: 3, bytesPerComponent: 4, dataOffset: 0, dataStride: step)
         let wrap = SCNGeometrySource(data: body, semantic: .texcoord, vectorCount: count, usesFloatComponents: true,
                                      componentsPerVector: 2, bytesPerComponent: 4, dataOffset: 12, dataStride: step)
-        let shape = SCNGeometry(sources: [places, wrap],
-                                elements: [SCNGeometryElement(indices: (0..<UInt32(count)).map { $0 }, primitiveType: .triangles)])
+        var indexData = Data(count: count * MemoryLayout<UInt32>.size)
+        indexData.withUnsafeMutableBytes { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt32.self) else { return }
+            for i in 0..<count { ptr[i] = UInt32(i) }
+        }
+        let element = SCNGeometryElement(data: indexData, primitiveType: .triangles, primitiveCount: count / 3,
+                                         bytesPerIndex: MemoryLayout<UInt32>.size)
+        let built = ModelTemplate(places: places, wrap: wrap, element: element, skin: skin)
+        lock.lock()
+        templates[name] = built
+        lock.unlock()
+        return built
+    }
+
+    static func prewarm() {
+        _ = side
+        _ = sideShade
+        _ = template(named: "stone-model")
+        if Bundle.main.url(forResource: "stone-model-tall", withExtension: "bin", subdirectory: "Seals") != nil {
+            _ = template(named: "stone-model-tall")
+        }
+    }
+
+    /// The stone as a shape to turn: three corners to a triangle, a picture wrapped round it
+    /// with the light already in it.
+    static func model(aspect: Double) -> SCNGeometry? {
+        let name = aspect < 0.75 ? "stone-model-tall" : "stone-model"
+        guard let t = template(named: name) else { return nil }
+        let shape = SCNGeometry(sources: [t.places, t.wrap], elements: [t.element])
         let stuff = SCNMaterial()
         stuff.lightingModel = .constant
-        stuff.diffuse.contents = skin
+        stuff.diffuse.contents = t.skin
         stuff.diffuse.mipFilter = .linear
         // Drawn only inside a box of the screen, in its pixels: see `SealStoneView.cut`.
         stuff.shaderModifiers = [.fragment: """

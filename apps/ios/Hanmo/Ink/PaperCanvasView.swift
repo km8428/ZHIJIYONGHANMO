@@ -73,6 +73,11 @@ final class CanvasController: ObservableObject {
     func layOut(widthCM: Double, heightCM: Double, ink: Data?, fine: Data? = nil, recording: InkRecording? = nil) {
         view?.layOut(widthCM: widthCM, heightCM: heightCM, ink: ink, fine: fine, recording: recording)
     }
+    func adopt(renderer: PaperRenderer, pxPerCM: Float, recording: InkRecording?, blank: Bool,
+               snow: Double?, settled: Double) {
+        view?.adopt(renderer: renderer, pxPerCM: pxPerCM, recording: recording, blank: blank,
+                    snowSize: snow, snowSettled: settled)
+    }
 
     /// Settled ink layers, how they were written, and a thumbnail, for saving.
     func export() -> (ink: Data, fine: Data?, recording: InkRecording?, width: Int, height: Int, thumbnail: UIImage?)? {
@@ -152,6 +157,43 @@ struct PaperCanvas: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PaperCanvasView, context: Context) { view.restInsets = insets }
+}
+
+/// Reuses the single 3D seal scene (`SCNView`) between desk sessions so opening a work does not
+/// spin up a fresh full-window 4× MSAA SceneKit renderer every time.
+@MainActor
+private enum SharedSealStone {
+    private static var cached: (model: SealStoneView, shade: UIImageView)?
+    private static var watchingMemory = false
+
+    static func acquire() -> (model: SealStoneView, shade: UIImageView) {
+        if !watchingMemory {
+            watchingMemory = true
+            NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { cached = nil }
+            }
+        }
+        if let kept = cached {
+            cached = nil
+            kept.model.isHidden = true
+            kept.shade.isHidden = true
+            return kept
+        }
+        let model = SealStoneView()
+        model.isHidden = true
+        let shade = UIImageView(image: SealArt.sideShade)
+        shade.isHidden = true
+        shade.isUserInteractionEnabled = false
+        return (model, shade)
+    }
+
+    static func release(model: SealStoneView, shade: UIImageView) {
+        model.removeFromSuperview()
+        shade.removeFromSuperview()
+        model.isHidden = true
+        shade.isHidden = true
+        if cached == nil { cached = (model, shade) }
+    }
 }
 
 final class PaperCanvasView: MTKView, MTKViewDelegate {
@@ -296,6 +338,8 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         framebufferOnly = false
         preferredFramesPerSecond = 120
         isMultipleTouchEnabled = true
+        // Stay asleep while the desk mounts and the sheet is being prepared in the background.
+        isPaused = true
 
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
@@ -389,6 +433,35 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         if sealHand != nil { setSeal(sealHand) }
         syncController()
         wake()
+    }
+
+    /// Takes a `PaperRenderer` that was already allocated and populated off the main thread.
+    func adopt(renderer newRenderer: PaperRenderer, pxPerCM: Float, recording: InkRecording?, blank: Bool,
+               snowSize: Double?, snowSettled: Double) {
+        renderer = newRenderer
+        engine.paper = newRenderer.paper
+        engine.pxPerCM = pxPerCM
+        recorder.reset(width: newRenderer.width, height: newRenderer.height, continuing: recording, blank: blank)
+        if let snowSize {
+            if let snow {
+                snow.on = true
+                snow.size = snowSize
+                snow.layOut(width: newRenderer.width, height: newRenderer.height, settled: Float(snowSettled))
+            } else if let layer = SnowLayer(device: newRenderer.device, size: snowSize) {
+                layer.layOut(width: newRenderer.width, height: newRenderer.height, settled: Float(snowSettled))
+                snow = layer
+            }
+        } else {
+            snow = nil
+        }
+        zoomBack = nil
+        zoom = 1
+        pan = .zero
+        sealAt = nil
+        if sealHand != nil { setSeal(sealHand) }
+        controller?.placingCopybook = isPlacing
+        syncController()
+        wake(full: true)
     }
 
     func setPaper(_ paper: PaperKind) {
@@ -691,21 +764,17 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
     /// Makes the stone that lies among the brushes, once, and gives it the shape now in use.
     private func readyStone() {
         if sealModel == nil {
-            let model = SealStoneView()
-            model.isHidden = true
-            let shade = UIImageView(image: SealArt.sideShade)
-            shade.isHidden = true
-            shade.isUserInteractionEnabled = false
+            let rig = SharedSealStone.acquire()
             if let window {
                 window.addSubview(sealHolder)
             }
-            sealModel = model
-            sealShade = shade
+            sealModel = rig.model
+            sealShade = rig.shade
             sealHolder.isUserInteractionEnabled = false
             sealShadeHold.clipsToBounds = true
-            sealShadeHold.addSubview(shade)
+            sealShadeHold.addSubview(rig.shade)
             sealHolder.addSubview(sealShadeHold)
-            sealHolder.addSubview(model)
+            sealHolder.addSubview(rig.model)
         }
         sealSolid = sealModel?.take(aspect: sealShape) ?? false
     }
@@ -864,6 +933,11 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             flyStone(dt: 0)
         } else {
             sealHolder.removeFromSuperview()
+            if let shade = sealShade {
+                sealModel = nil
+                sealShade = nil
+                SharedSealStone.release(model: model, shade: shade)
+            }
         }
     }
 
@@ -1439,6 +1513,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
     /// not just where the ink is moving.
     private func wake(full: Bool = true) {
         if full { needsFull = true }
+        guard let renderer, renderer.width > 0 else { return }
         // Whatever woke the view wants an answer at once, not at the drying rate.
         if preferredFramesPerSecond != 120 { preferredFramesPerSecond = 120 }
         lastActivity = CACurrentMediaTime()

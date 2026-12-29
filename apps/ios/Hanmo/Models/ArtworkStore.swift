@@ -785,6 +785,29 @@ final class ArtworkStore: ObservableObject {
         return Self.readRecording(strokesURL(work.id))
     }
 
+    struct SheetSource: Sendable {
+        var pending: (ink: Data?, fine: Data?, recording: InkRecording?)?
+        var inkURL: URL
+        var fineURL: URL
+        var strokesURL: URL
+        var copybookURL: URL
+        var inkBytes: Int
+        var hasCopybook: Bool
+    }
+
+    /// Captures where a work's companion payloads live so a detached task can read, decompress
+    /// and upload them concurrently across cores without hopping back to the main actor.
+    func sheetSource(for work: Artwork) -> SheetSource {
+        let pending: (ink: Data?, fine: Data?, recording: InkRecording?)? = if pendingInk[work.id] != nil {
+            (loadInk(for: work), loadFine(for: work), loadRecording(for: work))
+        } else {
+            nil
+        }
+        return SheetSource(pending: pending, inkURL: inkURL(work.id), fineURL: fineURL(work.id),
+                           strokesURL: strokesURL(work.id), copybookURL: copybookURL(work.id),
+                           inkBytes: work.inkWidth * work.inkHeight * 8, hasCopybook: work.copybook != nil)
+    }
+
     /// All that goes on the desk with a work: its ink, the detail layer and how it was written.
     /// Read and unpacked off the main thread, a hundred megabytes of it for a big sheet, so
     /// that the sheet on its way from the gallery to the desk does not stand still meanwhile.
@@ -796,25 +819,34 @@ final class ArtworkStore: ObservableObject {
         let ink = inkURL(work.id), fine = fineURL(work.id), strokes = strokesURL(work.id)
         let bytes = work.inkWidth * work.inkHeight * 8
         return await Task.detached(priority: .userInitiated) {
-            (Self.readInk(ink, bytes: bytes), Self.readFine(fine), Self.readRecording(strokes))
+            async let i = Self.readInk(ink, bytes: bytes)
+            async let f = Self.readFine(fine)
+            async let r = Self.readRecording(strokes)
+            return await (i, f, r)
         }.value
     }
 
-    private nonisolated static func readInk(_ url: URL, bytes: Int) -> Data? {
-        guard let packed = try? Data(contentsOf: url),
+    nonisolated static func readInk(_ url: URL, bytes: Int) -> Data? {
+        guard bytes > 0,
+              let packed = try? Data(contentsOf: url),
               let raw = try? (packed as NSData).decompressed(using: .lzfse) as Data,
               raw.count == bytes else { return nil }
         return raw
     }
 
-    private nonisolated static func readFine(_ url: URL) -> Data? {
+    nonisolated static func readFine(_ url: URL) -> Data? {
         guard let packed = try? Data(contentsOf: url) else { return nil }
         return try? (packed as NSData).decompressed(using: .lzfse) as Data
     }
 
-    private nonisolated static func readRecording(_ url: URL) -> InkRecording? {
+    nonisolated static func readRecording(_ url: URL) -> InkRecording? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return InkRecording.decode(data)
+    }
+
+    nonisolated static func readCopybook(_ url: URL) -> UIImage? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return UIImage(data: data)
     }
 
     /// The ink is not on disk but the recording can write it again. The sample works come with

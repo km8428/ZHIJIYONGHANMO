@@ -11,13 +11,13 @@ struct WoodSurface: View {
     var body: some View {
         let m = material ?? current
         GeometryReader { geo in
-            if #available(iOS 17, *), Compat.shaderEffects {
+            if let picture = SurfacePicture.desk(m, size: geo.size, scale: displayScale) {
+                Image(uiImage: picture).resizable()
+            } else if #available(iOS 17, *), Compat.shaderEffects {
                 Rectangle()
                     .fill(m.dark.color)
                     .colorEffect(ShaderLibrary.deskSurface(.float2(geo.size), .float(m.kind), .color(m.dark.color), .color(m.light.color),
                                                            .float4(m.plank, m.rings, m.sheen, m.knots)))
-            } else if let picture = SurfacePicture.desk(m, size: geo.size, scale: displayScale) {
-                Image(uiImage: picture).resizable()
             } else {
                 Rectangle().fill(m.light.color)
             }
@@ -45,14 +45,14 @@ struct FeltMat: View {
     private func wool(size: CGSize) -> some View {
         let felt = FeltColor.find(feltID).rgb
         let shape = RoundedRectangle(cornerRadius: 5)
-        if #available(iOS 17, *), Compat.shaderEffects {
+        if let picture = SurfacePicture.felt(felt, size: size, scale: displayScale) {
+            Image(uiImage: picture).resizable().clipShape(shape)
+        } else if #available(iOS 17, *), Compat.shaderEffects {
             shape
                 .fill(felt.color)
                 // The colour goes in as an argument: a shader whose arguments have not changed
                 // is not run again, so changing only the fill would leave the old felt showing.
                 .colorEffect(ShaderLibrary.feltWool(.float2(size), .color(felt.color)))
-        } else if let picture = SurfacePicture.felt(felt, size: size, scale: displayScale) {
-            Image(uiImage: picture).resizable().clipShape(shape)
         } else {
             shape.fill(felt.color)
         }
@@ -200,7 +200,7 @@ struct BrushDock: View {
     let onSeal: () -> Void
     /// The seals to choose from, shown from the seal itself.
     var sealPanel: Binding<Bool> = .constant(false)
-    var sealChoices: AnyView?
+    var sealChoices: (() -> AnyView)?
     /// Where the seal's picture lies, in the window; and whether the stone itself is shown
     /// there in its place, to fly to the sheet and back.
     var onSealFrame: (CGRect) -> Void = { _ in }
@@ -364,7 +364,7 @@ private extension BrushDock {
         .buttonStyle(.plain)
         .accessibilityLabel("印章")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .popover(isPresented: sealPanel, arrowEdge: .trailing) { sealChoices }
+        .popover(isPresented: sealPanel, arrowEdge: .trailing) { sealChoices?() }
     }
 
     var rubber: some View {

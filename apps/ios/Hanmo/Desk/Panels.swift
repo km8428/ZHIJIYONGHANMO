@@ -406,15 +406,15 @@ private struct GoldInkSwatch: View {
     var body: some View {
         let size = CGSize(width: diameter, height: diameter)
         Group {
-            if #available(iOS 17, *), Compat.shaderEffects {
-                Circle()
-                    .fill(InkColor.gold.rgb.color)
-                    .colorEffect(ShaderLibrary.goldInkSwatch(.float2(size)))
-            } else if let picture = SurfacePicture.goldInk(size: size, scale: displayScale) {
+            if let picture = SurfacePicture.goldInk(size: size, scale: displayScale) {
                 Image(uiImage: picture)
                     .resizable()
                     .interpolation(.high)
                     .clipShape(Circle())
+            } else if #available(iOS 17, *), Compat.shaderEffects {
+                Circle()
+                    .fill(InkColor.gold.rgb.color)
+                    .colorEffect(ShaderLibrary.goldInkSwatch(.float2(size)))
             } else {
                 Circle().fill(InkColor.gold.rgb.color)
             }
