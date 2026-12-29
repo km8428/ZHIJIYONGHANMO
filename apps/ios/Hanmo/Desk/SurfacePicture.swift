@@ -38,6 +38,16 @@ enum SurfacePicture {
                 p: SIMD4(m.plank, m.rings, m.sheen, m.knots))
     }
 
+    /// The desk top if it has been drawn already; draws nothing.
+    static func keptDesk(_ m: DeskMaterial, size: CGSize, scale: CGFloat) -> UIImage? {
+        cache.object(forKey: key("deskSurfaceFragment", Int((size.width * scale).rounded()), Int((size.height * scale).rounded()),
+                                 kind: m.kind, dark: m.dark, light: m.light, p: SIMD4(m.plank, m.rings, m.sheen, m.knots)))
+    }
+
+    private static func key(_ fragment: String, _ w: Int, _ h: Int, kind: Float, dark: RGB, light: RGB, p: SIMD4<Float>) -> NSString {
+        "\(fragment) \(w)x\(h) \(kind) \(dark) \(light) \(p)" as NSString
+    }
+
     static func felt(_ color: RGB, size: CGSize, scale: CGFloat) -> UIImage? {
         picture("feltWoolFragment", size: size, scale: scale, kind: 0, dark: color, light: color, p: .zero)
     }
@@ -49,7 +59,7 @@ enum SurfacePicture {
     private static func picture(_ fragment: String, size: CGSize, scale: CGFloat, kind: Float, dark: RGB, light: RGB, p: SIMD4<Float>) -> UIImage? {
         let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
         guard w > 0, h > 0, w <= 8192, h <= 8192 else { return nil }
-        let key = "\(fragment) \(w)x\(h) \(kind) \(dark) \(light) \(p)" as NSString
+        let key = Self.key(fragment, w, h, kind: kind, dark: dark, light: light, p: p)
         if let hit = cache.object(forKey: key) { return hit }
 
         guard let device, let queue, let pipeline = pipeline(fragment) else { return nil }
@@ -70,6 +80,8 @@ enum SurfacePicture {
         encoder.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()
+        // Turned away (the app is in the background), the texture holds nothing: that is not kept.
+        guard commands.status == .completed else { return nil }
 
         let byteCount = w * h * 4
         guard let buffer = NSMutableData(length: byteCount) else { return nil }

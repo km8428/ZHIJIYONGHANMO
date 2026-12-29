@@ -927,13 +927,18 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard let model = sealModel else { return }
         if let window {
+            // Back from under a full-screen cover (the playback), the desk still up: the stone was
+            // given up on the way out, and nothing on the dock moves to ask for it again.
+            if sealModel == nil {
+                guard deskUp || sealHand != nil else { return }
+                readyStone()
+            }
             window.addSubview(sealHolder)
             flyStone(dt: 0)
         } else {
             sealHolder.removeFromSuperview()
-            if let shade = sealShade {
+            if let model = sealModel, let shade = sealShade {
                 sealModel = nil
                 sealShade = nil
                 SharedSealStone.release(model: model, shade: shade)
