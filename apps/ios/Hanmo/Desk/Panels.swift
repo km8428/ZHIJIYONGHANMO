@@ -987,7 +987,7 @@ struct DeskPopover: View {
             DeskPanel(group: group, inPanel: true)
                 // Clear of a sheet's grabber, and of the dial.
                 .padding(.top, sizeClass == .compact ? 12 : 0)
-                .padding(.bottom, GroupDial.thickness + 14)
+                .padding(.bottom, DialSize.thickness + 14)
         }
         .overlay { GroupDial(group: $group).padding(.bottom, 14) }
         .animation(.easeOut(duration: 0.2), value: group)

@@ -36,6 +36,9 @@ enum Icon: String, CaseIterable {
     case dropOutline, dotSmall, dotLarge, touchFirm, touchLight, lineShaky, lineSteady
     /// A line whose ink gives out.
     case lineFading
+    // What a shared picture may have in it: the guide lines of a character's cell, the paper, and
+    // the felt under it.
+    case guideCell, paper, felt
 }
 
 // MARK: - Painter
@@ -499,6 +502,22 @@ enum IconArt {
             p.body(stroked(arc(pt(50, 50), 41, 125, 235), 7))
         case .lineShaky:
             p.body(line([pt(8, 60), pt(22, 34), pt(36, 62), pt(50, 36), pt(64, 64), pt(78, 38), pt(92, 58)], 9))
+        case .guideCell:
+            p.body(stroked(rr(11, 11, 78, 78, 9), 8))
+            p.body(all(line([pt(50, 15), pt(50, 85)], 5), line([pt(15, 50), pt(85, 50)], 5)))
+            for (a, b) in [(pt(24, 24), pt(39, 39)), (pt(61, 61), pt(76, 76)), (pt(76, 24), pt(61, 39)), (pt(39, 61), pt(24, 76))] {
+                p.body(line([a, b], 5))
+            }
+        case .paper:
+            p.body(poly([pt(18, 6), pt(59, 6), pt(82, 29), pt(82, 94), pt(18, 94)], 10))
+            p.deep(poly([pt(59, 6), pt(82, 29), pt(59, 29)], 3))
+        case .felt:
+            // A mat, with the loose fibres it is made of.
+            p.body(rr(7, 15, 86, 70, 15))
+            for (x, y, a) in [(27, 34, 25), (50, 31, -40), (73, 37, 60), (36, 52, -65), (61, 53, 15), (26, 68, -20), (49, 70, 50), (74, 67, -35)] as [(CGFloat, CGFloat, CGFloat)] {
+                let dx = 7 * cos(a * .pi / 180), dy = 7 * sin(a * .pi / 180)
+                p.mark(line([pt(x - dx, y - dy), pt(x + dx, y + dy)], 4.5))
+            }
         case .lineFading:
             p.body(line([pt(12, 50), pt(38, 50)], 20))
             p.body(disc(65, 50, 8.5))
@@ -763,6 +782,9 @@ struct IconGround: Equatable {
     static let menu = IconGround(hollow: 0.6, shade: 1, lip: 0.7, lipDepth: 0.9, depth: 1.15)
     /// Something dark: graphite, rosewood, ebony.
     static let dark = IconGround(hollow: 0.6, shade: 0.68, lip: 0.62, lipDepth: 1.1, depth: 1, floor: 0.2, pale: 0.5)
+    /// A switch that is on, all but black: the cut is paler than in other dark things, to be told
+    /// at a glance, yet leaves its lit lip the brightest. Its shade is short, or it blurs the edge.
+    static let ink = IconGround(hollow: 0.6, shade: 0.7, lip: 0.95, lipDepth: 1, depth: 0.8, pale: 0.66)
 }
 
 /// A shape from its outlines, each a ring of x, y pairs rounded off from one to the next. A

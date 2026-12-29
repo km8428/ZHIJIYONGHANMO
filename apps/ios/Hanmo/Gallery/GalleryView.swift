@@ -1150,7 +1150,7 @@ private struct DeskStylePage: View {
                     .padding(-6)
                     // The sheet reaches the foot of the screen, however little is on it.
                     .frame(minHeight: max(0, room.height - 160), alignment: .top)
-                    .padding(.bottom, beside ? 0 : GroupDial.thickness)
+                    .padding(.bottom, beside ? 0 : DialSize.thickness)
                     .modifier(OnDeskSheet())
                     .frame(maxWidth: Self.sheet)
                     .padding(.top, 12)
