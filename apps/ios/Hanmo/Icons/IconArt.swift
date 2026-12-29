@@ -16,14 +16,21 @@ enum Icon: String, CaseIterable {
     case arrowUpRight, arrowUpLeft
     case restore, undo, redo, swap, shrink, sync, rotateLeft, rotateRight
     case pause, play, forward, toStart
+    /// Slow and fast, at the two ends of a speed.
+    case tortoise, hare
     case circle, checkCircle, checkCircleFill, nosign
     // Objects.
     case trash, pencil, brush, tray, playCircle
     case folder, folderPlus, newSheet, duplicate, photo
     case sparkles, desk, deskSwatches, deskGrain, deskTop, share, gear, warning
     case lock, lockOpen, grid, waterfall, inkDrop
+    // The home's tabs: in outline at rest, solid for the one shown.
+    case tabHome, tabHomeFill, tabFlow, tabFlowFill, tabDesk, tabDeskFill, tabGear, tabGearFill
     case cloud, cloudCheck, star, font, film, seal, proBadge
     case snowflake, cloudSnow, sunMin, sunMax, sunHorizon, zoomOut, zoomIn, wind
+    // The two ends of a slider: thin ink and thick, a fine line and a broad one, a touch that
+    // needs weight and one that answers to anything, a hand that shakes and one held steady.
+    case dropOutline, dotSmall, dotLarge, touchFirm, touchLight, lineShaky, lineSteady
 }
 
 // MARK: - Painter
@@ -228,7 +235,9 @@ enum IconArt {
         case .arrowUpLeft:
             p.body(flipped(all(line([pt(27, 73), pt(73, 27)], w), line([pt(37, 27), pt(73, 27), pt(73, 63)], w))))
         case .restore:
-            p.body(arcArrow(pt(50, 54), 30, -140, -440, w, head: 17))
+            // Solid, as the other objects in a menu are: the arrow turning back is cut in a disc.
+            p.body(disc(50, 50, 42))
+            p.mark(arcArrow(pt(50, 52), 19, -140, -440, 7.5, head: 11))
         case .undo:
             p.body(undoArrow)
         case .redo:
@@ -243,7 +252,9 @@ enum IconArt {
             p.body(arcArrow(pt(50, 50), 30, -170, -50, 9, head: 15))
             p.body(arcArrow(pt(50, 50), 30, 10, 130, 9, head: 15))
         case .rotateLeft:
-            p.body(arcArrow(pt(50, 54), 30, -140, -440, w, head: 17))
+            // Solid, as the other objects in a menu are: the arrow turning back is cut in a disc.
+            p.body(disc(50, 50, 42))
+            p.mark(arcArrow(pt(50, 52), 19, -140, -440, 7.5, head: 11))
             p.body(disc(50, 54, 7))
         case .rotateRight:
             p.body(flipped(arcArrow(pt(50, 54), 30, -140, -440, w, head: 17)))
@@ -251,6 +262,10 @@ enum IconArt {
         case .pause:
             p.body(rr(25, 20, 18, 60, 6))
             p.body(rr(57, 20, 18, 60, 6))
+        case .tortoise:
+            p.body(outline(tortoiseOutline))
+        case .hare:
+            p.body(outline(hareOutline))
         case .play:
             p.body(poly([pt(28, 15), pt(85, 50), pt(28, 85)], 8))
         case .forward:
@@ -333,11 +348,6 @@ enum IconArt {
         case .sparkles:
             p.body(spark(pt(41, 57), 34))
             p.body(spark(pt(76, 24), 17))
-        case .desk:
-            // A table from the side: its top, and a leg under each end.
-            p.body(rr(5, 30, 90, 16, 7))
-            p.body(rr(15, 44, 12, 38, 5))
-            p.body(rr(73, 44, 12, 38, 5))
         case .deskSwatches:
             // Two samples of what a desk can be made of, one lying on the other.
             p.deep(rr(8, 8, 58, 58, 14))
@@ -401,6 +411,46 @@ enum IconArt {
             p.deep(stroked(shackle, 11))
             p.body(rr(15, 43, 70, 50, 14))
             p.mark(all(disc(50, 63, 7), rr(46.5, 63, 7, 16, 3.5)))
+        case .tabHome, .tabHomeFill, .tabFlow, .tabFlowFill:
+            // The works as they are laid out, a grid or a waterfall: the same sheets as the
+            // layout's own icon, in outline or solid.
+            let sheets: [CGRect] = icon == .tabHome || icon == .tabHomeFill
+                ? [(10, 10), (54, 10), (10, 54), (54, 54)].map { CGRect(x: $0.0, y: $0.1, width: 36, height: 36) }
+                : [CGRect(x: 10, y: 10, width: 36, height: 80), CGRect(x: 54, y: 10, width: 36, height: 33),
+                   CGRect(x: 54, y: 51, width: 36, height: 39)]
+            let solid = icon == .tabHomeFill || icon == .tabFlowFill
+            for r in sheets {
+                let inner = r.insetBy(dx: 3.5, dy: 3.5)
+                p.body(solid ? rr(r.minX, r.minY, r.width, r.height, 10)
+                             : stroked(rr(inner.minX, inner.minY, inner.width, inner.height, 6.5), 7))
+            }
+        case .desk, .tabDesk, .tabDeskFill:
+            // A table seen from a little above: its top a slab running away from us, a leg
+            // splayed under each end, and the rail between them.
+            if icon == .tabDesk {
+                p.body(stroked(poly([pt(24, 19.5), pt(76, 19.5), pt(86, 43.5), pt(14, 43.5)], 4), 7))
+            } else {
+                p.body(poly([pt(21, 16), pt(79, 16), pt(92, 47), pt(8, 47)], 7))
+            }
+            p.body(line([pt(24, 48), pt(19, 85)], 8))
+            p.body(line([pt(76, 48), pt(81, 85)], 8))
+            p.body(line([pt(23, 63), pt(77, 63)], 7))
+        case .tabGear, .tabGearFill:
+            // The gear of eight teeth, drawn with a pen or cut from the solid.
+            let c = pt(50, 50), fill = icon == .tabGearFill, side: CGFloat = fill ? 90 : 83
+            var corners: [CGPoint] = []
+            for i in 0..<8 {
+                let a = CGFloat(i) * 45 - 90, u = unit(a), v = unit(a + 90)
+                let tip = pt(c.x + u.x * side * 0.5, c.y + u.y * side * 0.5), half = side * 0.085
+                corners += [from(c, side * 0.38, a - 19), pt(tip.x - v.x * half, tip.y - v.y * half),
+                            pt(tip.x + v.x * half, tip.y + v.y * half), from(c, side * 0.38, a + 19)]
+            }
+            if fill {
+                p.body(poly(corners, 3).subtracting(disc(50, 50, 15)))
+            } else {
+                p.body(stroked(poly(corners, 3), 7))
+                p.body(ring(50, 50, 13, 7))
+            }
         case .grid:
             for (x, y) in [(10, 10), (54, 10), (10, 54), (54, 54)] as [(CGFloat, CGFloat)] { p.body(rr(x, y, 36, 36, 10)) }
         case .waterfall:
@@ -416,6 +466,36 @@ enum IconArt {
             drop.closeSubpath()
             p.body(drop)
             p.mark(stroked(arc(pt(50, 62), 18, 115, 165), 6))
+        case .dropOutline:
+            let drop = CGMutablePath()
+            drop.move(to: pt(50, 11))
+            drop.addCurve(to: pt(24, 62), control1: pt(43, 26), control2: pt(24, 44))
+            drop.addArc(center: pt(50, 62), radius: 26, startAngle: .pi, endAngle: 0, clockwise: true)
+            drop.addCurve(to: pt(50, 11), control1: pt(76, 44), control2: pt(57, 26))
+            drop.closeSubpath()
+            p.body(stroked(drop, 9))
+        case .dotSmall:
+            p.body(disc(50, 50, 13))
+        case .dotLarge:
+            p.body(disc(50, 50, 36))
+        case .touchFirm:
+            // A weight coming down on the sheet.
+            p.body(line([pt(50, 10), pt(50, 62)], 11))
+            p.body(line([pt(28, 42), pt(50, 64), pt(72, 42)], 11))
+            p.body(line([pt(16, 86), pt(84, 86)], 11))
+        case .touchLight:
+            // The lightest touch, and what spreads from it.
+            p.body(disc(50, 50, 11))
+            p.body(ring(50, 50, 26, 7))
+            p.body(stroked(arc(pt(50, 50), 41, -55, 55), 7))
+            p.body(stroked(arc(pt(50, 50), 41, 125, 235), 7))
+        case .lineShaky:
+            p.body(line([pt(8, 60), pt(22, 34), pt(36, 62), pt(50, 36), pt(64, 64), pt(78, 38), pt(92, 58)], 9))
+        case .lineSteady:
+            let l = CGMutablePath()
+            l.move(to: pt(8, 62))
+            l.addCurve(to: pt(92, 38), control1: pt(36, 62), control2: pt(64, 38))
+            p.body(stroked(l, 10))
         case .cloud:
             p.body(cloud())
         case .cloudCheck:
@@ -662,3 +742,35 @@ struct IconGround: Equatable {
     /// Something dark: graphite, rosewood, ebony.
     static let dark = IconGround(hollow: 0.6, shade: 0.68, lip: 0.62, lipDepth: 1.1, depth: 1, floor: 0.2, pale: 0.5)
 }
+
+/// A shape from its outlines, each a ring of x, y pairs rounded off from one to the next. A
+/// ring that runs the other way round is a hole.
+private func outline(_ rings: [[CGFloat]]) -> CGPath {
+    let path = CGMutablePath()
+    for ring in rings {
+        let n = ring.count / 2
+        func at(_ i: Int) -> CGPoint { pt(ring[2 * (i % n)], ring[2 * (i % n) + 1]) }
+        func mid(_ i: Int) -> CGPoint { pt((at(i).x + at(i + 1).x) / 2, (at(i).y + at(i + 1).y) / 2) }
+        path.move(to: mid(0))
+        for i in 1...n { path.addQuadCurve(to: mid(i), control: at(i)) }
+        path.closeSubpath()
+    }
+    return path
+}
+
+// The tortoise and the hare, from the side and facing right, as the system's own symbols have them.
+private let tortoiseOutline: [[CGFloat]] = [
+    [10.9, 50.3, 10.6, 50.9, 10.1, 51.3, 10.1, 51.5, 5.7, 55.8, 5.7, 56.1, 5.3, 56.5, 5.0, 57.3, 5.1, 58.9, 5.9, 59.8, 7.0, 60.3, 8.2, 60.6, 15.8, 60.7, 20.0, 61.8, 23.1, 58.5, 23.1, 58.2, 24.7, 56.1, 25.4, 54.6, 26.8, 51.7, 27.8, 48.6, 28.0, 46.7, 27.0, 46.2, 26.6, 46.2, 26.0, 45.8, 25.6, 45.8, 24.0, 45.0, 23.9, 44.7, 23.1, 44.5, 22.3, 43.8, 21.8, 43.7, 20.7, 42.7, 20.0, 42.5, 19.8, 42.1, 19.5, 42.1, 19.0, 41.4, 18.7, 41.4, 17.4, 39.9, 17.0, 40.1, 17.0, 40.3, 16.2, 41.3, 16.1, 41.8, 15.8, 41.9, 15.7, 42.5, 15.4, 42.6, 15.3, 43.1, 14.6, 43.9, 14.1, 45.3, 13.8, 45.4, 12.5, 48.2],
+    [84.7, 44.5, 83.8, 45.0, 82.5, 45.0, 81.3, 44.3, 80.8, 43.4, 80.6, 42.2, 81.0, 41.1, 81.6, 40.7, 82.2, 40.2, 83.6, 40.1, 84.3, 40.3, 85.1, 41.0, 85.5, 41.8, 85.5, 43.3, 85.3, 43.9],
+    [71.7, 58.2, 74.1, 57.1, 74.2, 56.9, 76.6, 55.7, 77.0, 55.7, 77.6, 55.3, 78.8, 54.9, 81.6, 54.3, 86.3, 54.2, 89.9, 53.4, 92.2, 52.3, 94.1, 50.6, 94.9, 48.9, 95.0, 46.6, 94.6, 43.1, 93.9, 40.6, 93.7, 40.3, 93.7, 39.9, 92.7, 38.0, 92.5, 37.8, 92.3, 37.3, 91.7, 36.6, 91.7, 36.4, 89.5, 34.2, 88.2, 33.6, 86.9, 32.8, 84.3, 32.1, 79.7, 32.2, 77.8, 32.8, 75.7, 33.8, 75.0, 34.5, 74.8, 34.5, 72.5, 37.0, 71.2, 39.5, 70.1, 43.3, 69.8, 43.5, 69.7, 44.3, 68.9, 45.9, 68.0, 47.0, 68.0, 47.3, 66.8, 48.5, 66.4, 48.6, 66.8, 49.8, 67.0, 49.9, 67.4, 51.0, 67.7, 51.1, 68.1, 52.2, 68.4, 52.3, 68.8, 53.4, 69.0, 53.5, 69.6, 54.9, 69.8, 55.0, 71.2, 57.7],
+    [21.4, 34.5, 20.3, 35.6, 20.3, 35.8, 19.8, 36.2, 19.8, 36.5, 19.4, 36.9, 20.7, 38.4, 21.0, 38.4, 22.4, 39.8, 22.7, 39.8, 23.0, 40.2, 23.2, 40.2, 23.5, 40.6, 24.8, 41.3, 25.0, 41.5, 27.9, 43.0, 32.3, 44.3, 35.0, 44.7, 40.4, 44.7, 45.2, 43.8, 47.5, 43.0, 48.0, 42.6, 48.4, 42.6, 49.7, 41.9, 49.9, 41.7, 50.7, 41.4, 50.8, 41.1, 52.3, 40.3, 52.5, 39.9, 52.8, 39.9, 54.5, 38.4, 56.0, 37.0, 56.1, 36.6, 54.9, 35.4, 54.9, 35.2, 52.0, 32.4, 51.7, 32.4, 51.3, 31.8, 51.1, 31.8, 50.8, 31.4, 50.5, 31.4, 49.6, 30.6, 47.3, 29.4, 46.9, 29.4, 46.7, 29.2, 46.3, 29.2, 44.8, 28.5, 41.5, 27.8, 35.2, 27.7, 33.1, 28.0, 30.3, 28.6, 29.2, 29.2, 28.8, 29.2, 28.3, 29.6, 27.9, 29.6, 26.8, 30.1, 26.7, 30.4, 26.2, 30.5, 26.0, 30.8, 24.6, 31.6, 23.5, 32.6, 23.2, 32.6],
+    [26.0, 60.6, 25.4, 61.2, 25.4, 61.5, 23.8, 63.0, 23.9, 63.4, 24.3, 63.4, 29.8, 66.2, 33.4, 67.4, 35.6, 67.8, 39.9, 67.8, 42.7, 67.2, 45.9, 66.2, 51.7, 63.2, 51.9, 63.0, 50.0, 61.2, 50.0, 61.0, 49.3, 60.5, 48.8, 59.5, 48.5, 59.4, 48.5, 59.1, 47.7, 58.2, 47.6, 57.7, 47.3, 57.5, 45.7, 54.2, 44.7, 50.6, 44.3, 47.7, 40.0, 48.5, 35.5, 48.5, 31.2, 47.8, 30.6, 51.8, 29.6, 54.5, 29.4, 54.7, 29.4, 55.1, 28.3, 57.3, 28.0, 57.4, 27.8, 58.2, 27.5, 58.3, 27.5, 58.6, 27.2, 58.7, 27.2, 59.0],
+    [68.6, 59.1, 68.4, 59.0, 67.2, 56.6, 66.9, 56.5, 66.1, 54.6, 65.8, 54.5, 60.7, 43.8, 60.4, 43.7, 59.6, 41.8, 59.3, 41.7, 58.3, 39.5, 54.8, 42.6, 54.5, 42.6, 52.7, 44.1, 50.7, 45.1, 49.1, 46.1, 48.7, 46.1, 47.6, 46.6, 48.3, 50.3, 49.2, 53.0, 51.1, 56.6, 51.3, 56.7, 52.1, 58.2, 52.5, 58.5, 52.5, 58.7, 52.9, 59.0, 52.9, 59.3, 55.2, 61.6, 59.5, 60.7, 66.6, 60.2, 68.6, 59.5],
+    [19.9, 70.7, 21.6, 69.9, 22.7, 69.0, 23.0, 69.0, 23.4, 68.4, 23.6, 68.4, 24.6, 67.4, 24.2, 67.0, 19.5, 64.7, 15.3, 63.5, 14.5, 63.5, 13.9, 63.8, 10.1, 64.4, 9.1, 64.6, 7.5, 65.2, 6.5, 66.2, 6.1, 67.1, 6.1, 68.7, 6.3, 69.5, 6.7, 69.9, 6.7, 70.2, 8.2, 71.4, 10.6, 72.2, 13.7, 72.3, 17.1, 71.8],
+    [67.2, 64.7, 65.3, 63.9, 60.5, 63.5, 58.5, 63.8, 55.5, 64.7, 50.4, 67.2, 50.4, 67.5, 51.9, 69.0, 52.1, 69.0, 52.4, 69.4, 53.5, 69.9, 54.3, 70.3, 54.4, 70.6, 54.8, 70.6, 56.0, 71.2, 59.6, 72.2, 63.8, 72.3, 66.1, 71.8, 67.6, 71.0, 68.4, 70.2, 69.0, 68.7, 68.9, 66.7, 68.4, 65.8],
+]
+private let hareOutline: [[CGFloat]] = [
+    [71.3, 26.5, 70.2, 25.3, 70.2, 25.0, 69.4, 24.3, 69.4, 24.1, 67.9, 22.6, 67.6, 22.6, 67.0, 21.8, 66.7, 21.8, 66.4, 21.4, 66.2, 21.4, 65.1, 20.4, 61.2, 18.5, 58.2, 17.9, 54.0, 17.9, 49.9, 18.9, 49.3, 19.3, 48.1, 19.8, 48.0, 20.0, 47.4, 20.2, 46.8, 20.8, 46.5, 20.8, 45.4, 22.0, 44.9, 23.4, 45.0, 24.5, 45.7, 25.7, 47.8, 27.8, 48.1, 27.8, 48.5, 28.4, 48.8, 28.4, 50.1, 29.6, 50.4, 29.6, 50.5, 29.9, 50.8, 29.9, 53.0, 31.5, 53.5, 31.6, 54.4, 32.4, 55.7, 33.0, 56.2, 33.5, 56.7, 33.6, 57.3, 34.2, 57.8, 34.3, 58.4, 34.8, 58.9, 35.0, 59.4, 35.5, 60.0, 35.7, 60.5, 36.2, 61.0, 36.3, 61.6, 36.9, 62.1, 37.0, 62.7, 37.5, 63.2, 37.7, 63.7, 38.2, 64.3, 38.3, 64.8, 38.9, 65.4, 39.0, 65.9, 39.6, 66.4, 39.7, 67.0, 40.2, 67.5, 40.4, 68.1, 40.9, 68.6, 41.0, 69.1, 41.6, 70.1, 42.0, 70.2, 42.4, 69.7, 42.9, 67.8, 44.0, 65.4, 44.1, 63.7, 43.7, 62.3, 42.9, 61.9, 42.9, 61.7, 42.7, 60.1, 42.0, 60.0, 41.7, 57.3, 40.4, 57.1, 40.1, 56.6, 40.0, 56.5, 39.7, 55.9, 39.6, 55.8, 39.3, 55.3, 39.2, 55.1, 38.9, 54.6, 38.8, 54.4, 38.5, 53.9, 38.3, 53.8, 38.1, 53.2, 37.9, 53.1, 37.7, 52.6, 37.5, 52.4, 37.3, 51.9, 37.1, 51.1, 36.5, 50.3, 36.2, 50.1, 35.9, 49.3, 35.7, 49.2, 35.4, 47.8, 34.8, 47.7, 34.6, 45.3, 33.4, 44.9, 33.4, 44.1, 32.8, 43.7, 32.8, 42.1, 32.0, 38.4, 30.9, 35.3, 30.4, 29.3, 30.4, 26.3, 30.9, 23.2, 32.0, 21.3, 33.0, 21.2, 33.2, 19.3, 34.3, 19.0, 34.7, 18.7, 34.7, 16.3, 37.0, 16.3, 37.3, 15.5, 37.9, 15.5, 38.2, 15.1, 38.5, 15.1, 38.8, 14.7, 39.0, 14.7, 39.3, 13.8, 40.4, 13.6, 40.9, 13.4, 41.0, 13.1, 41.8, 12.8, 42.0, 11.7, 44.1, 11.7, 44.5, 11.3, 45.1, 10.7, 47.1, 9.0, 47.2, 7.6, 47.8, 5.9, 49.1, 5.1, 50.7, 5.0, 53.2, 5.4, 54.5, 5.9, 55.5, 6.9, 56.4, 7.2, 56.4, 8.2, 57.2, 9.6, 57.6, 11.5, 57.7, 11.7, 58.3, 12.1, 58.6, 12.1, 58.8, 12.7, 59.2, 12.7, 59.5, 15.1, 61.9, 15.4, 61.9, 15.8, 62.5, 16.0, 62.5, 17.4, 63.5, 20.1, 64.9, 23.5, 66.0, 27.6, 66.6, 32.9, 66.8, 34.5, 68.3, 34.8, 68.3, 35.3, 68.9, 35.6, 68.9, 36.1, 69.6, 36.4, 69.6, 36.9, 70.3, 37.2, 70.3, 37.7, 71.0, 38.0, 71.0, 38.5, 71.6, 38.8, 71.6, 39.4, 72.3, 39.6, 72.3, 40.2, 73.0, 40.4, 73.0, 41.0, 73.6, 41.2, 73.6, 41.8, 74.3, 42.1, 74.3, 42.6, 75.0, 42.9, 75.0, 43.4, 75.7, 43.7, 75.7, 44.2, 76.3, 44.5, 76.3, 45.0, 77.0, 45.3, 77.0, 45.7, 77.6, 46.0, 77.6, 47.0, 78.5, 48.9, 79.4, 50.7, 79.8, 53.4, 79.8, 54.2, 79.6, 58.2, 78.9, 61.9, 78.9, 66.4, 79.8, 69.7, 79.8, 71.0, 79.6, 72.9, 78.8, 74.1, 77.6, 74.8, 75.7, 74.7, 73.2, 74.0, 71.5, 72.9, 70.3, 72.9, 70.0, 71.7, 68.9, 71.4, 68.9, 71.3, 68.7, 69.4, 67.6, 69.0, 67.6, 67.6, 66.9, 63.6, 66.1, 56.5, 66.1, 51.3, 67.0, 47.0, 57.5, 46.8, 57.3, 46.6, 56.8, 46.4, 56.7, 45.8, 55.6, 45.0, 54.8, 45.0, 54.5, 43.1, 52.5, 42.9, 52.5, 42.2, 51.7, 41.9, 51.7, 41.6, 51.3, 41.4, 51.3, 40.4, 50.5, 36.7, 48.9, 33.4, 48.3, 27.5, 48.2, 26.7, 47.4, 26.7, 45.8, 27.5, 44.8, 28.4, 44.4, 30.9, 44.0, 33.2, 44.0, 35.7, 44.3, 38.5, 44.9, 42.6, 46.8, 42.7, 47.1, 43.8, 47.6, 44.1, 48.0, 44.3, 48.0, 44.9, 48.7, 45.1, 48.7, 47.0, 50.6, 47.0, 50.9, 47.7, 51.4, 47.7, 51.7, 48.2, 52.1, 48.8, 53.2, 49.2, 53.4, 49.3, 54.0, 49.6, 54.1, 49.7, 54.6, 50.0, 54.8, 50.3, 55.6, 50.5, 55.7, 51.2, 57.1, 51.2, 57.5, 51.8, 58.3, 51.8, 58.7, 52.2, 59.2, 52.2, 59.6, 52.6, 60.2, 52.6, 60.6, 52.8, 60.8, 52.8, 61.3, 53.2, 61.8, 53.2, 62.2, 53.8, 63.3, 57.1, 62.7, 63.1, 62.7, 65.4, 63.0, 65.8, 62.6, 66.7, 62.2, 66.8, 61.9, 68.1, 61.4, 68.2, 61.1, 69.3, 60.7, 69.4, 60.4, 71.6, 59.4, 72.2, 59.5, 73.4, 60.4, 76.4, 61.9, 78.8, 62.7, 80.9, 63.1, 87.2, 63.1, 90.8, 62.2, 91.9, 61.4, 92.2, 61.4, 93.4, 60.2, 94.5, 58.0, 94.9, 56.3, 94.9, 50.7, 94.5, 48.7, 93.0, 44.9, 92.7, 44.8, 92.6, 44.3, 92.3, 44.1, 91.8, 43.1, 91.4, 42.8, 91.4, 42.5, 90.6, 41.8, 90.6, 41.6, 90.0, 41.0, 89.7, 41.0, 89.1, 40.2, 88.8, 40.2, 88.5, 39.8, 88.3, 39.8, 87.3, 39.0, 86.5, 38.8, 86.1, 38.3, 85.7, 38.3, 85.2, 37.9, 83.5, 37.4, 81.5, 37.0, 78.8, 36.9],
+    [82.9, 47.0, 83.7, 47.2, 84.4, 47.8, 84.4, 48.0, 84.8, 48.5, 84.9, 49.9, 84.5, 51.0, 83.7, 51.8, 82.7, 52.2, 81.7, 52.2, 80.2, 51.3, 79.8, 50.5, 79.6, 49.3, 79.9, 48.3, 80.7, 47.4, 81.5, 47.0],
+    [38.7, 76.5, 36.9, 74.9, 36.7, 74.9, 36.1, 74.2, 35.9, 74.2, 35.3, 73.5, 35.0, 73.5, 34.5, 72.8, 34.2, 72.8, 33.7, 72.2, 33.4, 72.2, 33.0, 71.6, 30.5, 71.8, 27.5, 71.4, 23.7, 71.4, 22.6, 71.6, 21.2, 72.4, 20.6, 73.0, 20.0, 74.2, 19.8, 76.7, 20.1, 77.7, 21.0, 79.2, 22.8, 80.7, 24.1, 81.3, 25.9, 81.9, 28.7, 82.3, 32.1, 82.3, 34.9, 82.0, 39.1, 80.9, 42.1, 79.3],
+]

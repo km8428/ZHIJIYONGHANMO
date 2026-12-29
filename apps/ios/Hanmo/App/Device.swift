@@ -58,6 +58,12 @@ private struct PhonePanel: ViewModifier {
 }
 
 extension View {
+    /// A panel's width: so much in a popover, and in the sheet a phone shows it as, all the sheet
+    /// has, up to where a slider would grow too long.
+    func panelWidth(_ width: CGFloat) -> some View {
+        frame(idealWidth: width, maxWidth: Device.isPhone ? 560 : width)
+    }
+
     func phonePanel(scrolls: Bool = false, tall: Bool = false) -> some View { modifier(PhonePanel(scrolls: scrolls, tall: tall)) }
 }
 

@@ -19600,6 +19600,119 @@
         }
       }
     },
+    "书桌" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tisch"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desk"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escritorio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bureau"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "मेज़"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meja"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrivania"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "机"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "책상"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bureau"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biurko"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesa"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Стол"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โต๊ะ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Masa"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Стіл"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bàn viết"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書桌"
+          }
+        }
+      }
+    },
     "横披" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23894,115 +24007,115 @@
         }
       }
     },
-    "点右上角「铺纸」，开始第一幅字。" : {
+    "点下方的「+」，开始第一幅字。" : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tippe oben rechts auf „Neues Blatt“ und beginne dein erstes Werk."
+            "value" : "Tippe unten auf „+“ und beginne dein erstes Werk."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tap “New Sheet” at the top right to begin your first piece."
+            "value" : "Tap “+” below to begin your first piece."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toca “Hoja nueva” arriba a la derecha para empezar tu primera obra."
+            "value" : "Toca “+” abajo para empezar tu primera obra."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touchez « Nouvelle feuille » en haut à droite pour commencer votre première œuvre."
+            "value" : "Touchez « + » en bas pour commencer votre première œuvre."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अपनी पहली कृति शुरू करने के लिए ऊपर दाईं ओर “नया काग़ज़” पर टैप करें।"
+            "value" : "अपनी पहली कृति शुरू करने के लिए नीचे “+” पर टैप करें।"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ketuk “Kertas Baru” di kanan atas untuk memulai karya pertama Anda."
+            "value" : "Ketuk “+” di bawah untuk memulai karya pertama Anda."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tocca “Nuovo foglio” in alto a destra per iniziare la tua prima opera."
+            "value" : "Tocca “+” in basso per iniziare la tua prima opera."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "右上の「新しい紙」をタップして、最初の一枚を書きましょう。"
+            "value" : "下の「+」をタップして、最初の一枚を書きましょう。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "오른쪽 상단의 “새 종이”를 탭해 첫 작품을 시작하세요."
+            "value" : "아래의 “+”를 탭해 첫 작품을 시작하세요."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tik rechtsboven op ‘Nieuw vel’ en begin aan je eerste werk."
+            "value" : "Tik onderaan op ‘+’ en begin aan je eerste werk."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stuknij „Nowy arkusz” w prawym górnym rogu i zacznij pierwszą pracę."
+            "value" : "Stuknij „+” na dole i zacznij pierwszą pracę."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toque em “Nova folha”, no canto superior direito, e comece sua primeira obra."
+            "value" : "Toque em “+”, na parte inferior, e comece sua primeira obra."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Коснитесь «Новый лист» в правом верхнем углу и начните первую работу."
+            "value" : "Коснитесь «+» внизу и начните первую работу."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "แตะ “กระดาษใหม่” ที่มุมขวาบนเพื่อเริ่มผลงานชิ้นแรก"
+            "value" : "แตะ “+” ด้านล่างเพื่อเริ่มผลงานชิ้นแรก"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "İlk eserinize başlamak için sağ üstteki “Yeni Kâğıt”a dokunun."
+            "value" : "İlk eserinize başlamak için alttaki “+”ya dokunun."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Торкніть «Новий аркуш» у правому верхньому куті й почніть першу роботу."
+            "value" : "Торкніть «+» унизу й почніть першу роботу."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chạm “Trải giấy” ở góc trên bên phải để bắt đầu bức chữ đầu tiên."
+            "value" : "Chạm “+” ở bên dưới để bắt đầu bức chữ đầu tiên."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "點右上角「鋪紙」，開始第一幅字。"
+            "value" : "點下方的「+」，開始第一幅字。"
           }
         }
       }
@@ -28636,6 +28749,119 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "設定"
+          }
+        }
+      }
+    },
+    "首页" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accueil"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "होम"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beranda"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ホーム"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "홈"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Início"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首頁"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Главная"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "หน้าหลัก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ana Sayfa"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Головна"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trang chủ"
           }
         }
       }

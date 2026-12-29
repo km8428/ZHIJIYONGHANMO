@@ -28,8 +28,8 @@ struct DeskView: View {
         var id: Self { self }
     }
     @State private var panel: Panel?
-    /// 印章: a seal is in the hand, and the paste box, its face and its size stand on the dock
-    /// where the inkstone, the water bowl and the gauge were.
+    /// 印章: a seal is in the hand, and the paste box and its face stand on the dock
+    /// where the inkstone and the water bowl were.
     @State private var sealing = false
     @StateObject private var sealHand = SealHand()
     /// 制印: the sheet a seal of one's own is cut on.
@@ -55,9 +55,9 @@ struct DeskView: View {
     /// Where the dock lies on screen, for the basket to stand on in portrait.
     @State private var dockFrame: CGRect = .zero
     @CurrentTray private var tray
-    @AppStorage(Dish.Place.ink.key) private var inkDish = Dish.standard.id
-    @AppStorage(Dish.Place.water.key) private var waterDish = Dish.standard.id
-    @AppStorage(Dish.Place.paste.key) private var pasteDish = Dish.standard.id
+    @AppStorage(Dish.Place.ink.key) private var inkDish = Dish.Place.ink.standard
+    @AppStorage(Dish.Place.water.key) private var waterDish = Dish.Place.water.standard
+    @AppStorage(Dish.Place.paste.key) private var pasteDish = Dish.Place.paste.standard
     /// The radii of the screen's (or the window's) corners, once read: the dock's corners run
     /// concentric with the nearest of them, its margin in.
     @State private var screenCorners: ScreenCorners?
@@ -138,7 +138,7 @@ struct DeskView: View {
                         ShareAnchor(anchor: shareAnchor)
                             .popover(isPresented: panelBinding(.share)) { sharePanel }
                         Color.clear.popover(isPresented: panelBinding(.copybook)) { copybookPanel }
-                        Color.clear.popover(isPresented: panelBinding(.desk)) { DeskPanel().panelBackground() }
+                        Color.clear.popover(isPresented: panelBinding(.desk)) { DeskPanel.scrolling.panelBackground(scrolls: true, tall: true) }
                         Color.clear.popover(isPresented: panelBinding(.effects)) { EffectsPanel(session: session, snow: $artwork.snow, preview: { canvas.setSnow($0) }).panelBackground(scrolls: true) }
                         Color.clear.modifier(clearConfirmation)
                         Color.clear.modifier(resetConfirmation)
@@ -304,7 +304,7 @@ struct DeskView: View {
     }
 
     /// The Duo's upright dock: the bar's buttons along its top, then the inkstone and the water
-    /// bowl, large, side by side over the gauge and the paper, and the brushes down the right.
+    /// bowl, large, side by side over the paper, and the brushes down the right.
     /// `height`, when the hinge is bent: the whole of the half below the crease, the bowls and
     /// the brushes grown into it.
     private func tallDock(width: CGFloat, height: CGFloat? = nil) -> some View {
@@ -315,7 +315,7 @@ struct DeskView: View {
         // rest: the dishes are smaller than the width would let them be, and less of the paper
         // shows above the rim. Folded, the tray has the half below the crease whatever is in it.
         let bowl = min(height == nil ? 172 : 240, (left - 18) / 2)
-        // The brushes stand about as tall as the bowls, the gauge and the paper beside them do,
+        // The brushes stand about as tall as the bowls and the paper beside them do,
         // or as the half below the crease leaves them: fewer of them rather than a taller dock.
         let paper: CGFloat = height == nil ? 72 : 96
         let beside = bowl + 16 + paper
@@ -334,18 +334,13 @@ struct DeskView: View {
                         waterBowl(side: bowl, rim: 4)
                     }
                     if folded { Spacer(minLength: 0) }
-                    HStack(alignment: .center, spacing: 18) {
-                        // What the brush carries is the line round the ink dish; the bar is
-                        // only for a seal in the hand, to say how large it prints.
-                        if sealing { gauge().frame(height: paper) }
-                        // A pile of whole sheets, as on the small screen: it lies over the
-                        // tray's lower rim, which cuts it off as the far rim does the
-                        // handles. What shows is its top, where the paper's name is.
-                        let pile = min(360, (bowl * 2 + 18) * 0.8)
-                        Color.clear
-                            .frame(width: pile, height: paper)
-                            .overlay(alignment: .top) { paperPile.frame(width: pile, height: max(pile * 0.62, paper + padding + 44)) }
-                    }
+                    // A pile of whole sheets, as on the small screen: it lies over the tray's
+                    // lower rim, which cuts it off as the far rim does the handles. What shows
+                    // is its top, where the paper's name is.
+                    let pile = min(360, (bowl * 2 + 18) * 0.8)
+                    Color.clear
+                        .frame(width: pile, height: paper)
+                        .overlay(alignment: .top) { paperPile.frame(width: pile, height: max(pile * 0.62, paper + padding + 44)) }
                 }
                 .frame(width: left)
                 brushDock(count: brushes)
@@ -624,7 +619,7 @@ struct DeskView: View {
                 content
                     .popover(isPresented: desk.panelBinding(.copybook)) { desk.copybookPanel }
                     .popover(isPresented: desk.panelBinding(.effects)) { EffectsPanel(session: desk.session, snow: desk.$artwork.snow, preview: { desk.canvas.setSnow($0) }).panelBackground(scrolls: true) }
-                    .popover(isPresented: desk.panelBinding(.desk)) { DeskPanel().panelBackground() }
+                    .popover(isPresented: desk.panelBinding(.desk)) { DeskPanel.scrolling.panelBackground(scrolls: true, tall: true) }
                     .modifier(desk.clearConfirmation)
                     .modifier(desk.resetConfirmation)
             } else {
@@ -855,14 +850,12 @@ struct DeskView: View {
         }
     }
 
-    /// 含墨, or with a seal in the hand how large it prints.
-    @ViewBuilder
+    /// 含墨. A seal carries none: its place is kept, so that nothing on the tray moves as the
+    /// seal is taken up.
     private func gauge(vertical: Bool = false) -> some View {
-        if sealing {
-            SealSizeGauge(hand: sealHand, vertical: vertical) { canvas.previewSeal($0) }
-        } else {
-            LiveLoadGauge(meter: session.meter, color: inkColor, vertical: vertical)
-        }
+        LiveLoadGauge(meter: session.meter, color: inkColor, vertical: vertical)
+            .opacity(sealing ? 0 : 1)
+            .accessibilityHidden(sealing)
     }
 
     /// 清水盂：把笔伸进去涮动洗笔，水浑了点右下角换水。
@@ -894,10 +887,9 @@ struct DeskView: View {
         // gauge, the brushes and the paper leave: two bowls, the paper at about 0.7 of a bowl,
         // the gauge, the brush heads, the six gaps and the dock's padding and margins.
         // On a phone (the Duo, open or on its side) what the brush carries is a line round the
-        // ink dish, as on its small screen, and there is no bar for it; the bar comes back with
-        // a seal in the hand, to say how large it prints.
+        // ink dish, as on its small screen, and there is no bar for it.
         let ringed = Device.isPhone
-        let barred = !ringed || sealing
+        let barred = !ringed
         let heads: CGFloat = 250
         let gaugeWidth: CGFloat = barred ? 24 : 0
         let gaps: CGFloat = barred ? 6 : 5
@@ -1057,7 +1049,7 @@ struct DeskView: View {
         dock.sealChoices = AnyView(SealPanel(hand: sealHand, onPick: { panel = nil }, onMake: {
             wantsSealMaker = true
             panel = nil
-        }, onSize: named ? nil : { canvas.previewSeal($0) }).panelBackground().onDisappear {
+        }, onSize: { canvas.previewSeal($0) }).panelBackground().onDisappear {
             // Only once the panel has gone: a sheet does not come up over one that is leaving.
             guard wantsSealMaker else { return }
             wantsSealMaker = false

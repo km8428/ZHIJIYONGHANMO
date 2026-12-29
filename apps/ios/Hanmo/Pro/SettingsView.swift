@@ -10,6 +10,10 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
+    /// A page of the home's tabs, not a sheet over the gallery: nothing to close, and it lies
+    /// on the desk itself.
+    var embedded = false
+
     @State private var paywall: PaywallReason?
     /// How the gallery lays its works out: the row that counts them shows it.
     @AppStorage("galleryWaterfall") private var waterfall = true
@@ -22,14 +26,18 @@ struct SettingsView: View {
             // back, where each device has them.
             page
                 .navigationTitle("设置")
-                .navigationBarTitleDisplayMode(.large)
+                // As a page of the home its title stands where the other pages' do.
+                .toolbarTitleDisplayMode(embedded ? .inlineLarge : .large)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Label("关闭", icon: .xmark)
+                    if embedded { NewSheetBarItem() }
+                    if !embedded {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button {
+                                dismiss()
+                            } label: {
+                                Label("关闭", icon: .xmark)
+                            }
                         }
                     }
                 }
@@ -125,16 +133,23 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 36)
             }
-            .padding(.horizontal, 20)
+            // On the desk the page is a sheet of paper on the felt, so it reads on any desk:
+            // over grain or weave its cards and small print would be lost.
+            .modifier(OnDesk(on: embedded))
+            .padding(.horizontal, embedded ? 0 : 20)
             .padding(.top, 12)
             .padding(.bottom, 28)
-            .frame(maxWidth: 560)
+            .frame(maxWidth: embedded ? 700 : 560)
             .frame(maxWidth: .infinity)
             .animation(.snappy(duration: 0.3), value: pro.cloudOn)
             .animation(.snappy(duration: 0.3), value: pro.isPro)
         }
+        // The sheet and the mat run on past the page's end, to the foot of the screen.
+        .onDeskSheetRuns(embedded)
         // The sheet lies on the same desk as the gallery behind it.
-        .background { Color(.systemGroupedBackground).ignoresSafeArea() }
+        .background {
+            if embedded { WoodSurface().ignoresSafeArea() } else { Color(.systemGroupedBackground).ignoresSafeArea() }
+        }
     }
 
     /// The dark card that opens the page: an invitation to Pro, or the receipt for it.
@@ -305,6 +320,15 @@ private struct InkRipple: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// The page as a sheet on the felt, where it is one of the home's.
+private struct OnDesk: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.modifier(OnDeskSheet()) } else { content }
     }
 }
 

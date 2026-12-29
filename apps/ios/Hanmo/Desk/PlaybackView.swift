@@ -195,7 +195,7 @@ struct VideoExportPanel: View {
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .panelWidth(340)
         .interactiveDismissDisabled(progress != nil)
         .onDisappear { job?.cancel() }
     }

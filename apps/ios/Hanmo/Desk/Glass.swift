@@ -402,13 +402,22 @@ struct BarGroup<Content: View>: ToolbarContent {
     /// Whether the glass is ours. The system does not fold a bar of ours that is too long into a
     /// menu, so what would not fit has to be put under one by whoever fills it.
     static var own: Bool {
-        if Perf.noGlass { return false }
+        if Perf.noGlass || columned { return false }
         if #available(iOS 26, *) { return true }
         return false
     }
 
+    /// A phone screen with the system's column down the right, as an iPhone Duo's have: there
+    /// the system stands a bar's buttons in the column, under the status bar, but only buttons
+    /// it lays out itself. A group with glass of our own it leaves along the top.
+    static var columned: Bool {
+        guard Device.isPhone else { return false }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.contains { ($0.keyWindow ?? $0.windows.first)?.safeAreaInsets.right ?? 0 > 0 }
+    }
+
     var body: some ToolbarContent {
-        if #available(iOS 26, *), !Perf.noGlass {
+        if Self.own, #available(iOS 26, *) {
             ToolbarItem(placement: placement) {
                 HStack(spacing: 4) { content }
                     .labelStyle(BarLabelStyle())
@@ -423,6 +432,27 @@ struct BarGroup<Content: View>: ToolbarContent {
             ToolbarItemGroup(placement: placement) { content }
         }
     }
+}
+
+/// The button for a new sheet, on a screen with the system's column down the right: there the
+/// tabs are a column too, and the system sets a tab that is a button in among them. It is a
+/// bar's button instead, which the system stands in the column by itself.
+struct NewSheetBarItem: ToolbarContent {
+    @EnvironmentObject private var asked: NewSheetAsk
+
+    var body: some ToolbarContent {
+        if BarGroup<EmptyView>.columned {
+            if #available(iOS 26, *) { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { asked.count += 1 } label: { Label("铺纸", icon: .plus) }
+            }
+        }
+    }
+}
+
+/// A new sheet asked for from one of the home's pages; the home lays it.
+final class NewSheetAsk: ObservableObject {
+    @Published var count = 0
 }
 
 /// A button of the bar where the bar's glass is our own: as wide as the system makes its own.
