@@ -74,8 +74,8 @@ enum SealArt {
 
     /// The seal lying on its side, its face to the left.
     static var side: UIImage? { picture("stone-side") }
-    /// 印泥盒: the porcelain box of paste with its lid off, from above.
-    static var pasteBox: UIImage? { picture("paste-box") }
+    /// 印泥: the paste alone, from above, to lie in a dish (design/desk-dishes).
+    static var paste: UIImage? { picture("paste") }
 }
 
 extension SealArt {

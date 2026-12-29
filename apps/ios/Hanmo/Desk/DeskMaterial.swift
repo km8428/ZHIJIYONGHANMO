@@ -111,3 +111,71 @@ struct FeltColor: Identifiable, Hashable {
         return presets.first { $0.id == id } ?? presets[0]
     }
 }
+
+/// 盘: what a dish on the tray is made of. The inkstone, the water bowl and the dish of seal
+/// paste are each one of these, chosen apart.
+struct Dish: Identifiable, Hashable {
+    var id: String
+    var name: String
+    /// How far out the ink or water reaches, of the way from the middle to the rim: a little
+    /// up the wall from the floor's edge. The paste lies as far.
+    var pool: Float
+    /// Where the middle of that pool lies from the middle of the dish, in dish radii, right
+    /// and down: the dishes were pictured a little from one side, and the hollow of a
+    /// thick-rimmed one shows off-centre.
+    var well = SIMD2<Float>(0, 0)
+
+    /// A picture of it from above, lit from the upper left, its rim at the picture's edge
+    /// (see design/desk-dishes).
+    var picture: String { "Dish-\(id)" }
+
+    static let standard = Dish(id: "ivory", name: "象牙白瓷", pool: 0.74)
+    static let presets: [Dish] = [
+        standard,
+        Dish(id: "crackle", name: "开片青瓷", pool: 0.78),
+        Dish(id: "tenmoku", name: "天目釉", pool: 0.80),
+        Dish(id: "zisha", name: "紫砂", pool: 0.84),
+        Dish(id: "bluestone", name: "青黑石", pool: 0.81, well: SIMD2(0.025, 0.02)),
+        Dish(id: "bamboo", name: "青花竹纹瓷", pool: 0.78),
+        Dish(id: "ru", name: "汝窑天青", pool: 0.78),
+        Dish(id: "persimmon", name: "柿红釉", pool: 0.79),
+        Dish(id: "jun", name: "钧瓷窑变", pool: 0.82),
+        Dish(id: "longquan", name: "龙泉梅子青", pool: 0.78),
+        Dish(id: "hare", name: "银兔毫", pool: 0.86),
+        Dish(id: "shino", name: "志野釉", pool: 0.78),
+        Dish(id: "jade", name: "羊脂白玉", pool: 0.84),
+        Dish(id: "taohe", name: "洮河青石", pool: 0.81, well: SIMD2(0.025, 0.02)),
+        Dish(id: "duanni", name: "黄金段泥", pool: 0.82),
+        Dish(id: "plum", name: "釉彩红梅", pool: 0.82),
+        Dish(id: "landscape", name: "青花山水", pool: 0.82),
+        Dish(id: "goldfish", name: "描金游鱼", pool: 0.82),
+    ]
+
+    static func find(_ id: String) -> Dish { presets.first { $0.id == id } ?? standard }
+
+    /// The three dishes on the tray.
+    enum Place: String, CaseIterable, Identifiable {
+        case ink, water, paste
+        var id: String { rawValue }
+        /// Where the choice for it is kept.
+        var key: String { "dish.\(rawValue)" }
+        var name: LocalizedStringKey {
+            switch self {
+            case .ink: "墨盘"
+            case .water: "清水盘"
+            case .paste: "印泥盘"
+            }
+        }
+    }
+}
+
+/// A dish seen from above, empty.
+struct DishPicture: View {
+    let dish: Dish
+
+    var body: some View {
+        Image(dish.picture).resizable().interpolation(.high)
+            .aspectRatio(1, contentMode: .fit)
+            .clipShape(Circle())
+    }
+}

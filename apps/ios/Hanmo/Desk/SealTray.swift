@@ -329,11 +329,13 @@ private struct SealThumb: View {
     }
 }
 
-/// 印泥: a porcelain dish of cinnabar paste. Each pat of a finger or the pen on it coats the
+/// 印泥: a dish of cinnabar paste. Each pat of a finger or the pen on it coats the
 /// seal's face, and leaves the face pressed into the paste: deeper the harder the pat, a little
 /// askew as a hand sets it down, and closing over slowly afterward.
 struct SealDish: View {
     @ObservedObject var hand: SealHand
+    /// What the dish is made of.
+    var dish = Dish.standard
     @State private var down = false
     @State private var dents: [Dent] = []
 
@@ -365,20 +367,26 @@ struct SealDish: View {
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
+            // The dish's rim comes as far out in the view as the inkstone's does.
+            let across = side * 0.95
+            let paste = across * CGFloat(dish.pool)
+            // The paste lies in the dish's hollow, which is not quite at its middle.
+            let well = CGSize(width: CGFloat(dish.well.x) * across / 2, height: CGFloat(dish.well.y) * across / 2)
             ZStack {
-                PasteBox()
+                PasteDish(dish: dish, across: across, paste: paste, well: well)
                 TimelineView(.animation(paused: dents.isEmpty)) { clock in
                     ZStack {
                         ForEach(dents) { dent in
-                            SealDent(seal: dent.seal, height: side * 0.32)
+                            SealDent(seal: dent.seal, height: paste * 0.44)
                                 .opacity(dent.showing(at: clock.date))
                                 .rotationEffect(dent.turn)
                                 .offset(dent.at)
                         }
                     }
                 }
-                .frame(width: side * 0.7, height: side * 0.7)
+                .frame(width: paste * 0.96, height: paste * 0.96)
                 .clipShape(Circle())
+                .offset(well)
                 .allowsHitTesting(false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -386,7 +394,7 @@ struct SealDish: View {
                 PatReader { unit in
                     down = true
                     // Kept well inside the paste, wherever in the dish the touch landed.
-                    let reach = side * 0.13
+                    let reach = paste * 0.18
                     let at = CGSize(width: CGFloat(unit.x) * reach, height: CGFloat(unit.y) * reach)
                     dents.append(Dent(seal: hand.seal, at: at, turn: .degrees(.random(in: -9...9)), depth: 0.25))
                     if dents.count > 4 { dents.removeFirst(dents.count - 4) }
@@ -464,13 +472,33 @@ enum SealFaces {
     static func forget(_ seal: Seal) { kept[seal.id] = nil }
 }
 
-/// 印泥盒: a blue-and-white porcelain box of cinnabar paste with its lid off, seen from above:
-/// a vine painted round the rim under the glaze, the paste kneaded smooth. The picture is
-/// rendered ahead of time; the marks seals leave in the paste are drawn over it.
-private struct PasteBox: View {
+/// 印泥盘: the chosen dish with cinnabar paste kneaded smooth in it, seen from above. Both are
+/// pictures made ahead of time; the marks seals leave in the paste are drawn over them.
+private struct PasteDish: View {
+    let dish: Dish
+    /// How wide the dish is, and the paste in it.
+    let across: CGFloat
+    let paste: CGFloat
+    /// Where the paste's middle lies from the dish's.
+    let well: CGSize
+
     var body: some View {
-        if let picture = SealArt.pasteBox {
-            Image(uiImage: picture).resizable().interpolation(.high)
+        ZStack {
+            DishPicture(dish: dish).frame(width: across, height: across)
+            if let picture = SealArt.paste {
+                Image(uiImage: picture).resizable().interpolation(.high)
+                    .frame(width: paste, height: paste)
+                    // The wall's shadow on it, from the upper left, and its own on the floor.
+                    .overlay {
+                        Circle().strokeBorder(
+                            LinearGradient(colors: [.black.opacity(0.4), .clear, .white.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: paste * 0.05)
+                            .blur(radius: paste * 0.02)
+                            .clipShape(Circle())
+                    }
+                    .shadow(color: .black.opacity(0.3), radius: paste * 0.012, x: paste * 0.006, y: paste * 0.01)
+                    .offset(well)
+            }
         }
     }
 }

@@ -55,6 +55,9 @@ struct DeskView: View {
     /// Where the dock lies on screen, for the basket to stand on in portrait.
     @State private var dockFrame: CGRect = .zero
     @CurrentTray private var tray
+    @AppStorage(Dish.Place.ink.key) private var inkDish = Dish.standard.id
+    @AppStorage(Dish.Place.water.key) private var waterDish = Dish.standard.id
+    @AppStorage(Dish.Place.paste.key) private var pasteDish = Dish.standard.id
     /// The radii of the screen's (or the window's) corners, once read: the dock's corners run
     /// concentric with the nearest of them, its margin in.
     @State private var screenCorners: ScreenCorners?
@@ -814,15 +817,27 @@ struct DeskView: View {
         .accessibilityLabel(label)
     }
 
+    /// A point just off a rim button, on the side a panel with its arrow on `edge` opens to.
+    private static func clear(of edge: Edge) -> UnitPoint {
+        let gap = 0.15
+        switch edge {
+        case .bottom: return UnitPoint(x: 0.5, y: -gap)
+        case .top: return UnitPoint(x: 0.5, y: 1 + gap)
+        case .leading: return UnitPoint(x: 1 + gap, y: 0.5)
+        case .trailing: return UnitPoint(x: -gap, y: 0.5)
+        }
+    }
+
     /// 砚台，右下角换墨色。
     /// With a seal in the hand the paste box stands in its place.
-    /// `arrowEdge`: the side of the ink's panel its arrow is on, as for the brushes'.
+    /// `arrowEdge`: the side of the ink's panel its arrow is on, as for the brushes'. The panel
+    /// opens the other way: up, by default, from a tray along the bottom of the screen.
     @ViewBuilder
-    private func inkstone(side: CGFloat, rim: CGFloat, arrowEdge: Edge = .top, ring: Bool = false) -> some View {
+    private func inkstone(side: CGFloat, rim: CGFloat, arrowEdge: Edge = .bottom, ring: Bool = false) -> some View {
         if sealing {
-            SealDish(hand: sealHand).frame(width: side, height: side)
+            SealDish(hand: sealHand, dish: Dish.find(pasteDish)).frame(width: side, height: side)
         } else {
-            InkstoneCanvas(brush: session.brushState, ink: session.ink, brushKind: session.brush)
+            InkstoneCanvas(brush: session.brushState, ink: session.ink, brushKind: session.brush, dish: Dish.find(inkDish))
                 .frame(width: side, height: side)
                 .overlay {
                     // 含墨, round the dish, where there is no bar for it.
@@ -830,7 +845,11 @@ struct DeskView: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     rimButton(.inkDrop, label: "墨：颜色、浓淡、风干速度") { panel = .ink }
-                        .popover(isPresented: panelBinding(.ink), arrowEdge: arrowEdge) { InkPanel(session: session).panelBackground() }
+                        // The system's popover, whose arrow comes right up to what it hangs on:
+                        // hung on a point a little way off the button, it stands clear of it.
+                        .popover(isPresented: panelBinding(.ink), attachmentAnchor: .point(Self.clear(of: arrowEdge)), arrowEdge: arrowEdge) {
+                            InkPanel(session: session).panelBackground()
+                        }
                         .offset(x: rim, y: 4)
                 }
         }
@@ -856,7 +875,7 @@ struct DeskView: View {
                 .opacity(canvas.sealAway ? 0 : 1)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.setSealHome($0) }
         } else {
-            InkstoneCanvas(brush: session.brushState, ink: session.ink, brushKind: session.brush, water: true, epoch: session.waterEpoch)
+            InkstoneCanvas(brush: session.brushState, ink: session.ink, brushKind: session.brush, water: true, epoch: session.waterEpoch, dish: Dish.find(waterDish))
                 .frame(width: side, height: side)
                 .overlay(alignment: .bottomTrailing) {
                     rimButton(.sync, label: "换一盂清水") { session.changeWater() }
@@ -892,7 +911,7 @@ struct DeskView: View {
         return stack {
             // In landscape the dock is wider than a bowl by 12 a side, and the gauge below fills
             // it: the rim buttons reach out to the gauge's right end.
-            inkstone(side: bowl, rim: landscape ? 12 : 4, arrowEdge: onLeft ? .leading : .top, ring: ringed)
+            inkstone(side: bowl, rim: landscape ? 12 : 4, arrowEdge: onLeft ? .leading : landscape ? .top : .bottom, ring: ringed)
             waterBowl(side: bowl, rim: landscape ? 12 : 4)
             if barred {
                 gauge(vertical: !landscape)

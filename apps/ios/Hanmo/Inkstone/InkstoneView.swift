@@ -17,6 +17,8 @@ private struct InkUniforms {
     var sway = SIMD4<Float>()
     var metal = SIMD4<Float>()
     var prevPool = SIMD4<Float>()
+    var dishAt = SIMD4<Float>()
+    var dish = SIMD4<Float>()
 }
 
 /// Shared GPU pipelines, samplers and pre-baked static LUTs across all vessels (inkstone & water bowl).
@@ -43,6 +45,19 @@ private final class InkstoneShared {
 
     let silkTex: MTLTexture?
     let grainTex: MTLTexture?
+    private var dishTextures: [String: MTLTexture] = [:]
+
+    /// The picture of a dish, as the shader lays it under the liquid: read once each.
+    func dishTexture(_ dish: Dish) -> MTLTexture? {
+        if let kept = dishTextures[dish.id] { return kept }
+        guard let device, let picture = UIImage(named: dish.picture)?.cgImage else { return nil }
+        // The view draws in display values, not linear ones: the picture goes in as it is.
+        let texture = try? MTKTextureLoader(device: device).newTexture(cgImage: picture, options: [
+            .SRGB: false, .generateMipmaps: true, .textureStorageMode: MTLStorageMode.private.rawValue,
+        ])
+        dishTextures[dish.id] = texture
+        return texture
+    }
 
     private init() {
         guard let device = MTLCreateSystemDefaultDevice(),
@@ -250,6 +265,8 @@ struct InkstoneCanvas: UIViewRepresentable {
     /// The same vessel filled with clear water, for rinsing the brush.
     var water = false
     var epoch = 0
+    /// What the vessel is made of.
+    var dish = Dish.standard
 
     final class Coordinator {
         var ink: InkSettings
@@ -269,10 +286,11 @@ struct InkstoneCanvas: UIViewRepresentable {
         Coordinator(ink: ink, brushID: brushKind.id, water: water, epoch: epoch)
     }
 
-    func makeUIView(context: Context) -> InkstoneView { InkstoneView(brush: brush, water: water) }
+    func makeUIView(context: Context) -> InkstoneView { InkstoneView(brush: brush, water: water, dish: dish) }
 
     func updateUIView(_ view: InkstoneView, context: Context) {
         let c = context.coordinator
+        view.dish = dish
         if water, c.epoch != epoch {
             c.epoch = epoch
             view.resetLiquid()
@@ -296,7 +314,23 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     private static let filmGrid = 640
     private static let stepDT: Float = 1.0 / 60.0
     private static let poolRadius: Float = 0.60
-    private static let outerRadius: Float = 0.95
+    /// The dish's outer edge and the top of its wall, on the stone, where the ink's edge is
+    /// at `poolRadius`: as `u.dish` in Inkstone.metal.
+    private var outerRadius: Float { Self.poolRadius / dish.pool }
+    private var wallRadius: Float { outerRadius * min(dish.pool + 0.09, 0.96) }
+    /// How much of the stone the view shows: the rim of any dish comes to the same place in it.
+    private var shown: Float { outerRadius / 0.95 }
+    /// The middle of the dish, from the middle of the pool, which is the stone's.
+    private var dishCentre: SIMD2<Float> { -dish.well * outerRadius }
+    /// What the vessel is made of.
+    var dish: Dish {
+        didSet {
+            guard dish != oldValue else { return }
+            // What the wall held was laid on another wall.
+            resetFilm()
+            requestRedraw()
+        }
+    }
     /// Physical diameter the view represents, for sizing the tuft.
     private static let diameterCM: Float = 15
 
@@ -308,7 +342,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     private var dvg: MTLTexture?
     private var film: [MTLTexture] = []
     private var baseTex: MTLTexture?
-    private var baseKey: (w: Int, h: Int, gold: Bool) = (0, 0, false)
+    private var baseKey: (w: Int, h: Int, gold: Bool, dish: String) = (0, 0, false, "")
 
     // Each field runs only until its motion has settled back to rest.
     private var flowUntil: CFTimeInterval = 0
@@ -352,9 +386,10 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     private var sloshSpeed = SIMD2<Float>()
     private let start = CACurrentMediaTime()
 
-    init(brush: BrushState, water: Bool = false) {
+    init(brush: BrushState, water: Bool = false, dish: Dish = .standard) {
         self.brush = brush
         self.water = water
+        self.dish = dish
         super.init(frame: .zero, device: gpu.device)
         delegate = self
         colorPixelFormat = .bgra8Unorm
@@ -405,6 +440,13 @@ final class InkstoneView: MTKView, MTKViewDelegate {
             cb.makeRenderCommandEncoder(descriptor: rp)?.endEncoding()
         }
         cb.commit()
+    }
+
+    /// Wipes the wall clean of what 逼墨 left on it.
+    private func resetFilm() {
+        clearTextures(film)
+        filmUntil = 0
+        wallStained = false
     }
 
     /// Clears stirred ink/ripples when the water bowl is refilled with fresh water.
@@ -483,10 +525,18 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     // MARK: Brush tracking
 
     private func radius(_ uv: SIMD2<Float>) -> Float { simd_length(uv * 2 - 1) }
+    /// How far a place is from the middle of the dish, as `radius` is from the pool's.
+    private func rimRadius(_ uv: SIMD2<Float>) -> Float { simd_length(uv * 2 - 1 - dishCentre) }
+
+    /// A place in the view, on the stone (uv, 0…1, y down).
+    private func stoneUV(_ p: CGPoint) -> SIMD2<Float> {
+        let unit = SIMD2(Float(p.x / max(bounds.width, 1)), Float(p.y / max(bounds.height, 1)))
+        return (unit - 0.5) * shown + 0.5 + dishCentre * 0.5
+    }
 
     private func track(_ touch: UITouch, began: Bool) {
         let p = touch.preciseLocation(in: self)
-        let uv = SIMD2(Float(p.x / max(bounds.width, 1)), Float(p.y / max(bounds.height, 1)))
+        let uv = stoneUV(p)
         let isPencil = touch.type == .pencil
         if isPencil {
             let az = touch.azimuthUnitVector(in: self)
@@ -516,7 +566,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
                 lastTouchTime = touch.timestamp
             }
             let r = radius(uv)
-            if !water, r >= Self.poolRadius, r < Self.outerRadius {
+            if !water, r >= Self.poolRadius, rimRadius(uv) < outerRadius {
                 let distance = simd_length(delta)
                 let removed = brush.scrape(distance: distance, press: press)
                 let level = 0.1 + 0.3 * brush.load + min(1.1, removed * 45)
@@ -565,7 +615,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         switch g.state {
         case .began, .changed:
             let p = g.location(in: self)
-            tipUV = SIMD2(Float(p.x / max(bounds.width, 1)), Float(p.y / max(bounds.height, 1)))
+            tipUV = stoneUV(p)
             if #available(iOS 16.1, *) {
                 height = max(0.12, Float(g.zOffset))
             } else {
@@ -592,7 +642,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { wake() }
 
     private func ensureBaseTexture(_ cb: MTLCommandBuffer, width: Int, height: Int, isGold: Bool, uniforms: inout InkUniforms) -> MTLTexture? {
-        if let baseTex, baseKey == (width, height, isGold) {
+        if let baseTex, baseKey == (width, height, isGold, dish.id) {
             return baseTex
         }
         guard let device = gpu.device, let pso = gpu.baseBakePSO, width > 0, height > 0 else { return nil }
@@ -603,7 +653,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
             baseTex = device.makeTexture(descriptor: d)
         }
         guard let tex = baseTex else { return nil }
-        baseKey = (width, height, isGold)
+        baseKey = (width, height, isGold, dish.id)
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = tex
         rp.colorAttachments[0].loadAction = .dontCare
@@ -611,6 +661,8 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         if let enc = cb.makeRenderCommandEncoder(descriptor: rp) {
             enc.setRenderPipelineState(pso)
             enc.setFragmentBytes(&uniforms, length: MemoryLayout<InkUniforms>.stride, index: 0)
+            enc.setFragmentTexture(gpu.dishTexture(dish), index: 0)
+            enc.setFragmentSamplerState(gpu.mipClamp, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             enc.endEncoding()
         }
@@ -659,7 +711,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         let tuftLength = Float(kind.tuftCM) / Self.diameterCM * foreshorten
         let speed = simd_length(velocity)
         let isGold = !water && brush.poolMetal > 0
-        let onWall = touching && !inPool && radius(tipUV) < Self.outerRadius
+        let onWall = touching && !inPool && rimRadius(tipUV) < outerRadius
 
         let injectingDye = inPool && (water ? releasing : speed > 1e-4)
         if inPool && speed > 1e-4 { flowUntil = now + 6 }
@@ -691,6 +743,8 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         u.wash = SIMD4(brush.pigment, releasing ? 1 : 0)
         u.px = SIMD4(Float(dw), Float(dh), 1 / Float(Self.grid), 1 / Float(Self.grid))
         u.metal = SIMD4(isGold ? 1 : 0, 1, 1, wallStained ? 1 : 0)
+        u.dishAt = SIMD4(dishCentre.x, dishCentre.y, 0, 0)
+        u.dish = SIMD4(outerRadius, wallRadius, shown, gpu.dishTexture(dish) == nil ? 0 : 1)
 
         guard let base = ensureBaseTexture(cb, width: dw, height: dh, isGold: isGold, uniforms: &u) else { return }
 
