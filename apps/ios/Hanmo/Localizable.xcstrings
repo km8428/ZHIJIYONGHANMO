@@ -2939,103 +2939,103 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schreibwiedergabe"
+            "value" : "Wiedergabe"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Writing Replay"
+            "value" : "Replay"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Repetición de la escritura"
+            "value" : "Repetición"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Relecture du tracé"
+            "value" : "Relecture"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "लेखन रीप्ले"
+            "value" : "रीप्ले"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Putar Ulang Penulisan"
+            "value" : "Putar Ulang"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Replay della scrittura"
+            "value" : "Replay"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "書写リプレイ"
+            "value" : "リプレイ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "쓰기 다시 보기"
+            "value" : "다시 보기"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schrijfweergave"
+            "value" : "Herhaling"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odtwarzanie pisania"
+            "value" : "Powtórka"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Replay da escrita"
+            "value" : "Replay"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Повтор написания"
+            "value" : "Повтор"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เล่นซ้ำการเขียน"
+            "value" : "เล่นซ้ำ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yazım Tekrarı"
+            "value" : "Tekrar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Повтор написання"
+            "value" : "Повтор"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phát lại nét viết"
+            "value" : "Phát lại"
           }
         },
         "zh-Hant" : {
@@ -12939,103 +12939,103 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Neues Blatt auslegen"
+            "value" : "Neues Blatt"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lay Out a New Sheet"
+            "value" : "New Paper"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poner una hoja nueva"
+            "value" : "Hoja nueva"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Changer de feuille"
+            "value" : "Nouvelle feuille"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "नया काग़ज़ बिछाएँ"
+            "value" : "नया काग़ज़"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ganti Kertas Baru"
+            "value" : "Kertas Baru"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cambia foglio"
+            "value" : "Nuovo foglio"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新しい紙に替える"
+            "value" : "新しい紙"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "새 종이로 교체"
+            "value" : "새 종이"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leg een nieuw vel neer"
+            "value" : "Nieuw vel"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rozłóż nowy arkusz"
+            "value" : "Nowy arkusz"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trocar por uma folha nova"
+            "value" : "Nova folha"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Взять новый лист"
+            "value" : "Новый лист"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เปลี่ยนกระดาษใหม่"
+            "value" : "กระดาษใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yeni Kâğıt Ser"
+            "value" : "Yeni Kâğıt"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Взяти новий аркуш"
+            "value" : "Новий аркуш"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thay giấy mới"
+            "value" : "Giấy mới"
           }
         },
         "zh-Hant" : {
@@ -17007,43 +17007,43 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tischoberfläche"
+            "value" : "Tisch"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desk Surface"
+            "value" : "Desk"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Superficie del escritorio"
+            "value" : "Escritorio"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Surface du bureau"
+            "value" : "Bureau"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "मेज़ की सतह"
+            "value" : "मेज़"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permukaan Meja"
+            "value" : "Meja"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Superficie della scrivania"
+            "value" : "Scrivania"
           }
         },
         "ja" : {
@@ -17055,49 +17055,49 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "책상 상판"
+            "value" : "책상"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bureaublad"
+            "value" : "Bureau"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Blat biurka"
+            "value" : "Biurko"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Superfície"
+            "value" : "Mesa"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Поверхность"
+            "value" : "Стол"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "พื้นโต๊ะ"
+            "value" : "โต๊ะ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Masa Yüzeyi"
+            "value" : "Masa"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Поверхня"
+            "value" : "Стіл"
           }
         },
         "vi" : {
@@ -24120,119 +24120,6 @@
         }
       }
     },
-    "笔：压感灵敏度、防抖" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pinsel: Druckempfindlichkeit, Stabilisierung"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brush: pressure sensitivity, stabilization"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pincel: sensibilidad a la presión, estabilización"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pinceau : sensibilité à la pression, stabilisation"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ब्रश: दबाव संवेदनशीलता, स्थिरीकरण"
-          }
-        },
-        "id" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kuas: sensitivitas tekanan, stabilisasi"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pennello: sensibilità alla pressione, stabilizzazione"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "筆：筆圧感度、手ぶれ補正"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "붓: 필압 민감도, 손떨림 보정"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Penseel: drukgevoeligheid, stabilisatie"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pędzel: czułość nacisku, stabilizacja"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pincel: sensibilidade à pressão, estabilização"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Кисть: чувствительность к нажиму, стабилизация"
-          }
-        },
-        "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "พู่กัน: ความไวแรงกด กันสั่น"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fırça: basınç duyarlılığı, sabitleme"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пензель: чутливість до натиску, стабілізація"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bút: độ nhạy lực nhấn, chống rung"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "筆：壓力靈敏度、防手震"
-          }
-        }
-      }
-    },
     "米字格" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -28135,7 +28022,7 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wijzig naam"
+            "value" : "Hernoem"
           }
         },
         "pl" : {
@@ -28165,7 +28052,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yeniden Adlandır"
+            "value" : "Adlandır"
           }
         },
         "uk" : {
@@ -45821,7 +45708,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Beispiel wiederherstellen"
+            "value" : "Zurücksetzen"
           }
         },
         "en" : {
@@ -45833,19 +45720,19 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Restaurar ejemplo"
+            "value" : "Restaurar"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rétablir l’exemple"
+            "value" : "Rétablir"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "नमूना पुनर्स्थापित करें"
+            "value" : "रीसेट करें"
           }
         },
         "id" : {
@@ -45857,7 +45744,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ripristina esempio"
+            "value" : "Ripristina"
           }
         },
         "ja" : {
@@ -45875,25 +45762,25 @@
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Voorbeeld herstellen"
+            "value" : "Herstel"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Przywróć przykład"
+            "value" : "Przywróć"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Restaurar exemplo"
+            "value" : "Restaurar"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Восстановить образец"
+            "value" : "Восстановить"
           }
         },
         "th" : {
@@ -45905,13 +45792,13 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Örneği geri yükle"
+            "value" : "Geri Yükle"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Відновити зразок"
+            "value" : "Відновити"
           }
         },
         "vi" : {

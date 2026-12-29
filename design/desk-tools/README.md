@@ -54,7 +54,7 @@
 
 ## 纸叠里的纸
 
-`paper.py` 同样不依赖工程文件：脚本建三张带折痕、起伏和翘角的灰纸，借 `brushes.blend` 的灯光渲染，换算成 `Sheet-N-shade`（明暗和投影）
+`paper.py` 同样不依赖工程文件：脚本建三张带折痕、起伏和翘角的灰纸（纸边是手工纸的毛边，不是裁出来的直边），借 `brushes.blend` 的灯光渲染，换算成 `Sheet-N-shade`（明暗和投影）
 与 `Sheet-N-mask`（轮廓）。App 把纸的颜色裁成轮廓的形状再盖上明暗（`PaperSheet`，`DeskObjects.swift`），两张图随纸叠的形状拉伸。
 
 ```sh

@@ -247,6 +247,69 @@ static float feltAlong(float x, float length, float side, float corner) {
     return edge.sample(still, (q + shape.x) / (shape.y + 2.0 * shape.x)) * color.a;
 }
 
+// Where along a rendered side a point `x` reads on a side of `length` whose ends are rounded
+// off, `r0` and `r1` of it: only what the render has between its corners, over and over, every
+// other time the other way round, from where one round ends to where the other begins.
+static float feltBetween(float x, float length, float r0, float r1, float side, float corner) {
+    float between = side - 2.0 * corner;
+    float run = max(1.0, length - r0 - r1);
+    float times = max(1.0, 2.0 * floor(run / between * 0.5 + 0.25) + 1.0);
+    float v = clamp((x - r0) / run, 0.0, 1.0) * times;
+    float k = min(floor(v), times - 1.0);
+    float f = v - k;
+    if (fmod(k, 2.0) > 0.5) f = 1.0 - f;
+    return corner + f * between;
+}
+
+// The felt's edge round a mat some of whose corners are cut round, `radii` of them (top left,
+// top right, bottom right, bottom left; none where a corner is left square, which is then the
+// render's own). The render's corners are square, so at a round one neither is used: each
+// side's edge is carried on round the corner along the arc (the render read on past the side's
+// end, the other way round, so that it meets itself), and half way round it gives way to the
+// edge of the side it is turning into, which is lit as that side is.
+[[ stitchable ]] half4 feltEdgeRound(float2 pos, half4 color, float2 size, float3 shape, float4 radii, texture2d<half> edge) {
+    constexpr sampler still(address::clamp_to_edge, filter::linear);
+    float2 p = pos - shape.x;
+    float side = shape.y, deep = shape.y * 0.5;
+    float most = min(size.x, size.y) * 0.5;
+    float corner = min(shape.z, most);
+    bool right = p.x > size.x * 0.5, low = p.y > size.y * 0.5;
+    // How far in from the nearer side each way.
+    float2 e = float2(right ? size.x - p.x : p.x, low ? size.y - p.y : p.y);
+    float4 rr = min(radii, most);
+    // How much of a side each corner takes: its round, or the render's corner where it is square.
+    float4 ends = float4(rr.x > 0.5 ? rr.x : corner, rr.y > 0.5 ? rr.y : corner, rr.z > 0.5 ? rr.z : corner, rr.w > 0.5 ? rr.w : corner);
+    float r = low ? (right ? rr.z : rr.w) : (right ? rr.y : rr.x);
+    float2 across = low ? float2(ends.w, ends.z) : float2(ends.x, ends.y);
+    float2 down = right ? float2(ends.y, ends.z) : float2(ends.x, ends.w);
+    float whole = side + 2.0 * shape.x;
+    float2 a, b;
+    float share;
+    if (r <= 0.5 && e.x < corner && e.y < corner) {
+        // A square corner: the render's, as it is.
+        a = float2(right ? side - e.x : e.x, low ? side - e.y : e.y);
+        b = a;
+        share = 0.0;
+    } else if (r > 0.5 && e.x < r && e.y < r) {
+        // From the middle of the round out towards the corner.
+        float2 v = float2(r - e.x, r - e.y);
+        float depth = r - length(v);
+        // 0 where the side across ends, a quarter turn where the side down does.
+        float turn = atan2(v.x, v.y);
+        float sa = r * turn, sb = r * (1.5707963 - turn);
+        a = float2(right ? side - shape.z - sa : shape.z + sa, low ? side - depth : depth);
+        b = float2(right ? side - depth : depth, low ? side - shape.z - sb : shape.z + sb);
+        share = smoothstep(0.3, 0.7, turn / 1.5707963);
+    } else {
+        a = float2(feltBetween(p.x, size.x, across.x, across.y, side, shape.z), low ? side - min(e.y, deep) : min(e.y, deep));
+        b = float2(right ? side - min(e.x, deep) : min(e.x, deep), feltBetween(p.y, size.y, down.x, down.y, side, shape.z));
+        share = e.x < e.y ? 1.0 : 0.0;
+    }
+    half4 ca = edge.sample(still, (a + shape.x) / whole);
+    half4 cb = edge.sample(still, (b + shape.x) / whole);
+    return mix(ca, cb, half(share)) * color.a;
+}
+
 // A grey picture in two colours: its darks `low`, its lights `high`. For a cloth woven of two
 // yarns, whose picture says which yarn is where.
 [[ stitchable ]] half4 duotone(float2 pos, half4 color, half4 low, half4 high) {

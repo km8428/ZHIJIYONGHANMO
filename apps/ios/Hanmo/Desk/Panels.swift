@@ -634,12 +634,13 @@ struct CopybookPanel: View {
 
 // MARK: - Pencil
 
-/// How the Pencil is read: pressure response and stabilising. Kept between launches.
-struct PenPanel: View {
+/// How the Pencil is read: pressure response and stabilising. Kept between launches. They are
+/// the brush's, and are set where the brush is chosen.
+struct PenSettings: View {
     @ObservedObject var session: DeskSession
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        Group {
             PanelSection(title: "压感灵敏度") {
                 HStack {
                     Text("沉稳").font(.system(size: 13, design: .serif))
@@ -663,8 +664,6 @@ struct PenPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(20)
-        .frame(width: 340)
     }
 }
 
@@ -712,6 +711,7 @@ struct BrushPanel: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            PenSettings(session: session)
         }
         .padding(20)
         .frame(width: 340)

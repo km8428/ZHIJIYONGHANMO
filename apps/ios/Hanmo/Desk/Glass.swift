@@ -64,6 +64,22 @@ struct ScreenCorners: Equatable {
                                     bottomTrailing: near(CGPoint(x: frame.maxX, y: frame.maxY)),
                                     topTrailing: near(CGPoint(x: frame.maxX, y: frame.minY)))
     }
+
+    /// Corners for a shape lying at `frame` in the window that runs concentric with the window
+    /// only where it lies in one of its corners: there, the window's radius less how far in the
+    /// shape's corner is; 0 at a corner out of reach of the window's round. Nothing where none
+    /// of its corners is in one.
+    func concentric(with frame: CGRect) -> RectangleCornerRadii? {
+        func radius(_ r: CGFloat, _ dx: CGFloat, _ dy: CGFloat) -> CGFloat {
+            let far = max(dx, dy)
+            // Within the corner's round, and enough of it left to be seen as one.
+            return far >= 0 && r - far >= 8 ? r - far : 0
+        }
+        let left = frame.minX, top = frame.minY, right = size.width - frame.maxX, bottom = size.height - frame.maxY
+        let found = RectangleCornerRadii(topLeading: radius(topLeft, left, top), bottomLeading: radius(bottomLeft, left, bottom),
+                                         bottomTrailing: radius(bottomRight, right, bottom), topTrailing: radius(topRight, right, top))
+        return max(found.topLeading, found.topTrailing, found.bottomLeading, found.bottomTrailing) > 0 ? found : nil
+    }
 }
 
 /// Reads the radii of the corners of the window the desk is in: the screen's own corners when

@@ -11,8 +11,7 @@
 | 老榆木 `elm` | `teak_veneer_diff_4k.jpg` | [Poly Haven · Teak Veneer](https://polyhaven.com/a/teak_veneer) | CC0 |
 | 乌木 `ebony` | `smoke_speckled_veneer_diff_4k.jpg` | [Poly Haven · Smoke Speckled Veneer](https://polyhaven.com/a/smoke_speckled_veneer) | CC0 |
 | 碳化竹 `bamboo` | `bamboo_veneer_diff_4k.jpg` | [Poly Haven · Bamboo Veneer](https://polyhaven.com/a/bamboo_veneer) | CC0 |
-| 纯白、雾灰、哑光黑、默认 | `beige_wall_002_diff_2k.jpg` | [Poly Haven · Beige Wall 002](https://polyhaven.com/a/beige_wall_002) | CC0 |
-| 金属托盘（银色、深空灰） | `Metal027_2K-JPG_Roughness.jpg` | [ambientCG · Metal 027](https://ambientcg.com/view?id=Metal027) | CC0 |
+| 金属托盘（银色、深空灰），以及纯白、雾灰、哑光黑、默认这几种素色桌面 | `Metal027_2K-JPG_Roughness.jpg` | [ambientCG · Metal 027](https://ambientcg.com/view?id=Metal027) | CC0 |
 | 毛毡 | `source/felt.png`（在仓库里，不用下载） | 用 GPT 图像生成的压实羊毛毡俯拍图，`make.py` 把它接成可无缝平铺 | 自制 |
 | 亚麻桌布 | `source/linen.png`（在仓库里，不用下载） | 照一张实拍的混纺亚麻用 GPT 图像生成的俯拍图（深浅两种纱线混织），`make.py` 按整数根纱线裁切后接成可无缝平铺 | 自制 |
 
@@ -32,4 +31,4 @@ python design/desk-surfaces/make.py <放原图的文件夹>
 [`DeskMaterial.swift`](../../apps/ios/Hanmo/Desk/DeskMaterial.swift) 里给对应的预设填上 `picture`。
 
 毛毡和素色桌面各只有一张灰度图，颜色由 App 乘上去（`FeltFill`、`WoodSurface`），所以换颜色不用重新生成。
-素色桌面那张取 2K 的 Diffuse JPG；脚本会打印它的平均亮度，改了颗粒强弱后要把这个数填回 `WoodSurface.matteLight`。
+素色桌面和托盘用同一张喷砂颗粒（均匀细密，没有坑点和抹痕），只是更淡；脚本会打印它的平均亮度，改了颗粒强弱后要把这个数填回 `WoodSurface.matteLight`。
