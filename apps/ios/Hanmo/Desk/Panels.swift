@@ -93,7 +93,7 @@ struct EraserPanel: View {
             if mode == .free {
                 PanelSection(title: "橡皮大小") {
                     HStack(spacing: 12) {
-                        Slider(value: $session.eraserSize, in: 0.3...8)
+                        PanelSlider(title: nil, value: $session.eraserSize.double, range: 0.3...8, low: .dotSmall, high: .dotLarge, named: "橡皮大小")
                         // A hint of the size, not to scale.
                         ZStack {
                             Circle()
@@ -110,7 +110,7 @@ struct EraserPanel: View {
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .panelWidth(340)
     }
 }
 
@@ -120,13 +120,19 @@ struct EraserPanel: View {
 /// A slider of the panels' own: its name and its reading above a broad track, which may be
 /// painted with what it sets (色温: the colours of the light from one end to the other).
 struct PanelSlider: View {
-    let title: LocalizedStringKey
+    /// Its name above the track; without one the track stands alone, under a heading of its own.
+    let title: LocalizedStringKey?
     @Binding var value: Double
     let range: ClosedRange<Double>
     var reading: String?
     /// Symbols at the track's two ends, for what less and more of it is.
     var low: Icon?
     var high: Icon?
+    /// Words at the two ends, in place of symbols.
+    var lowText: LocalizedStringKey?
+    var highText: LocalizedStringKey?
+    /// What it is called aloud, where it has no title.
+    var named: LocalizedStringKey?
     /// What the track is painted with from end to end, in place of a fill up to the value.
     var colours: [Color]?
     /// Where the fill starts from: the middle, for a value that goes either way.
@@ -154,11 +160,13 @@ struct PanelSlider: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title).font(.system(size: 13))
-                Spacer()
-                if let reading {
-                    Text(verbatim: reading).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+            if let title {
+                HStack {
+                    Text(title).font(.system(size: 13))
+                    Spacer()
+                    if let reading {
+                        Text(verbatim: reading).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+                    }
                 }
             }
             GeometryReader { geo in
@@ -180,11 +188,15 @@ struct PanelSlider: View {
                             .offset(x: origin == nil ? 0 : min(x, from) - round)
                         HStack {
                             // The near end is under the fill, unless the fill starts from the middle.
-                            if let low { IconView(low, size: 15, inverted: origin == nil) }
+                            if let low { IconView(low, size: 19, inverted: origin == nil) }
+                            if let lowText {
+                                Text(lowText).foregroundStyle(origin == nil ? AnyShapeStyle(.background) : AnyShapeStyle(.secondary))
+                            }
                             Spacer()
-                            if let high { IconView(high, size: 15) }
+                            if let high { IconView(high, size: 19) }
+                            if let highText { Text(highText) }
                         }
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 13, weight: .medium, design: .serif))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
                     }
@@ -225,7 +237,7 @@ struct PanelSlider: View {
                 ended()
             }
             .accessibilityElement()
-            .accessibilityLabel(title)
+            .accessibilityLabel(title ?? named ?? "")
             .accessibilityValue(Text(verbatim: reading ?? "\(Int((part * 100).rounded()))%"))
             .accessibilityAdjustableAction { way in
                 let step = step ?? (range.upperBound - range.lowerBound) / 20
@@ -257,32 +269,30 @@ struct LightThumb: View {
     }
 }
 
-/// What 下雪 looks like, small: a stroke on red paper with snow lying on it and more coming down.
+/// What 下雪 looks like, small: one stroke on red paper with the snow lying on it, as the app
+/// itself drew it, and more coming down.
 struct SnowThumb: View {
-    private static let flakes: [(x: Double, y: Double, r: Double)] = [
-        (0.1, 0.16, 1.6), (0.24, 0.34, 1.1), (0.36, 0.1, 1.9), (0.5, 0.26, 1.2), (0.63, 0.14, 1.5), (0.78, 0.3, 1.9),
-        (0.9, 0.12, 1.2), (0.16, 0.72, 1.3), (0.44, 0.86, 1.7), (0.7, 0.8, 1.1), (0.88, 0.66, 1.6), (0.3, 0.6, 1.0),
+    /// Flakes: where, how large, and how far out of focus.
+    private static let flakes: [(x: Double, y: Double, r: Double, soft: Double)] = [
+        (0.09, 0.2, 1.3, 0), (0.22, 0.52, 0.9, 0), (0.3, 0.12, 2.4, 1.2), (0.82, 0.16, 1.2, 0), (0.93, 0.5, 2.2, 1.1),
+        (0.12, 0.8, 1.1, 0), (0.84, 0.82, 1.4, 0), (0.72, 0.36, 0.8, 0), (0.05, 0.56, 2.0, 1.0),
     ]
 
     var body: some View {
-        Canvas { context, size in
-            let w = size.width, h = size.height
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.72, green: 0.13, blue: 0.1)))
-            let stroke = CGRect(x: w * 0.2, y: h * 0.48, width: w * 0.6, height: h * 0.2)
-            context.fill(Path(roundedRect: stroke, cornerRadius: stroke.height / 2), with: .color(.black.opacity(0.9)))
-            // The snow lies along the top of the stroke, heaped a little in the middle.
-            var snow = Path()
-            snow.move(to: CGPoint(x: stroke.minX + 3, y: stroke.minY + stroke.height * 0.34))
-            snow.addQuadCurve(to: CGPoint(x: stroke.maxX - 3, y: stroke.minY + stroke.height * 0.34),
-                              control: CGPoint(x: stroke.midX, y: stroke.minY - stroke.height * 0.62))
-            snow.addQuadCurve(to: CGPoint(x: stroke.minX + 3, y: stroke.minY + stroke.height * 0.34),
-                              control: CGPoint(x: stroke.midX, y: stroke.minY + stroke.height * 0.2))
-            context.fill(snow, with: .color(.white))
-            for flake in Self.flakes {
-                let at = CGRect(x: w * flake.x - flake.r, y: h * flake.y - flake.r, width: flake.r * 2, height: flake.r * 2)
-                context.fill(Path(ellipseIn: at), with: .color(.white.opacity(0.9)))
+        Color(red: 0.72, green: 0.1, blue: 0.08)
+            .overlay { Image("SnowThumb").resizable().scaledToFill() }
+            .overlay {
+                Canvas { context, size in
+                    for flake in Self.flakes {
+                        let spot = CGRect(x: size.width * flake.x - flake.r, y: size.height * flake.y - flake.r,
+                                          width: flake.r * 2, height: flake.r * 2)
+                        var layer = context
+                        if flake.soft > 0 { layer.addFilter(.blur(radius: flake.soft)) }
+                        layer.fill(Path(ellipseIn: spot), with: .color(.white.opacity(flake.soft > 0 ? 0.6 : 0.92)))
+                    }
+                }
             }
-        }
+            .clipped()
     }
 }
 
@@ -411,8 +421,9 @@ struct EffectsPanel: View {
                             }
                         Text(style.name)
                             .font(.system(size: 11, weight: chosen ? .semibold : .regular, design: .serif))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
+                            // A long name takes a second line: all of them stay one size.
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
                     }
                     .contentShape(Rectangle())
                 }
@@ -431,7 +442,7 @@ struct EffectsPanel: View {
                         low: .rotateLeft, high: .rotateRight, origin: 0)
             if DeskLight.isWindow(light) {
                 PanelSlider(title: "影长", value: $slant, range: 0...1, low: .sunMax, high: .sunHorizon)
-                PanelSlider(title: "移动速度", value: $speed, range: 0...1, low: .pause, high: .forward)
+                PanelSlider(title: "移动速度", value: $speed, range: 0...1, low: .tortoise, high: .hare)
             } else {
                 PanelSlider(title: "风速", value: $wind, range: 0...1, low: .pause, high: .wind)
             }
@@ -455,7 +466,7 @@ struct EffectsPanel: View {
             .padding(20)
         }
         // A popover is as large as this would be; a sheet from the bottom is as wide as the screen.
-        .frame(idealWidth: 340, maxWidth: Device.isPhone ? .infinity : 340)
+        .panelWidth(340)
         .frame(idealHeight: 580)
         .animation(.easeOut(duration: 0.2), value: snow != nil)
         .animation(.easeOut(duration: 0.2), value: light)
@@ -510,7 +521,7 @@ struct CopybookPanel: View {
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .panelWidth(340)
         .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
         .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.image]) { result in
             guard case .success(let url) = result else { return }
@@ -571,25 +582,13 @@ struct CopybookPanel: View {
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
         }
         PanelSection(title: "深浅　\(Int((c.opacity * 100).rounded()))%") {
-            HStack {
-                Text("淡").font(.system(size: 13, design: .serif))
-                Slider(value: opacity, in: 0.05...1)
-                Text("浓").font(.system(size: 13, design: .serif))
-            }
+            PanelSlider(title: nil, value: opacity.double, range: 0.05...1, low: .dropOutline, high: .inkDrop, named: "深浅")
         }
         PanelSection(title: "大小　纸宽的 \(Int((c.width * 100).rounded()))%") {
-            HStack {
-                Text("小").font(.system(size: 13, design: .serif))
-                Slider(value: size, in: -4...2)
-                Text("大").font(.system(size: 13, design: .serif))
-            }
+            PanelSlider(title: nil, value: size.double, range: -4...2, low: .zoomOut, high: .zoomIn, named: "大小")
         }
         PanelSection(title: "旋转　\(Int((c.rotation * 180 / .pi).rounded()))°") {
-            HStack {
-                Text("左").font(.system(size: 13, design: .serif))
-                Slider(value: degrees, in: -180...180)
-                Text("右").font(.system(size: 13, design: .serif))
-            }
+            PanelSlider(title: nil, value: degrees.double, range: -180...180, low: .rotateLeft, high: .rotateRight, named: "旋转", origin: 0)
         }
         VStack(spacing: 10) {
             HStack(spacing: 10) {
@@ -642,22 +641,14 @@ struct PenSettings: View {
     var body: some View {
         Group {
             PanelSection(title: "压感灵敏度") {
-                HStack {
-                    Text("沉稳").font(.system(size: 13, design: .serif))
-                    Slider(value: $session.pressure, in: 0...1)
-                    Text("灵敏").font(.system(size: 13, design: .serif))
-                }
+                PanelSlider(title: nil, value: $session.pressure.double, range: 0...1, low: .touchFirm, high: .touchLight, named: "压感灵敏度")
                 Text("越灵敏，越轻的力就能把笔按开；偏沉稳时要用力才会写粗。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             PanelSection(title: "防抖强度") {
-                HStack {
-                    Text("关").font(.system(size: 13, design: .serif))
-                    Slider(value: $session.stabilizer, in: 0...1)
-                    Text("强").font(.system(size: 13, design: .serif))
-                }
+                PanelSlider(title: nil, value: $session.stabilizer.double, range: 0...1, low: .lineShaky, high: .lineSteady, named: "防抖强度")
                 Text("越强，线条越平滑、手抖越不明显，但笔迹会略微慢于手；写小字或快速转折时宜调低。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -673,6 +664,13 @@ struct BrushPanel: View {
     @ObservedObject var session: DeskSession
 
     var body: some View {
+        // There is more of it than half a phone's screen is tall.
+        ScrollView { choices }
+            .scrollBounceBehavior(.basedOnSize)
+            .panelWidth(340)
+    }
+
+    private var choices: some View {
         VStack(alignment: .leading, spacing: 18) {
             PanelSection(title: "毛笔") {
                 ForEach(BrushKind.presets) { kind in
@@ -681,16 +679,19 @@ struct BrushPanel: View {
                         session.brush = kind
                     } label: {
                         HStack(spacing: 12) {
-                            BrushHead(kind: kind)
-                                .frame(width: 104, height: 38)
-                                .shadow(color: .black.opacity(0.3), radius: 2, x: 1, y: 2)
+                            // The name on the left and the brush on the right, as they lie on the tray.
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(kind.localizedName).font(.system(size: 16, weight: .semibold, design: .serif))
+                                HStack(spacing: 6) {
+                                    Text(kind.localizedName).font(.system(size: 16, weight: .semibold, design: .serif))
+                                    if selected { IconView(.checkmark, size: 16) }
+                                }
                                 Text(kind.localizedDetail).font(.system(size: 12)).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer()
-                            if selected { IconView(.checkmark, size: 18) }
+                            Spacer(minLength: 0)
+                            BrushHead(kind: kind)
+                                .frame(width: 104, height: 38)
+                                .shadow(color: .black.opacity(0.3), radius: 2, x: 1, y: 2)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -701,11 +702,7 @@ struct BrushPanel: View {
                 }
             }
             PanelSection(title: "粗细　最宽约 \(String(format: "%.1f", session.brush.widthCM * session.brushScale)) 厘米") {
-                HStack(spacing: 10) {
-                    Circle().fill(.primary).frame(width: 5, height: 5)
-                    Slider(value: $session.brushScale, in: 0.5...1.8)
-                    Circle().fill(.primary).frame(width: 15, height: 15)
-                }
+                PanelSlider(title: nil, value: $session.brushScale.double, range: 0.5...1.8, low: .dotSmall, high: .dotLarge, named: "粗细")
             }
             Text("用力下压笔画变粗；放倒笔杆可出侧锋；行笔快、墨少时出飞白。")
                 .font(.system(size: 12))
@@ -714,7 +711,6 @@ struct BrushPanel: View {
             PenSettings(session: session)
         }
         .padding(20)
-        .frame(width: 340)
     }
 }
 
@@ -764,51 +760,62 @@ struct InkPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             PanelSection(title: "墨色") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
-                    ForEach(InkColor.presets) { ink in
-                        let selected = ink.id == session.ink.color.id
-                        Button {
-                            session.ink.color = ink
-                        } label: {
-                            VStack(spacing: 5) {
+                // Five to a row and no names under them: the first and the last stand on the lines
+                // the headings and the sliders keep. The one in use draws in to leave room for its
+                // ring, so that every one is the same size across.
+                let cells: [InkColor?] = InkColor.presets.map { $0 } + [nil]
+                let across = 5
+                let size: CGFloat = 46
+                VStack(spacing: 12) {
+                    ForEach(0..<(cells.count + across - 1) / across, id: \.self) { row in
+                        HStack(spacing: 0) {
+                            ForEach(0..<across, id: \.self) { column in
+                                let at = row * across + column
+                                if column > 0 { Spacer(minLength: 0) }
                                 Group {
-                                    if ink.isGold {
-                                        GoldInkSwatch(diameter: 38)
+                                    if at >= cells.count {
+                                        Color.clear
+                                    } else if let ink = cells[at] {
+                                        let selected = ink.id == session.ink.color.id
+                                        Button {
+                                            session.ink.color = ink
+                                        } label: {
+                                            let dot = selected ? size - 10 : size
+                                            Group {
+                                                if ink.isGold {
+                                                    GoldInkSwatch(diameter: dot)
+                                                } else {
+                                                    Circle().fill(ink.rgb.color)
+                                                }
+                                            }
+                                            .frame(width: dot, height: dot)
+                                            .frame(width: size, height: size)
+                                            .overlay {
+                                                if selected { Circle().strokeBorder(Color.primary.opacity(0.9), lineWidth: 2.5) }
+                                            }
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(Text(ink.localizedName))
+                                        .accessibilityAddTraits(selected ? .isSelected : [])
                                     } else {
-                                        Circle().fill(ink.rgb.color)
+                                        ColorPicker("自调墨色", selection: custom, supportsOpacity: false)
+                                            .labelsHidden()
+                                            // The system's well is 28 across: brought up to the colours beside it.
+                                            .scaleEffect(size / 28)
                                     }
                                 }
-                                    .frame(width: 38, height: 38)
-                                    .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1).padding(-4))
-                                Text(ink.localizedName).font(.system(size: 12, design: .serif))
+                                .frame(width: size, height: size)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 64)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                     }
-                    VStack(spacing: 5) {
-                        ColorPicker("自调墨色", selection: custom, supportsOpacity: false)
-                            .labelsHidden()
-                            .frame(width: 38, height: 38)
-                        Text("自调").font(.system(size: 12, design: .serif))
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 64)
                 }
             }
             PanelSection(title: "浓淡") {
-                HStack {
-                    Text("淡").font(.system(size: 13, design: .serif))
-                    Slider(value: $session.ink.concentration, in: 0...1)
-                    Text("浓").font(.system(size: 13, design: .serif))
-                }
+                PanelSlider(title: nil, value: $session.ink.concentration.double, range: 0...1, low: .dropOutline, high: .inkDrop, named: "浓淡")
             }
             PanelSection(title: "风干速度") {
-                HStack {
-                    Text("慢").font(.system(size: 13, design: .serif))
-                    Slider(value: $session.ink.drying, in: 0...1)
-                    Text("快").font(.system(size: 13, design: .serif))
-                }
+                PanelSlider(title: nil, value: $session.ink.drying.double, range: 0...1, low: .tortoise, high: .hare, named: "风干速度")
                 Text("干得越慢，墨在纸上洇开的时间越长。换墨后需重新蘸墨，笔上旧墨会与新墨相混，可先在笔洗里洗笔。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -816,22 +823,27 @@ struct InkPanel: View {
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .panelWidth(340)
     }
 }
 
 // MARK: - 书桌
 
 struct DeskPanel: View {
+    /// In a popover or a sheet, not on a page of its own.
+    var inPanel = false
+    /// As wide as a popover; nil where it takes the width it is given.
+    var width: CGFloat? = 380
     @AppStorage("deskMaterial") private var materialID = DeskMaterial.automaticID
     @AppStorage("feltColor") private var feltID = FeltColor.automaticID
     @AppStorage("trayMaterial") private var trayID = TrayMaterial.automaticID
-    @AppStorage(Dish.Place.ink.key) private var inkDish = Dish.standard.id
-    @AppStorage(Dish.Place.water.key) private var waterDish = Dish.standard.id
-    @AppStorage(Dish.Place.paste.key) private var pasteDish = Dish.standard.id
+    @AppStorage(Dish.Place.ink.key) private var inkDish = Dish.Place.ink.standard
+    @AppStorage(Dish.Place.water.key) private var waterDish = Dish.Place.water.standard
+    @AppStorage(Dish.Place.paste.key) private var pasteDish = Dish.Place.paste.standard
     /// Which of the three dishes is being chosen.
     @State private var place = Dish.Place.ink
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.systemScheme) private var system
     /// What 自动 comes to for the felt and the tray: they follow the system, not the desk.
     private var dark: Bool { (system ?? scheme) == .dark }
@@ -850,9 +862,9 @@ struct DeskPanel: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1))
                                 Text(material.localizedName).font(.system(size: 11, weight: selected ? .semibold : .regular, design: .serif))
-                                    // One line, smaller where the name is long: on two it pushed its swatch out of the row.
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.6)
+                                    // A long name takes a second line: all of them stay one size.
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
                             }
                             .contentShape(Rectangle())
                         }
@@ -897,8 +909,9 @@ struct DeskPanel: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1))
                                 Text(localized(tray.name)).font(.system(size: 12, weight: selected ? .semibold : .regular, design: .serif))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.6)
+                                    // A long name takes a second line: all of them stay one size.
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
                             }
                             .contentShape(Rectangle())
                         }
@@ -913,7 +926,8 @@ struct DeskPanel: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 let chosen = dishBinding(place)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: 6), spacing: 10) {
+                // Four across where it is narrow, a popover or a phone: six leave a name no room.
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: inPanel || width != nil || sizeClass == .compact ? 4 : 6), spacing: 10) {
                     ForEach(Dish.presets) { dish in
                         let selected = dish.id == chosen.wrappedValue
                         Button {
@@ -924,9 +938,12 @@ struct DeskPanel: View {
                                     .shadow(color: .black.opacity(0.3), radius: 1.5, x: 1, y: 2)
                                     .padding(3)
                                     .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2))
+                                // All of one size: a long name goes onto a second line rather than
+                                // being shrunk to fit beside names that are not.
                                 Text(localized(dish.name)).font(.system(size: 10, weight: selected ? .semibold : .regular, design: .serif))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.6)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2...3)
+                                    .frame(maxWidth: .infinity)
                             }
                             .contentShape(Rectangle())
                         }
@@ -938,7 +955,14 @@ struct DeskPanel: View {
             }
         }
         .padding(20)
-        .frame(width: 380)
+        .frame(width: width)
+    }
+
+    /// The panel as a popover or a sheet: there is more of it than a short screen is tall, so
+    /// it scrolls.
+    static var scrolling: some View {
+        ScrollView { DeskPanel(inPanel: true, width: nil) }
+            .panelWidth(380)
     }
 
     private func dishBinding(_ place: Dish.Place) -> Binding<String> {
@@ -947,5 +971,12 @@ struct DeskPanel: View {
         case .water: $waterDish
         case .paste: $pasteDish
         }
+    }
+}
+
+extension Binding where Value: BinaryFloatingPoint {
+    /// The same value as a Double, for a control that sets one.
+    var double: Binding<Double> {
+        Binding<Double>(get: { Double(wrappedValue) }, set: { wrappedValue = Value($0) })
     }
 }

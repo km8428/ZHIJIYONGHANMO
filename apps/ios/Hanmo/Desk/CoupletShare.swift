@@ -132,7 +132,7 @@ struct CoupletSharePanel: View {
             .disabled(working)
         }
         .padding(20)
-        .frame(width: 340)
+        .panelWidth(340)
     }
 
     private func share() {

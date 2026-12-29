@@ -267,7 +267,7 @@ struct SharePanel: View {
           .padding(.bottom, 20)
         }
         // A popover is as large as this would be; a sheet from the bottom is as wide as the screen.
-        .frame(idealWidth: 340, maxWidth: Device.isPhone ? .infinity : 340)
+        .panelWidth(340)
         .frame(idealHeight: alive ? 640 : 520)
         .onAppear(perform: refresh)
         // A clip is for this panel to hand on: with the panel gone it is given up, not left to

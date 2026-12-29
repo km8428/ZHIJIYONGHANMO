@@ -159,6 +159,14 @@ struct Dish: Identifiable, Hashable {
         var id: String { rawValue }
         /// Where the choice for it is kept.
         var key: String { "dish.\(rawValue)" }
+        /// What it is until one is chosen.
+        var standard: String {
+            switch self {
+            case .ink: "crackle"
+            case .water: "jade"
+            case .paste: "persimmon"
+            }
+        }
         var name: LocalizedStringKey {
             switch self {
             case .ink: "墨盘"

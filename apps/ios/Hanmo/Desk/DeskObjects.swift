@@ -41,7 +41,10 @@ struct SurfaceTile: View {
         if swatch, let small = UIImage(named: name + "-swatch") {
             Color.clear
                 .overlay(alignment: .topLeading) {
-                    Image(uiImage: small).resizable().frame(width: Self.corner.width, height: Self.corner.height)
+                    // At its own size where the swatch is no larger, and grown to cover one that is.
+                    Image(uiImage: small).resizable()
+                        .aspectRatio(Self.corner.width / Self.corner.height, contentMode: .fill)
+                        .frame(minWidth: Self.corner.width, minHeight: Self.corner.height)
                 }
                 .clipped()
         } else if let picture = UIImage(named: name) {
@@ -167,6 +170,66 @@ struct FeltMat: View {
             }
         }
         .padding(-Self.margin)
+    }
+}
+
+/// A page of the home laid out as the desk is: a sheet of paper for the page, on the mat of
+/// felt, on the desk. What is written on the sheet is in ink, whatever the desk.
+///
+/// On a narrow screen the mat is wider than the screen and runs off it on every side but the
+/// top, where its edge shows: the page keeps the width it had.
+struct OnDeskSheet: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var width
+    /// How far past the page's end the sheet runs: more than any screen is tall.
+    private static let run: CGFloat = 1600
+
+    func body(content: Content) -> some View {
+        let paper = PaperKind.presets[0], narrow = width == .compact
+        content
+            .environment(\.colorScheme, .light)
+            .padding(narrow ? 12 : 18)
+            .background {
+                ZStack {
+                    Rectangle().fill(paper.tint.color)
+                    // The tooth of the paper, as on the sheets in the tray.
+                    if UIImage(named: "Desk-matte") != nil {
+                        Rectangle()
+                            .fill(ImagePaint(image: Image("Desk-matte"), scale: 0.22))
+                            .blendMode(.multiply)
+                            .opacity(0.35 + 0.6 * paper.grain)
+                    }
+                }
+                .compositingGroup()
+                // Round as the cards on it are, about the same centres.
+                .clipShape(RoundedRectangle(cornerRadius: narrow ? 36 : 42, style: .continuous))
+                .shadow(color: .black.opacity(0.3), radius: 5, y: 3)
+                // The sheet runs off the foot of the screen, and the mat with it: only their
+                // heads are seen.
+                .padding(.bottom, -Self.run)
+            }
+            // Where there is room the mat shows well out round the sheet.
+            .padding(.horizontal, narrow ? 8 : 64)
+            .padding(.top, narrow ? 16 : 44)
+            .padding(.bottom, narrow ? 22 : 44)
+            .background {
+                FeltMat()
+                    .padding(.horizontal, narrow ? -60 : 0)
+                    .padding(.bottom, -Self.run - 100)
+            }
+            .padding(.horizontal, narrow ? 0 : 14)
+    }
+}
+
+extension View {
+    /// For a page laid out as a sheet on the desk: the sheet and the mat run on past the page's
+    /// end, to the foot of the screen, and the bar there does not fade them out into the desk.
+    @ViewBuilder
+    func onDeskSheetRuns(_ on: Bool = true) -> some View {
+        if #available(iOS 26, *) {
+            scrollClipDisabled(on).scrollEdgeEffectHidden(on, for: .bottom)
+        } else {
+            scrollClipDisabled(on)
+        }
     }
 }
 

@@ -6,6 +6,8 @@ struct GalleryView: View {
     @EnvironmentObject private var pro: ProStore
     /// Thumbnails report where they are, as the source of the zoom into the desk.
     @ObservedObject var frames: ThumbnailFrames
+    /// Counts the touches on the tab bar's button for a new sheet.
+    var newRequest = 0
     let onOpen: (Artwork) -> Void
 
     @State private var creating = false
@@ -24,7 +26,6 @@ struct GalleryView: View {
     @State private var selecting = false
     @State private var selection: Set<UUID> = []
     @State private var confirmingDelete = false
-    @State private var showingSettings = false
     @State private var paywall: PaywallReason?
     /// A work being played back, with how it was written.
     @State private var replay: (work: Artwork, recording: InkRecording)?
@@ -80,7 +81,7 @@ struct GalleryView: View {
             }
             .sheetEditorSizing()
         }
-        .sheet(isPresented: $showingSettings) { SettingsView() }
+        .onChanged(of: newRequest) { _ in startNew() }
         .sheet(item: $paywall) { PaywallView(reason: $0) }
         .alert("重命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("作品名", text: $newTitle)
@@ -115,7 +116,7 @@ struct GalleryView: View {
                 Text(folder == nil ? "案上无纸" : "文件夹是空的")
                     .font(.system(size: 26, weight: .semibold, design: .serif))
                     .foregroundStyle(cream.opacity(0.85))
-                Text(folder == nil ? "点右上角「铺纸」，开始第一幅字。" : "把作品拖到文件夹上，或在这里铺一张新纸。")
+                Text(folder == nil ? "点下方的「+」，开始第一幅字。" : "把作品拖到文件夹上，或在这里铺一张新纸。")
                     .font(.system(size: 15, design: .serif))
                     .foregroundStyle(cream.opacity(0.55))
             }
@@ -207,12 +208,19 @@ struct GalleryView: View {
                 }
             }
         } else {
-            BarGroup(placement: .topBarTrailing, tint: cream) {
-                if foldsIntoMenu {
-                    // Before iOS 27 a narrow bar does not overflow by itself: the rest go under one button.
+            // One button: the rest is under it. A new sheet is the tab bar's to lay. It is the
+            // system's own button, glass and all, as the tab bar under it is the system's.
+            if !(shownWorks.isEmpty && shownFolders.isEmpty) || folder == nil {
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Group {
-                            settingsButton
+                            if !shownWorks.isEmpty {
+                                Button {
+                                    selecting = true
+                                } label: {
+                                    Label("选择", icon: .checkCircle)
+                                }
+                            }
                             layoutButton
                             folderButton
                         }
@@ -220,38 +228,20 @@ struct GalleryView: View {
                     } label: {
                         Label("更多", icon: .ellipsis)
                     }
-                } else {
-                    settingsButton
-                    layoutButton
-                    folderButton
-                }
-                if !shownWorks.isEmpty {
-                    Button {
-                        selecting = true
-                    } label: {
-                        Label("选择", icon: .checkCircle)
-                    }
-                }
-                Button {
-                    // The free plan holds only so many works of one's own.
-                    if pro.canAdd(to: store.ownCount) { creating = true } else { paywall = .works }
-                } label: {
-                    Label("铺纸", icon: .plus)
                 }
             }
+            NewSheetBarItem()
         }
     }
 
-    /// Whether the narrow bar's extra buttons go under a menu of our own; from iOS 27 the
-    /// system overflows the bar by itself, all in one list.
-    private var foldsIntoMenu: Bool {
-        // Nor does it overflow a bar whose glass is our own.
-        if #available(iOS 27, *), !BarGroup<EmptyView>.own { return false }
-        return compact
-    }
-
-    private var settingsButton: some View {
-        Button { showingSettings = true } label: { Label("设置", icon: .gear) }
+    /// Lays a new sheet, in the folder being looked into if there is one.
+    private func startNew() {
+        withAnimation(.spring(duration: 0.35)) {
+            selecting = false
+            selection = []
+        }
+        // The free plan holds only so many works of one's own.
+        if pro.canAdd(to: store.ownCount) { creating = true } else { paywall = .works }
     }
 
     @ViewBuilder
@@ -919,5 +909,140 @@ private struct PreparingVeil: View {
         .transition(.opacity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("正在准备，暂时不能打开")
+    }
+}
+
+// MARK: - Tabs
+
+/// The pages of the home: the works, the desk they are written on, and the settings. The last
+/// is no page: the button for a new sheet, standing where the system puts a bar's own action.
+enum HomeTab: Hashable {
+    case home, desk, settings, new
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .home: "首页"
+        case .desk: "书桌"
+        case .settings: "设置"
+        case .new: "铺纸"
+        }
+    }
+
+    /// Our own drawing of it, as a tab bar's are: in outline at rest, solid for the one shown.
+    /// The home's is the layout its works are in.
+    func icon(shown: Bool, waterfall: Bool) -> Icon {
+        switch self {
+        case .home: waterfall ? (shown ? .tabFlowFill : .tabFlow) : (shown ? .tabHomeFill : .tabHome)
+        case .desk: shown ? .tabDeskFill : .tabDesk
+        case .settings: shown ? .tabGearFill : .tabGear
+        case .new: .plus
+        }
+    }
+}
+
+/// The home: the system's own tabs, laid out as the system lays them out on each device, with
+/// the button for a new sheet beside them.
+struct HomeTabs: View {
+    @ObservedObject var frames: ThumbnailFrames
+    let onOpen: (Artwork) -> Void
+
+    @State private var tab = HomeTab.home
+    @State private var newRequest = 0
+
+    @Environment(\.displayScale) private var scale
+    @CurrentDesk private var desk
+    /// The screen has the system's column down the right, and the tabs stand in it: the button
+    /// for a new sheet is then one of the bar's, apart from them, and not a tab among them.
+    @State private var columned = BarGroup<EmptyView>.columned
+    @StateObject private var asked = NewSheetAsk()
+    /// How the works are laid out: the home's tab is drawn the same way.
+    @AppStorage("galleryWaterfall") private var waterfall = true
+
+    /// The button for a new sheet is a tab to the system, but is never the one shown: a touch
+    /// on it goes to the works, and lays a sheet there.
+    private var shown: Binding<HomeTab> {
+        Binding(get: { tab }, set: { picked in
+            if picked == .new { layNew() } else { tab = picked }
+        })
+    }
+
+    private func layNew() {
+        if tab == .home {
+            newRequest += 1
+        } else {
+            tab = .home
+            // Once the works are on screen again: they are what the sheet comes up over.
+            DispatchQueue.main.async { newRequest += 1 }
+        }
+    }
+
+    var body: some View {
+        tabs
+            // The bar takes its tone from the desk, as the navigation bar does.
+            .environment(\.colorScheme, desk.isLight ? .light : .dark)
+            .tint(desk.textColor)
+            .environmentObject(asked)
+            .onChanged(of: asked.count) { _ in layNew() }
+            .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.trailing > 0 } action: { columned = Device.isPhone && $0 }
+    }
+
+    @ViewBuilder
+    private var tabs: some View {
+        if #available(iOS 18, *) {
+            TabView(selection: shown) {
+                Tab(value: HomeTab.home) { works } label: { label(.home) }
+                Tab(value: HomeTab.desk) { DeskStylePage() } label: { label(.desk) }
+                Tab(value: HomeTab.settings) { SettingsView(embedded: true) } label: { label(.settings) }
+                if !columned { Tab(value: HomeTab.new, role: .search) { Color.clear } label: { label(.new) } }
+            }
+        } else {
+            TabView(selection: shown) {
+                works.tabItem { label(.home) }.tag(HomeTab.home)
+                DeskStylePage().tabItem { label(.desk) }.tag(HomeTab.desk)
+                SettingsView(embedded: true).tabItem { label(.settings) }.tag(HomeTab.settings)
+                if !columned { Color.clear.tabItem { label(.new) }.tag(HomeTab.new) }
+            }
+        }
+    }
+
+    private var works: some View {
+        GalleryView(frames: frames, newRequest: newRequest, onOpen: onOpen)
+    }
+
+    /// A tab's name and its icon: our own drawing, flat, for the system to tint.
+    private func label(_ item: HomeTab) -> some View {
+        Label { Text(item.title) } icon: {
+            Image(uiImage: IconStore.flat(item.icon(shown: item == tab, waterfall: waterfall), size: 26, scale: scale))
+        }
+    }
+}
+
+/// 书桌：what the desk, the felt and the tray are made of, chosen on the desk itself.
+private struct DeskStylePage: View {
+    @CurrentDesk private var desk
+    /// The system's own appearance, which the felt and the tray follow where they are left to.
+    @Environment(\.colorScheme) private var system
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                DeskPanel(width: nil)
+                    // A sheet of paper on the felt, as the page of settings is.
+                    .padding(-6)
+                    .modifier(OnDeskSheet())
+                    .frame(maxWidth: 640)
+                    .padding(.top, 12)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: .infinity)
+            }
+            .onDeskSheetRuns()
+            .background { WoodSurface().ignoresSafeArea() }
+            .galleryBarEdge()
+            .navigationTitle("书桌")
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar { NewSheetBarItem() }
+        }
+        .environment(\.colorScheme, desk.isLight ? .light : .dark)
+        .environment(\.systemScheme, system)
     }
 }

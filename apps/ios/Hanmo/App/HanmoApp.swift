@@ -82,7 +82,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            GalleryView(frames: frames) { present($0) }
+            HomeTabs(frames: frames) { present($0) }
                 // Not while a work is on its way to the desk or back: its desk takes no touches
                 // until its ink is down, and a touch would otherwise fall through to the gallery
                 // and, say, lay a new sheet that then could not be opened.
