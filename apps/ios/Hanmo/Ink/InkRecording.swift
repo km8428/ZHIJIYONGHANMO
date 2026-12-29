@@ -400,6 +400,9 @@ final class InkPlayer {
     private var used = 0
     private var strokeOpen = false
     private var strokeClock: Double = 0
+    /// Called as an op is about to change the sheet, with all that came before it drawn: where a
+    /// step of the history begins, for a playback that can go back.
+    var willBegin: ((Int, InkRecording.Op) -> Void)?
 
     init(recording: InkRecording) {
         self.recording = recording
@@ -424,6 +427,18 @@ final class InkPlayer {
     var isFinished: Bool { index >= recording.ops.count }
     /// The op being played.
     var opIndex: Int { index }
+    /// When an op begins, on the playback's clock.
+    func start(of op: Int) -> Double { starts.indices.contains(op) ? starts[op] : duration }
+
+    /// Goes to just before an op, or to the very beginning. The sheet is the caller's to put
+    /// back as it was then.
+    func jump(to op: Int?) {
+        index = op ?? 0
+        clock = op.map(start(of:)) ?? 0
+        used = 0
+        strokeOpen = false
+        strokeClock = 0
+    }
 
     /// Moves the clock on by `dt` and feeds the engine and the renderer what happened meanwhile.
     /// Returns areas the rubber changed, and whether the whole sheet changed.
@@ -472,6 +487,7 @@ final class InkPlayer {
                 }
                 if !strokeOpen {
                     flush()
+                    willBegin?(index, op)
                     apply(stroke, engine: engine, renderer: renderer)
                     renderer.beginStroke()
                     let first = stroke.sample(0, startingAt: start, scale: scale)
@@ -505,7 +521,10 @@ final class InkPlayer {
                 }
                 // Fold the last stroke's detail into the sheet first, or it would come back
                 // over what is rubbed out when the next stroke begins.
-                if used == 0 { renderer.beginStroke() }
+                if used == 0 {
+                    willBegin?(index, op)
+                    renderer.beginStroke()
+                }
                 while used < erase.count, erase.time(used) <= local {
                     if erase.radius > 0 {
                         let p = erase.point(used, scale: scale)
@@ -519,6 +538,7 @@ final class InkPlayer {
                 done = used >= erase.count
             case .clear:
                 flush()
+                willBegin?(index, op)
                 renderer.clear()
                 cleared = true
                 done = true
@@ -530,6 +550,8 @@ final class InkPlayer {
                 // Fold the last stroke's detail into the sheet first, as for the rubber. The
                 // print shows when the seal lifts, after it has been held down as long as it was.
                 if used == 0 {
+                    flush()
+                    willBegin?(index, op)
                     renderer.beginStroke()
                     used = 1
                 }

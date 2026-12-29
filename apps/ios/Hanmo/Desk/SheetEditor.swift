@@ -789,7 +789,7 @@ private struct PresetCard: View {
 // MARK: - Changing the sheet on the desk
 
 /// 换纸, from the desk. Paper and guides change the sheet as it is; a new size lays a new,
-/// blank sheet, and asks first.
+/// blank sheet, and asks first, unless that was already agreed to since the app was started.
 struct ChangeSheetView: View {
     let current: SheetSpec
     /// The sheet as chosen; `resized` says a new blank sheet is to be laid.
@@ -826,13 +826,16 @@ struct ChangeSheetView: View {
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(resized ? "换新纸" : "完成") {
-                            if resized { confirming = true } else { onDone(spec, false) }
+                            if resized, !PaperSwap.confirmed { confirming = true } else { onDone(spec, resized) }
                         }
                         .fontWeight(.semibold)
                     }
                 }
                 .confirmationDialog("换纸会清空当前纸上的字迹", isPresented: $confirming, titleVisibility: .visible) {
-                    Button("换新纸", role: .destructive) { onDone(spec, true) }
+                    Button("换新纸", role: .destructive) {
+                        PaperSwap.confirmed = true
+                        onDone(spec, true)
+                    }
                     Button("取消", role: .cancel) {}
                 }
         }

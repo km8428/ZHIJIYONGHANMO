@@ -26,7 +26,7 @@ struct DeskView: View {
     @StateObject private var canvas = CanvasController()
 
     private enum Panel: Identifiable {
-        case brush, ink, paper, desk, share, eraser, copybook, effects, seal
+        case brush, ink, paper, desk, eraser, copybook, effects, seal
         var id: Self { self }
     }
     @State private var panel: Panel?
@@ -37,7 +37,7 @@ struct DeskView: View {
     /// 制印: the sheet a seal of one's own is cut on.
     @State private var makingSeal = false
     @State private var wantsSealMaker = false
-    @State private var shareAnchor = ShareAnchor.Box()
+    @State private var sharing = false
     /// The work's ink has been read and put on the sheet.
     @State private var laid = false
     @State private var dirty = false
@@ -135,10 +135,6 @@ struct DeskView: View {
                 .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { bars = $0 }
                 .background {
                     if compact {
-                        // The share sheet needs a view on screen to come from; the button may be
-                        // in the overflow menu.
-                        ShareAnchor(anchor: shareAnchor)
-                            .popover(isPresented: panelBinding(.share)) { sharePanel }
                         Color.clear.popover(isPresented: panelBinding(.copybook)) { copybookPanel }
                         Color.clear.popover(isPresented: panelBinding(.desk)) { DeskPopover() }
                         Color.clear.popover(isPresented: panelBinding(.effects)) { effectsPanel }
@@ -168,8 +164,12 @@ struct DeskView: View {
                 .environment(\.systemScheme, systemScheme)
         }
         .overlay { dockLayer }
+        // Over the tray as well: the old sheet is lifted clear of it all.
+        .overlay { if let swap { PaperSwapOverlay(swap: swap).id(swap.id) } }
         // 特效：光影 falls on everything on the desk, the tray and what lies in it too.
-        .overlay { DeskLight() }
+        // Under the page that shares, none of the desk is seen: its light waits, and takes no
+        // frames from what goes on there.
+        .overlay { DeskLight(paused: sharing || replay != nil) }
         .overlay { if resetting { resetCover } }
         .overlay(alignment: .top) {
             coupletSwitcher
@@ -228,9 +228,10 @@ struct DeskView: View {
         }
         .fullScreenCover(isPresented: Binding(get: { replay != nil }, set: { if !$0 { replay = nil } })) {
             if let replay {
-                PlaybackView(artwork: artwork, recording: replay) { self.replay = nil }
+                PlaybackView(artwork: artwork, recording: replay, things: { TrayThings(session: session, paper: artwork.paper) })
             }
         }
+        .fullScreenCover(isPresented: $sharing) { sharePage }
         .persistentSystemOverlays(.hidden)
         // Not before the work's own ink is on the sheet.
         .allowsHitTesting(laid)
@@ -244,9 +245,6 @@ struct DeskView: View {
         ZStack {
             feltMat
             sheet
-            if let swap {
-                PaperSwapOverlay(swap: swap).id(swap.id)
-            }
         }
         // The desk runs on under the bar and over the home indicator, and under the column down
         // the side where there is one.
@@ -393,9 +391,7 @@ struct DeskView: View {
     @ViewBuilder
     private func otherButtons(width: CGFloat) -> some View {
         menuButtons(width: width)
-        tallButton("分享或保存图片", .share, width: width) { panel = .share }
-            .background { ShareAnchor(anchor: shareAnchor) }
-            .popover(isPresented: panelBinding(.share)) { sharePanel }
+        tallButton("分享或保存图片", .share, width: width) { sharing = true }
         // The same under one button, by name, as on every other layout. What it opens comes from
         // the button of its own beside it.
         moreMenu {
@@ -415,7 +411,7 @@ struct DeskView: View {
             save()
             replay = canvas.recording
         }
-        tallButton("换一张新纸", .newSheet, width: width) { confirmingClear = true }
+        tallButton("换一张新纸", .newSheet, width: width) { askForNewSheet() }
             .modifier(clearConfirmation)
         if store.isSample(artwork) {
             tallButton("恢复范例", .restore, width: width) { confirmingReset = true }
@@ -529,7 +525,7 @@ struct DeskView: View {
     /// question before a new sheet are hung on the desk, as the buttons may sit in a menu.
     @ViewBuilder
     private var narrowButtons: some View {
-        Button { confirmingClear = true } label: { menuLabel("换一张新纸", .newSheet) }
+        Button { askForNewSheet() } label: { menuLabel("换一张新纸", .newSheet) }
         if store.isSample(artwork) {
             Button { confirmingReset = true } label: { menuLabel("恢复范例", .restore) }
         }
@@ -636,11 +632,9 @@ struct DeskView: View {
     @ViewBuilder
     private var trailingButtons: some View {
         Group {
-            Button { panel = .share } label: {
+            Button { sharing = true } label: {
                 Label("分享或保存图片", icon: .share)
             }
-            .background { if !compact { ShareAnchor(anchor: shareAnchor) } }
-            .popover(isPresented: panelBinding(.share, shown: !compact)) { sharePanel }
             // Everything else under one button of our own, in one flat list, on every device.
             // Left to the system, what does not fit a narrow bar goes into its overflow menu,
             // and a menu of ours put there with the rest is a menu to open inside the menu.
@@ -709,26 +703,15 @@ struct DeskView: View {
     }
 
     @ViewBuilder
-    private var sharePanel: some View {
+    private var sharePage: some View {
         if let part = artwork.couplet, !part.spec.single {
-            CoupletSharePanel(canvas: canvas, current: artwork) { urls in
-                panel = nil
-                shareAnchor.present(urls)
-            }
-            .panelBackground()
+            CoupletSharePanel(canvas: canvas, current: artwork)
         } else {
-            singleSharePanel
+            SharePanel(canvas: canvas, title: artwork.title, hasGuides: artwork.guide.style != .none,
+                       hasCopybook: artwork.copybook?.isHidden == false && canvas.hasCopybookImage,
+                       snowSize: artwork.snow?.size, desk: desk, session: session, paper: artwork.paper,
+                       diamond: artwork.couplet?.spec.single == true)
         }
-    }
-
-    private var singleSharePanel: some View {
-        SharePanel(canvas: canvas, title: artwork.title, hasGuides: artwork.guide.style != .none,
-                   hasCopybook: artwork.copybook?.isHidden == false && canvas.hasCopybookImage,
-                   snowSize: artwork.snow?.size, desk: desk) { url in
-            panel = nil
-            shareAnchor.present(url)
-        }
-        .panelBackground(scrolls: true, tall: true)
     }
 
     private var copybookPanel: some View {
@@ -751,7 +734,7 @@ struct DeskView: View {
     }
 
     /// Asks before the sheet is thrown away for a fresh one.
-    private var clearConfirmation: some ViewModifier { ClearConfirmation(shown: $confirmingClear) { changeSheet { canvas.clear() } } }
+    private var clearConfirmation: some ViewModifier { ClearConfirmation(shown: $confirmingClear) { layNewSheet() } }
 
     /// Asks before a sample goes back to how it came. Like the one above it hangs on the button
     /// that asks, or on the desk where that button sits in a menu: on an iPad the question comes
@@ -1196,7 +1179,7 @@ struct DeskView: View {
                 artwork.guide = spec.guide
                 artwork.decor = spec.decor?.isEmpty == true ? nil : spec.decor
                 guard resized else { return }
-                changeSheet {
+                changeSheet(resized: true) {
                     artwork.widthCM = spec.widthCM
                     artwork.heightCM = spec.heightCM
                     canvas.layOut(widthCM: spec.widthCM, heightCM: spec.heightCM, ink: nil)
@@ -1319,50 +1302,52 @@ struct DeskView: View {
         }
     }
 
-    /// Lays a new sheet with `lay`, crumpling the old one into the waste-paper basket on the way.
-    /// A zoomed sheet first eases back to rest, so it is the whole sheet that is thrown away.
-    private func changeSheet(_ lay: @escaping () -> Void) {
-        guard canvas.isZoomed, !reduceMotion, swap == nil else { throwAwaySheet(lay); return }
+    /// 换一张新纸: asked the first time after the app is started, and done at once from then on.
+    private func askForNewSheet() {
+        if PaperSwap.confirmed { layNewSheet() } else { confirmingClear = true }
+    }
+
+    private func layNewSheet() { changeSheet { canvas.clear() } }
+
+    /// Lays a new sheet with `lay`, the old one torn off over it.
+    /// A zoomed sheet first eases back to rest, so it is the whole sheet that is taken off.
+    /// `resized` when the new one is of another size, chosen in a panel that is still to go away.
+    private func changeSheet(resized: Bool = false, _ lay: @escaping () -> Void) {
+        guard canvas.isZoomed, !reduceMotion, swap == nil else { tearOffSheet(resized: resized, lay); return }
         Task {
             await canvas.unzoom()
-            throwAwaySheet(lay)
+            tearOffSheet(resized: resized, lay)
         }
     }
 
-    private func throwAwaySheet(_ lay: @escaping () -> Void) {
+    private func tearOffSheet(resized: Bool, _ lay: @escaping () -> Void) {
         let scale = UIScreen.main.scale
-        let side = { (r: CGRect) in Int(max(r.width, r.height) * scale) }
-        guard !reduceMotion, swap == nil, let from = canvas.sheetFrame,
-              let old = canvas.picture(guides: true, effects: true, maxSide: side(from)) else {
+        guard !reduceMotion, Compat.shaderEffects, swap == nil, let from = canvas.sheetFrame,
+              let old = canvas.picture(guides: true, effects: true, lying: true, maxSide: Int(max(from.width, from.height) * scale)) else {
             lay()
             canvas.resetZoom()
             markDirty()
             return
         }
-        // Along the bottom in portrait, the dock: the basket stands on it. Down the left side
-        // (the Duo held sideways), the basket rises beside it rather than behind it.
-        let portrait = dockFrame.width > dockFrame.height
-        let onLeft = !portrait && dockFrame.minX < (canvas.sheetFrame?.minX ?? 0)
-        let next = PaperSwap(old: old, fresh: nil, from: from, to: from,
-                             floor: portrait ? dockFrame.minY : nil, wall: onLeft ? dockFrame.maxX : nil)
+        let next = PaperSwap(old: old, from: from, tint: artwork.paper.tint)
         swap = next
-        sheetHidden = true
         Task {
             // The old sheet's picture is up first, then the sheet under it is changed: the
-            // emptied sheet is never seen flat.
+            // emptied sheet is never seen before the old one comes off it.
             try? await Task.sleep(for: .seconds(0.05))
+            // One of another size would show round the old one: it comes in as that goes.
+            sheetHidden = resized
             lay()
             canvas.resetZoom()
             markDirty()
-            if let to = canvas.sheetFrame {
-                swap?.to = to
-                swap?.fresh = canvas.picture(guides: true, maxSide: side(to))
+            if resized {
+                try? await Task.sleep(for: .seconds(0.4))
+                withAnimation(.easeOut(duration: 0.25)) { sheetHidden = false }
+                canvas.redraw()
             }
-            // Shown a little before the picture over it starts to fade, so it has drawn by then.
-            try? await Task.sleep(for: .seconds(SwapTiming.reveal - 0.25))
-            sheetHidden = false
-            canvas.redraw()
-            try? await Task.sleep(for: .seconds(SwapTiming.total - SwapTiming.reveal + 0.2))
+            try? await Task.sleep(for: .seconds(0.04))
+            swap?.start = Date()
+            try? await Task.sleep(for: .seconds(PaperSwap.takes))
             if swap?.id == next.id { swap = nil }
         }
     }
@@ -1480,16 +1465,17 @@ struct DeskView: View {
         case "ink": .ink
         case "paper": .paper
         case "desk": .desk
-        case "share": .share
         case "copybook": .copybook
         case "effects": .effects
         default: nil
         }
         let replaying = defaults.bool(forKey: "shotReplay")
-        guard wanted != nil || replaying else { return }
+        let shared = defaults.string(forKey: "shotPanel") == "share"
+        guard wanted != nil || replaying || shared else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             if let wanted { panel = wanted }
             if replaying { replay = canvas.recording }
+            if shared { sharing = true }
         }
     }
     #endif
@@ -1570,7 +1556,10 @@ private struct ClearConfirmation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.confirmationDialog("换一张新纸？当前字迹会被清空", isPresented: $shown, titleVisibility: .visible) {
-            Button("换新纸", role: .destructive, action: clear)
+            Button("换新纸", role: .destructive) {
+                PaperSwap.confirmed = true
+                clear()
+            }
             Button("取消", role: .cancel) {}
         }
     }

@@ -315,8 +315,9 @@ final class PaperRenderer {
     private var undoStack: [UndoEntry] = []
     private var redoStack: [UndoEntry] = []
     private var undoBytes = 0
-    private let maxUndoSteps = 200
-    private let undoBudget = 480 << 20
+    /// How much of the history is kept: so many steps, and so many bytes of what they put back.
+    var maxUndoSteps = 200
+    var undoBudget = 480 << 20
     /// The sheet as it was when the step in progress began.
     private var base: (wet: MTLTexture, dry: MTLTexture)?
     // Tiles that may differ from the previous stroke-start snapshot.
@@ -840,6 +841,14 @@ final class PaperRenderer {
         guard let copy = makeTexture(.rgba16Float, w, h, storage: .private) else { return nil }
         copyBox(blit, from: tex, at: (box.x0, box.y0), size: (w, h), to: copy, at: (0, 0))
         return copy
+    }
+
+    /// Throws the whole history away. The sheet stays as it is.
+    func forgetHistory() {
+        closeStep()
+        undoStack.removeAll()
+        redoStack.removeAll()
+        undoBytes = 0
     }
 
     private func clearRedo() {
@@ -1927,7 +1936,7 @@ final class PaperRenderer {
     /// Renders the sheet (paper, guides and ink) to an image, at most `maxSide` on its long side
     /// and never larger than the detail it holds. `bare` leaves the paper out: ink (and guides,
     /// if asked for) on a transparent ground.
-    func image(maxSide: Int, guides: Bool = true, bare: Bool = false, copybook: Bool = true) -> UIImage? {
+    func image(maxSide: Int, guides: Bool = true, bare: Bool = false, copybook: Bool = true, lying: Bool = false) -> UIImage? {
         guard !wet.isEmpty, let cb = queue.makeCommandBuffer() else { return nil }
         let scale = min(1, Double(min(maxSide, maxTextureSide)) / Double(max(1, max(fineWidth, fineHeight))))
         let w = max(1, Int(Double(fineWidth) * scale)), h = max(1, Int(Double(fineHeight) * scale))
@@ -1938,14 +1947,14 @@ final class PaperRenderer {
         rp.colorAttachments[0].storeAction = .store
         let savedHover = hover
         hover = .zero
-        encodeComposite(into: cb, pass: rp, rect: SIMD4(0, 0, Float(w), Float(h)), shadow: false, guides: guides, bare: bare, copybook: copybook)
+        encodeComposite(into: cb, pass: rp, rect: SIMD4(0, 0, Float(w), Float(h)), shadow: lying, guides: guides, bare: bare, copybook: copybook)
         hover = savedHover
         cb.commit()
         cb.waitUntilCompleted()
 
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         target.getBytes(&bytes, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-        let alphaInfo: CGImageAlphaInfo = bare ? .first : (diamond ? .premultipliedFirst : .noneSkipFirst)
+        let alphaInfo: CGImageAlphaInfo = bare ? .first : (diamond || lying ? .premultipliedFirst : .noneSkipFirst)
         let info = CGBitmapInfo.byteOrder32Little.rawValue | alphaInfo.rawValue
         guard let provider = CGDataProvider(data: Data(bytes) as CFData),
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,

@@ -61,7 +61,7 @@ struct GalleryView: View {
         .environment(\.colorScheme, scheme)
         .fullScreenCover(isPresented: Binding(get: { replay != nil }, set: { if !$0 { replay = nil } })) {
             if let replay {
-                PlaybackView(artwork: replay.work, recording: replay.recording) { self.replay = nil }
+                PlaybackView(artwork: replay.work, recording: replay.recording) { TrayThings(session: DeskSession(), paper: replay.work.paper) }
             }
         }
         .sheet(isPresented: $creating, onDismiss: {
@@ -1150,7 +1150,7 @@ private struct DeskStylePage: View {
                     .padding(-6)
                     // The sheet reaches the foot of the screen, however little is on it.
                     .frame(minHeight: max(0, room.height - 160), alignment: .top)
-                    .padding(.bottom, beside ? 0 : GroupDial.thickness)
+                    .padding(.bottom, beside ? 0 : DialSize.thickness)
                     .modifier(OnDeskSheet())
                     .frame(maxWidth: Self.sheet)
                     .padding(.top, 12)

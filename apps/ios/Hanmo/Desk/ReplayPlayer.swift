@@ -1,0 +1,263 @@
+import Combine
+import Metal
+import SwiftUI
+import UIKit
+
+/// How far a playback has got, apart from the rest of it: it changes all the time, and only the
+/// bar under the picture is to be drawn again for it.
+@MainActor
+final class ReplayClock: ObservableObject {
+    /// Seconds into the clip.
+    @Published fileprivate(set) var time = 0.0
+}
+
+/// 回放, as it is watched: plays the writing over the picture on the share page, by the
+/// screen's clock. The sheet and the snow are each a layer of their own, for the page to lay
+/// over what does not move.
+@MainActor
+final class ReplayPlayer: NSObject, ObservableObject {
+    /// A view that is drawn on by the GPU, all of it at once and at the size it is told.
+    final class Pane: UIView {
+        override class var layerClass: AnyClass { CAMetalLayer.self }
+        var metal: CAMetalLayer { layer as! CAMetalLayer }
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            metal.isOpaque = false
+            metal.pixelFormat = .bgra8Unorm
+            metal.framebufferOnly = true
+            metal.allowsNextDrawableTimeout = true
+        }
+        required init?(coder: NSCoder) { nil }
+    }
+
+    /// The finished sheet stays this long at the end.
+    nonisolated static let hold = 2.0
+    /// The longest side the sheet is drawn at to be watched, in pixels.
+    nonisolated static let sharpest = 2200.0
+
+    @Published private(set) var playing = false
+    @Published private(set) var ready = false
+    let clock = ReplayClock()
+    let sheet = Pane(), snow = Pane()
+    private(set) var stage: WritingStage?
+    private(set) var scene: ReplayScene?
+
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var shown: CFTimeInterval = 0
+    private var time = 0.0 { didSet { if time != oldValue { told = false } } }
+    private var told = true
+    /// Where the bar was dragged to and the writing has not got to yet.
+    private var goal: Double?
+    /// A finger is on the bar: the writing waits for it.
+    private var held = false
+    private var stale = true
+    private var frames = 0
+    private var visible: (min: SIMD2<Float>, max: SIMD2<Float>) = (.zero, .zero)
+    private var place = SIMD4<Float>(0, 0, 1, 1)
+    /// The page is busy with a clip: nothing here moves meanwhile.
+    @Published var paused = false { didSet { if paused != oldValue { wake() } } }
+
+    /// How many times as fast as it was written.
+    @Published private(set) var speed = 1.0
+    /// How long the writing takes at that speed, and the clip with the finished sheet at its end.
+    var writing: Double { (stage?.player.duration ?? 0) / speed }
+    var length: Double { writing + Self.hold }
+
+    // MARK: Setting up
+
+    func open(_ stage: WritingStage, scene: ReplayScene) {
+        self.stage = stage
+        self.scene = scene
+        for pane in [sheet, snow] { pane.metal.device = stage.renderer.device }
+        #if DEBUG
+        if let probe = ReplayProbe.make() {
+            stage.probe = probe
+            speed = probe.speed
+        }
+        #endif
+        ready = true
+        play()
+    }
+
+    func close() {
+        link?.invalidate()
+        link = nil
+        playing = false
+    }
+
+    /// Goes on from the same stroke, faster or slower.
+    func set(speed new: Double) {
+        guard new > 0, new != speed else { return }
+        let over = max(0, time - writing), written = time * speed
+        speed = new
+        time = over > 0 ? writing + min(over, Self.hold) : min(writing, written / new)
+        if let goal { self.goal = min(length, goal) }
+        tell()
+        wake()
+    }
+
+    func set(snow size: Double?) {
+        stage?.setSnow(size)
+        snow.isHidden = size == nil
+        wake()
+    }
+
+    func set(edge: ReplayScene.Edge?) {
+        scene?.edge = edge
+        redraw()
+    }
+
+    func show(guides: Bool, copybook: Bool) {
+        stage?.guides = guides
+        stage?.copybook = copybook
+        wake()
+    }
+
+    /// The sizes the two layers are drawn at, in pixels: the sheet's own, and the whole
+    /// picture's. `place` is where the sheet lies in that, 0…1.
+    func fit(sheet size: CGSize, picture: CGSize, place: SIMD4<Float>) {
+        guard let stage, size.width > 1, picture.width > 1, place.z > 0, place.w > 0 else { return }
+        let k = min(1, Self.sharpest / max(size.width, size.height))
+        let w = Int((size.width * k).rounded()), h = Int((size.height * k).rounded())
+        let past = scene?.edge?.apron ?? .zero
+        let own = CGSize(width: (Double(w) * Double(1 + 2 * past.x)).rounded(), height: (Double(h) * Double(1 + 2 * past.y)).rounded())
+        let f = min(1, Self.sharpest / max(picture.width, picture.height))
+        let all = CGSize(width: (picture.width * f).rounded(), height: (picture.height * f).rounded())
+        guard stage.sheet?.width != w || stage.sheet?.height != h || sheet.metal.drawableSize != own || snow.metal.drawableSize != all || self.place != place else { return }
+        stage.resize(width: w, height: h)
+        sheet.metal.drawableSize = own
+        snow.metal.drawableSize = all
+        self.place = place
+        let across = SIMD2(Float(stage.renderer.width) / place.z, Float(stage.renderer.height) / place.w)
+        visible = (SIMD2(-place.x, -place.y) * across, SIMD2(1 - place.x, 1 - place.y) * across)
+        redraw()
+    }
+
+    // MARK: Playing
+
+    func play() {
+        guard stage != nil else { return }
+        if time >= length - 1e-6 { goal = 0 }
+        playing = true
+        wake()
+    }
+
+    func pause() { playing = false }
+
+    /// The bar is dragged to `time`. The writing stays there until it is let go.
+    func scrub(to time: Double) {
+        held = true
+        self.time = min(length, max(0, time))
+        goal = self.time
+        tell()
+        wake()
+    }
+
+    func letGo() {
+        held = false
+        wake()
+    }
+
+    private func tell() {
+        clock.time = time
+        told = true
+    }
+
+    private func redraw() {
+        stale = true
+        wake()
+    }
+
+    private func wake() {
+        guard stage != nil else { return }
+        if link == nil {
+            // It would hold on to what it calls, and that to it.
+            final class Weak: NSObject {
+                weak var player: ReplayPlayer?
+                @objc func tick(_ link: CADisplayLink) {
+                    guard let player else { return link.invalidate() }
+                    MainActor.assumeIsolated { player.tick(link) }
+                }
+            }
+            let weak = Weak()
+            weak.player = self
+            let link = CADisplayLink(target: weak, selector: #selector(Weak.tick))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+        if link?.isPaused == true { last = 0 }
+        link?.isPaused = false
+    }
+
+    private func tick(_ link: CADisplayLink) {
+        guard let stage else { return }
+        let now = link.targetTimestamp
+        var dt = last > 0 ? min(0.1, max(0, now - last)) : 1.0 / 60
+        last = now
+        if paused {
+            link.isPaused = true
+            return
+        }
+        #if DEBUG
+        if let probe = stage.probe { dt = probe.frameDT(real: dt) }
+        #endif
+        if let goal {
+            // Another tick, if it is far.
+            if stage.seek(to: goal * speed, speed: speed, within: 0.009) {
+                time = goal
+                self.goal = nil
+            }
+        } else if playing, !held {
+            stage.step(dt, speed: speed)
+            time = min(length, time + dt)
+            if time >= length {
+                playing = false
+                #if DEBUG
+                // The sheet as it was at the end is not of the next round.
+                if stage.probe?.loopFinished() == true { return play() }
+                #endif
+            }
+        }
+        if !told, now - shown > 0.03 || !playing || held {
+            shown = now
+            tell()
+        }
+        draw(dt)
+        if goal == nil, !playing || held, stage.snow == nil, !stale, told { link.isPaused = true }
+    }
+
+    private func draw(_ dt: Double) {
+        guard let stage, let scene, let cb = stage.renderer.queue.makeCommandBuffer() else { return }
+        frames += 1
+        let falling = stage.snow != nil && !snow.isHidden && snow.metal.drawableSize.width > 1
+        if falling { stage.snowfall(dt, visible: visible, into: cb) }
+        // Drying is slow to the eye: twenty times a second is plenty.
+        let changed = stage.paint(into: cb, drying: frames % 3 == 0)
+        if changed || stale, let picture = stage.sheet {
+            if sheet.window != nil, let drawable = sheet.metal.nextDrawable() {
+                scene.draw(sheet: picture, into: cb, target: drawable.texture)
+                cb.present(drawable)
+                stale = false
+            } else {
+                stale = true
+            }
+        }
+        if falling, snow.window != nil, let drawable = snow.metal.nextDrawable() {
+            let target = drawable.texture, w = Float(target.width), h = Float(target.height)
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[0].storeAction = .store
+            cb.makeRenderCommandEncoder(descriptor: pass)?.endEncoding()
+            stage.snow?.encode(into: cb, target: target, rect: SIMD4(place.x * w, place.y * h, place.z * w, place.w * h))
+            cb.present(drawable)
+        }
+        cb.commit()
+    }
+}

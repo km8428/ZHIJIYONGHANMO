@@ -65,7 +65,6 @@ struct CoupletSharePanel: View {
     let canvas: CanvasController
     /// The sheet on the desk.
     let current: Artwork
-    let onReady: ([URL]) -> Void
 
     @AppStorage("shareHideGuides") private var hideGuides = false
     @AppStorage("shareHidePaper") private var hidePaper = false
@@ -73,66 +72,78 @@ struct CoupletSharePanel: View {
     @State private var chosen: Set<CoupletRole> = Set(CoupletRole.allCases)
     @State private var working = false
     @State private var failed = false
+    @State private var anchor = ShareAnchor.Box()
+    @State private var preview: UIImage?
+    /// The sheets as the preview has them, drawn once for every way they are asked for.
+    @State private var drawn: [Look: [CoupletRole: UIImage]] = [:]
+
+    private struct Look: Hashable { var guides, paper: Bool }
 
     private var spec: CoupletSpec { current.couplet?.spec ?? CoupletSpec() }
     private var sheets: [Artwork] { store.members(of: current) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Picker("导出方式", selection: $together) {
-                Text("拼成一张").tag(true)
-                Text("分张导出").tag(false)
-            }
-            .pickerStyle(.segmented)
-
-            HStack(spacing: 8) {
-                ForEach([CoupletRole.banner, .upper, .lower], id: \.self) { role in
-                    let on = chosen.contains(role)
-                    Button {
-                        if on { if chosen.count > 1 { chosen.remove(role) } } else { chosen.insert(role) }
-                    } label: {
-                        Label(verbatim: role.localizedName, icon: on ? .checkCircleFill : .circle)
-                            .font(.system(size: 14, weight: on ? .semibold : .regular))
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(Color.primary.opacity(on ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
-            }
-
-            VStack(spacing: 0) {
-                Toggle("隐藏网格线", isOn: $hideGuides)
-                    .padding(.vertical, 9)
-                Divider()
-                Toggle("隐藏背景（透明 PNG）", isOn: $hidePaper)
-                    .padding(.vertical, 9)
-            }
-            .font(.system(size: 15))
-            .padding(.horizontal, 14)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-
-            if failed {
-                Text("图片生成失败，请再试一次。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.red)
-            }
-
-            Button(action: share) {
+        SharePage(preview: preview, clear: hidePaper, working: working, failed: failed, anchor: anchor, share: share) {
+            ShareCard {
                 HStack(spacing: 8) {
-                    if working { ProgressView().tint(Color(.systemBackground)) }
-                    Text(working ? "正在生成图片…" : together || chosen.count == 1 ? "分享" : "分享 \(chosen.count) 张")
-                        .font(.system(size: 16, weight: .semibold))
+                    ShareSwitch("网格线", icon: .guideCell, on: Binding(get: { !hideGuides }, set: { hideGuides = !$0 }))
+                        .frame(width: 56, height: 56)
+                    ShareSwitch("背景", icon: .paper, on: Binding(get: { !hidePaper }, set: { hidePaper = !$0 }))
+                        .frame(width: 56, height: 56)
                 }
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .background(Capsule().fill(Color.primary.opacity(working ? 0.5 : 0.88)))
-                .foregroundStyle(Color(.systemBackground))
             }
-            .buttonStyle(.plain)
-            .disabled(working)
+            ShareCard {
+                Picker("导出方式", selection: $together) {
+                    Text("拼成一张").tag(true)
+                    Text("分张导出").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                HStack(spacing: 8) {
+                    ForEach([CoupletRole.banner, .upper, .lower], id: \.self) { role in
+                        let on = chosen.contains(role)
+                        Button {
+                            if on { if chosen.count > 1 { chosen.remove(role) } } else { chosen.insert(role) }
+                        } label: {
+                            HStack(spacing: 5) {
+                                IconView(on ? .checkCircleFill : .circle, size: 16)
+                                Text(verbatim: role.localizedName)
+                            }
+                                .font(.system(size: 13, weight: on ? .semibold : .regular))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .padding(.horizontal, 3)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(Color.primary.opacity(on ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
         }
-        .padding(20)
-        .panelWidth(340)
+        .onAppear(perform: refresh)
+        .onChanged(of: hideGuides) { _ in refresh() }
+        .onChanged(of: hidePaper) { _ in refresh() }
+        .onChanged(of: together) { _ in refresh() }
+        .onChanged(of: chosen) { _ in refresh() }
+    }
+
+    private func refresh() {
+        let look = Look(guides: !hideGuides, paper: !hidePaper)
+        var sizes: [CoupletRole: CGSize] = [:], pictures = drawn[look] ?? [:]
+        for sheet in sheets {
+            guard let role = sheet.couplet?.role else { continue }
+            sizes[role] = CGSize(width: sheet.widthCM, height: sheet.heightCM)
+            guard pictures[role] == nil else { continue }
+            pictures[role] = sheet.id == current.id
+                ? canvas.picture(guides: look.guides, paper: look.paper, maxSide: 900)
+                : CoupletPictures.picture(sheet, store: store, guides: look.guides, paper: look.paper, maxSide: 900)
+        }
+        drawn[look] = pictures
+        // Each for itself, they are shown where they hang, with nothing drawn behind them.
+        preview = CoupletPictures.hanging(pictures.filter { chosen.contains($0.key) }, spec: spec, sizes: sizes,
+                                          paper: look.paper && together, maxSide: 1400)
     }
 
     private func share() {
@@ -176,7 +187,7 @@ struct CoupletSharePanel: View {
                 failed = true
                 ReviewPrompt.trouble()
             } else {
-                onReady(urls)
+                anchor.present(urls)
             }
         }
     }

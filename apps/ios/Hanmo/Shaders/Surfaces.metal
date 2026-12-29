@@ -242,6 +242,9 @@ static float trayDepth(float2 p, float2 b, float4 r, float2 well) {
         half4 both = mix(down, across, half(smoothstep(-12.0, 12.0, in_.y - in_.x)));
         c = mix(c, both, half(smoothstep(-14.0, 0.0, past)));
     }
+    // The render's shadow has not quite died away where the reading ends, which on a pale desk
+    // shows as an edge of its own: it is let down to nothing before that.
+    c *= half(1.0 - smoothstep(reach.x * 0.15, reach.x * 0.95, d));
     // On the tray itself its shade is of the colour this is filled with; off it, a shadow is black.
     c.rgb += color.rgb * (c.a - c.rgb) * half(smoothstep(0.5, -0.5, d));
     return c * color.a;
@@ -361,7 +364,8 @@ static float swayed(float rate, float t, float loop) {
     return 6.2831853 * max(1.0, round(rate * loop / 6.2831853)) * t;
 }
 
-[[ stitchable ]] half4 deskLight(float2 pos, half4 color, float2 size, float4 move, float4 shape, float loop, half4 lit, half4 shade, texture2d<half> light) {
+// How bright the light's picture is at `pos`.
+static float lightThere(float2 pos, float2 size, float4 move, float4 shape, float loop, texture2d<half> light) {
     constexpr sampler wall(address::clamp_to_edge, filter::linear);
     constexpr sampler leaves(address::mirrored_repeat, filter::linear);
     float2 p = (pos - size * 0.5) / max(size.x, size.y);
@@ -379,26 +383,85 @@ static float swayed(float rate, float t, float loop) {
     p += wind * gust * 0.0085 * float2(sin(p.y * 23.0 + swayed(0.9, t, loop)) + 0.5 * sin(p.x * 47.0 + swayed(1.7, t, loop)),
                                        sin(p.x * 19.0 - swayed(0.7, t, loop)) + 0.5 * sin(p.y * 41.0 - swayed(1.4, t, loop)));
     float2 uv = p + 0.5;
-    float g;
     if (shape.z > 0.5) {
         float2 past = max(-uv, uv - 1.0);
-        g = mix(float(light.sample(wall, uv).r), 0.62, smoothstep(-0.05, 0.0, max(past.x, past.y)));
-    } else {
-        g = float(light.sample(leaves, uv).r);
+        return mix(float(light.sample(wall, uv).r), 0.62, smoothstep(-0.05, 0.0, max(past.x, past.y)));
     }
+    return float(light.sample(leaves, uv).r);
+}
+
+// What the shade laid on the desk multiplies it by, and how much brighter the sun on it is than
+// the desk, for a light so bright (`g`) and so strong (`power`, 0…1).
+static float3 lightShade(float g, float power, float3 lit, float3 shade) {
+    float deep = max(1.0 - (1.0 - g) * (0.45 + 1.1 * power), 0.12);
+    return deep * mix(shade, lit, smoothstep(0.4, 1.0, g));
+}
+static float3 lightGain(float g, float power, float3 lit) {
+    float sunlit = clamp((g - 0.62) / 0.38, 0.0, 1.0);
+    return 1.0 + 1.1 * power * sunlit * sunlit * lit;
+}
+
+[[ stitchable ]] half4 deskLight(float2 pos, half4 color, float2 size, float4 move, float4 shape, float loop, half4 lit, half4 shade, texture2d<half> light) {
+    float g = lightThere(pos, size, move, shape, loop, light);
     // How strong the light is: shape.w is 0…1 for the pass that lays the shade (multiplied on
     // the desk), and -(1 + that) for the pass that lifts what the sun is on (dodged on it,
     // which is the desk times more than one: a shade can only ever take light away).
     bool lift = shape.w < 0.0;
     float power = lift ? -shape.w - 1.0 : shape.w;
-    float sunlit = clamp((g - 0.62) / 0.38, 0.0, 1.0);
-    if (lift) {
-        float3 gain = 1.0 + 1.1 * power * sunlit * sunlit * float3(lit.rgb);
-        return half4(half3(1.0 - 1.0 / gain), 1.0h) * color.a;
-    }
-    float deep = max(1.0 - (1.0 - g) * (0.45 + 1.1 * power), 0.12);
-    float3 tint = mix(float3(shade.rgb), float3(lit.rgb), smoothstep(0.4, 1.0, g));
-    return half4(half3(deep * tint), 1.0h) * color.a;
+    if (lift) return half4(half3(1.0 - 1.0 / lightGain(g, power, float3(lit.rgb))), 1.0h) * color.a;
+    return half4(half3(lightShade(g, power, float3(lit.rgb), float3(shade.rgb))), 1.0h) * color.a;
+}
+
+// 回放: a picture made up on the GPU a frame at a time, from pieces drawn beforehand.
+
+struct ReplayV {
+    float4 pos [[position]];
+    float2 uv;
+};
+
+// A rectangle of the target: `at` is its origin and size, 0…1 from the top left.
+vertex ReplayV replay_vert(uint vid [[vertex_id]], constant float4 &at [[buffer(0)]]) {
+    float2 uv = float2(vid & 1, vid >> 1);
+    float2 p = at.xy + uv * at.zw;
+    ReplayV o;
+    o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+    o.uv = uv;
+    return o;
+}
+
+constexpr sampler replaySampler(address::clamp_to_edge, filter::linear);
+
+fragment float4 replay_plain_frag(ReplayV in [[stage_in]], texture2d<float> picture [[texture(0)]]) {
+    return picture.sample(replaySampler, in.uv);
+}
+
+// The sheet with its edge and its shadow. Whatever is laid over a sheet, a colour of it comes out
+// somewhere between what black does and what white does: the two are drawn once, and the sheet as
+// it is now is put between them. `inner` is where the sheet lies in it (origin, size), and
+// `inner.z` below 0 stands for a sheet that is not all there (a 斗方).
+fragment float4 replay_sheet_frag(ReplayV in [[stage_in]], texture2d<float> sheet [[texture(0)]],
+                                  texture2d<float> white [[texture(1)]], texture2d<float> black [[texture(2)]],
+                                  constant float4 &inner [[buffer(0)]]) {
+    float4 s = sheet.sample(replaySampler, (in.uv - inner.xy) / float2(abs(inner.z), inner.w));
+    float3 ink = inner.z < 0.0 ? s.rgb / max(s.a, 0.004) : s.rgb;
+    float4 w = white.sample(replaySampler, in.uv), k = black.sample(replaySampler, in.uv);
+    return float4(k.rgb + (w.rgb - k.rgb) * ink, k.a);
+}
+
+struct ReplayLight {
+    float4 size;    // the picture's width and height; how strong the light is
+    float4 move;
+    float4 shape;
+    float4 lit;
+    float4 shade;
+};
+
+// 光影 across the whole picture, as `deskLight` lays it: the shade first, then the sun.
+fragment float4 replay_light_frag(ReplayV in [[stage_in]], texture2d<float> picture [[texture(0)]],
+                                  texture2d<half> light [[texture(1)]], constant ReplayLight &u [[buffer(0)]]) {
+    float g = lightThere(in.uv * u.size.xy, u.size.xy, u.move, u.shape, 0.0, light);
+    float3 c = picture.sample(replaySampler, in.uv).rgb * lightShade(g, u.size.z, u.lit.rgb, u.shade.rgb);
+    return float4(min(c * lightGain(g, u.size.z, u.lit.rgb), 1.0), 1.0);
 }
 
 [[ stitchable ]] half4 feltWool(float2 pos, half4 color, float2 size, half4 felt) {
@@ -563,20 +626,23 @@ struct DialUniforms {
     float2 size;
     float2 beadSize;
     float scale;
-    float pitch;
+    float total;
     float thickness;
     float position;
+    float here;
+    float fade;
     float ink;
     float ground;
     int count;
     int upright;
 };
 
-static half4 dialNameSample(float2 p, constant DialUniforms &u, texture2d<half> atlas) {
+// `here` is how far along the names the capsule's middle is, and `ends` where each name's room ends.
+static half4 dialNameSample(float2 p, constant DialUniforms &u, constant float *ends, texture2d<half> atlas) {
     if (p.x < 0.0f || p.x > u.size.x || p.y < 0.0f || p.y > u.size.y) return half4(0.0h);
     float alongT = (u.upright != 0) ? (p.y / u.size.y) : (p.x / u.size.x);
-    float mask = min(clamp((alongT - 0.03f) / (0.32f - 0.03f), 0.0f, 1.0f),
-                     clamp((0.97f - alongT) / (0.97f - 0.68f), 0.0f, 1.0f));
+    float mask = min(clamp((alongT - 0.03f) / (u.fade - 0.03f), 0.0f, 1.0f),
+                     clamp((0.97f - alongT) / (u.fade - 0.03f), 0.0f, 1.0f));
     if (mask <= 0.0f) return half4(0.0h);
 
     float2 d = p - u.size * 0.5f;
@@ -584,12 +650,13 @@ static half4 dialNameSample(float2 p, constant DialUniforms &u, texture2d<half> 
     float lx = (u.upright != 0) ? d.y : d.x;
     float ly = (u.upright != 0) ? -d.x : d.y;
 
-    float totalW = u.pitch * float(u.count);
-    float atlasX = lx + (u.position + 0.5f) * u.pitch;
+    float totalW = u.total;
+    float atlasX = lx + u.here;
     float atlasY = ly + u.thickness * 0.5f;
     if (atlasX <= 0.0f || atlasX >= totalW || atlasY <= 0.0f || atlasY >= u.thickness) return half4(0.0h);
 
-    int idx = clamp(int(floor(atlasX / u.pitch)), 0, u.count - 1);
+    int idx = 0;
+    while (idx < u.count - 1 && atlasX >= ends[idx]) idx++;
     float fade = 1.0f - 0.35f * min(1.0f, abs(float(idx) - u.position));
 
     constexpr sampler s(address::clamp_to_edge, filter::linear);
@@ -601,6 +668,7 @@ static half4 dialNameSample(float2 p, constant DialUniforms &u, texture2d<half> 
 /// Single-pass dial track: slides the pre-rasterized group names, fades them toward the capsule's
 /// ends, and refracts + disperses them through the middle bead's rim with zero offscreen passes.
 fragment half4 dialTrackFragment(SurfaceVertex in [[stage_in]], constant DialUniforms &u [[buffer(0)]],
+                                 constant float *ends [[buffer(1)]],
                                  texture2d<half> atlas [[texture(0)]]) {
     float2 pos = in.position.xy / u.scale;
     float2 half_ = u.beadSize * 0.5f;
@@ -609,15 +677,15 @@ fragment half4 dialTrackFragment(SurfaceVertex in [[stage_in]], constant DialUni
     float2 n = q - clamp(q, r - half_, half_ - r);
     float len = length(n);
     float deep = r - len;
-    if (deep <= 0.0f || len < 1e-3f) return dialNameSample(pos, u, atlas);
+    if (deep <= 0.0f || len < 1e-3f) return dialNameSample(pos, u, ends, atlas);
     n /= len;
     float along = u.beadSize.x > u.beadSize.y ? abs(n.x) : abs(n.y);
     float band = mix(10.0f, 18.0f, along * along);
-    if (deep >= band) return dialNameSample(pos, u, atlas);
+    if (deep >= band) return dialNameSample(pos, u, ends, atlas);
     float2 bend = n * (band * 0.54f) * pow(1.0f - deep / band, 1.5f);
-    half4 green = dialNameSample(pos - bend, u, atlas);
-    half4 red = mix(green, dialNameSample(pos - bend * 0.96f, u, atlas), 0.45h);
-    half4 blue = mix(green, dialNameSample(pos - bend * 1.04f, u, atlas), 0.45h);
+    half4 green = dialNameSample(pos - bend, u, ends, atlas);
+    half4 red = mix(green, dialNameSample(pos - bend * 0.96f, u, ends, atlas), 0.45h);
+    half4 blue = mix(green, dialNameSample(pos - bend * 1.04f, u, ends, atlas), 0.45h);
     half3 cover = half3(red.a, green.a, blue.a);
     half a = max3(cover.r, cover.g, cover.b);
     return half4(half3(red.r, green.g, blue.b) + (a - cover) * half(u.ground), a);

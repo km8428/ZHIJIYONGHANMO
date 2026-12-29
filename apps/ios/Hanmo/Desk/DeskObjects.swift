@@ -270,17 +270,21 @@ struct FeltMat: View {
 private struct RenderedEdge: View {
     let picture: String
     var radii: RectangleCornerRadii?
+    /// How much larger than it was rendered: a sheet seen from nearer has a coarser edge.
+    var scale: CGFloat = 1
 
     /// The render's: the desk kept round the sheet, the sheet's side, and how much of a side is
     /// its corner (`MARGIN` and `SIDE` in felt.py).
     private static let margin: CGFloat = 30
     private static let side: CGFloat = 260
-    private static let corner: CGFloat = 56
+    var corner: CGFloat = 56
+    /// The page's: its render has a flaw by one corner that reaches further than that.
+    static let page: CGFloat = 70
 
     var body: some View {
         GeometryReader { geo in
-            let size = CGSize(width: geo.size.width - 2 * Self.margin, height: geo.size.height - 2 * Self.margin)
-            let shape = Shader.Argument.float3(Self.margin, Self.side, Self.corner)
+            let size = CGSize(width: geo.size.width - 2 * Self.margin * scale, height: geo.size.height - 2 * Self.margin * scale)
+            let shape = Shader.Argument.float3(Self.margin * scale, Self.side * scale, corner * scale)
             if let r = radii {
                 Rectangle()
                     .fill(.black)
@@ -293,7 +297,7 @@ private struct RenderedEdge: View {
                     .colorEffect(ShaderLibrary.feltEdge(.float2(size), shape, .image(Image(picture))))
             }
         }
-        .padding(-Self.margin)
+        .padding(-Self.margin * scale)
     }
 }
 
@@ -301,6 +305,9 @@ private struct RenderedEdge: View {
 /// comes with it: a work in the gallery.
 struct TornEdge: ViewModifier {
     var radius: CGFloat = 5
+    var scale: CGFloat = 1
+    /// The light and shade of it laid on again, this strongly: an edge that lifts more.
+    var lift = 0.0
 
     /// The edge strays in and out: drawn this far in, it takes a little off the picture all
     /// round and never runs out past it.
@@ -310,8 +317,11 @@ struct TornEdge: ViewModifier {
         if #available(iOS 17, *), Compat.shaderEffects, UIImage(named: "Page-mask") != nil {
             let radii = RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
             content
-                .mask { RenderedEdge(picture: "Page-mask", radii: radii).padding(Self.inset) }
-                .overlay { RenderedEdge(picture: "Page-shade", radii: radii).padding(Self.inset).allowsHitTesting(false) }
+                .mask { RenderedEdge(picture: "Page-mask", radii: radii, scale: scale, corner: RenderedEdge.page).padding(Self.inset * scale) }
+                .overlay { RenderedEdge(picture: "Page-shade", radii: radii, scale: scale, corner: RenderedEdge.page).padding(Self.inset * scale).allowsHitTesting(false) }
+                .overlay {
+                    if lift > 0 { RenderedEdge(picture: "Page-shade", radii: radii, scale: scale, corner: RenderedEdge.page).padding(Self.inset * scale).opacity(lift).allowsHitTesting(false) }
+                }
         } else {
             content
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
@@ -322,13 +332,15 @@ struct TornEdge: ViewModifier {
 
 /// The same edge on a square sheet hung by its corner, a 斗方: only cut, with no shade.
 struct TornDiamond: ViewModifier {
+    var scale: CGFloat = 1
+
     func body(content: Content) -> some View {
         if #available(iOS 17, *), Compat.shaderEffects, UIImage(named: "Page-mask") != nil {
             content.mask {
                 GeometryReader { geo in
                     let side = min(geo.size.width, geo.size.height) / 2.0.squareRoot()
-                    RenderedEdge(picture: "Page-mask", radii: RectangleCornerRadii(topLeading: 2, bottomLeading: 2, bottomTrailing: 2, topTrailing: 2))
-                        .frame(width: side - 1.6, height: side - 1.6)
+                    RenderedEdge(picture: "Page-mask", radii: RectangleCornerRadii(topLeading: 2, bottomLeading: 2, bottomTrailing: 2, topTrailing: 2), scale: scale, corner: RenderedEdge.page)
+                        .frame(width: side - 1.6 * scale, height: side - 1.6 * scale)
                         .rotationEffect(.degrees(45))
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
@@ -538,6 +550,8 @@ struct DeskLight: View {
     /// as the clock has it: a clip's frames are drawn one by one, each at its own time. A clip
     /// plays round and round, so over it the light goes out and comes back to where it began.
     var at: (part: Double, seconds: Double)?
+    /// It stands still: the desk is covered, and nothing of it is seen to move.
+    var paused = false
 
     /// What throws the shadow: a window of one make or another, or a tree in leaf. Each is a
     /// picture, `Light-<id>` (design/desk-light/render.py).
@@ -604,8 +618,8 @@ struct DeskLight: View {
 
     /// What the light multiplies the desk by where it falls, and what the shade takes from the
     /// sky: the one as warm as the sun is, half way from white, the other its opposite.
-    private var tints: (lit: Color, shade: Color) {
-        let c = Self.colour(kelvin: warmth), white = Self.colour(kelvin: 6600)
+    static func tints(kelvin: Double) -> (lit: SIMD3<Double>, shade: SIMD3<Double>) {
+        let c = colour(kelvin: kelvin), white = colour(kelvin: 6600)
         func part(_ v: Double, _ w: Double) -> Double { min(1, 1 + 0.5 * (v / w - 1)) }
         let lit = (part(c.r, white.r), part(c.g, white.g), part(c.b, white.b))
         let top = max(lit.0, lit.1, lit.2)
@@ -613,12 +627,31 @@ struct DeskLight: View {
         // The shade is lit by the sky, bluer the warmer the sun.
         let sky = (1 / sun.0, 1 / sun.1, 1 / sun.2), most = max(sky.0, sky.1, sky.2)
         func half(_ v: Double) -> Double { 1 + 0.5 * (v / most - 1) }
-        return (Color(red: sun.0, green: sun.1, blue: sun.2), Color(red: half(sky.0), green: half(sky.1), blue: half(sky.2)))
+        return (SIMD3(sun.0, sun.1, sun.2), SIMD3(half(sky.0), half(sky.1), half(sky.2)))
+    }
+
+    /// The light as it is set now, for what draws it without this view.
+    struct Setting {
+        let kind: String
+        let warmth, angle, speed, wind, size, slant, power: Double
+
+        init() {
+            func value(_ key: String, _ standard: Double) -> Double { UserDefaults.standard.object(forKey: key) as? Double ?? standard }
+            kind = UserDefaults.standard.string(forKey: "deskLight") ?? ""
+            warmth = value(Keys.warmth, DeskLight.daylight)
+            angle = value(Keys.angle, 0)
+            speed = value(Keys.speed, 0.3)
+            wind = value(Keys.wind, 0.35)
+            size = value(Keys.size, 1)
+            slant = value(Keys.slant, 0)
+            power = value(Keys.power, 0.5)
+        }
     }
 
     @available(iOS 17, *)
     private func lit(_ picture: UIImage, window: Bool, drift: Double, flutter: Double, wind: Double, loop: Double = 0) -> some View {
-        let tints = tints
+        let tints = Self.tints(kelvin: warmth)
+        func colour(_ c: SIMD3<Double>) -> Color { Color(red: c.x, green: c.y, blue: c.z) }
         return GeometryReader { geo in
             // Twice over: the shade laid on the desk, then the sun's own light lifted off it.
             ForEach([false, true], id: \.self) { lift in
@@ -629,7 +662,7 @@ struct DeskLight: View {
                         .float4(angle * .pi / 180, drift, flutter, wind),
                         .float4(size, window ? slant : 0, window ? 1 : 0, lift ? -1 - power : power),
                         .float(loop),
-                        .color(tints.lit), .color(tints.shade), .image(Image(uiImage: picture))))
+                        .color(colour(tints.lit)), .color(colour(tints.shade)), .image(Image(uiImage: picture))))
                     .blendMode(lift ? .colorDodge : .multiply)
             }
         }
@@ -650,7 +683,7 @@ struct DeskLight: View {
                         lit(picture, window: window, drift: rates.drift * at.seconds / 4 * sin(2 * .pi * at.part),
                             flutter: at.part, wind: rates.flutter > 0 ? wind : 0, loop: rates.flutter * at.seconds)
                     } else {
-                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving)) { context in
+                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !moving || paused)) { context in
                             let _ = clock.run(to: context.date, drift: moving ? rates.drift : 0, flutter: moving ? rates.flutter : 0)
                             lit(picture, window: window, drift: clock.drift, flutter: clock.flutter, wind: window || still ? 0 : wind)
                         }
@@ -1112,6 +1145,8 @@ struct PaperStack: View {
     var caption: String?
     /// Where on the top sheet that is written: at its top where the rest of it is out of sight.
     var lettered: Alignment = .center
+    /// Whether anything is written on it at all.
+    var lettering = true
 
     /// How each sheet under the top one lies askew: its turn in degrees, and how far it is
     /// pushed off, as a share of the room left round the pile.
@@ -1131,7 +1166,7 @@ struct PaperStack: View {
                 }
                 PaperSheet(paper: paper, top: true)
                     .overlay(alignment: lettered) {
-                        VStack(spacing: 3) {
+                        if lettering { VStack(spacing: 3) {
                             Text(paper.localizedName)
                                 .font(.system(size: 13, weight: .medium, design: .serif))
                             if let caption {
@@ -1145,7 +1180,7 @@ struct PaperStack: View {
                         .minimumScaleFactor(0.6)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 10)
-                        .foregroundStyle(paper.lettering)
+                        .foregroundStyle(paper.lettering) }
                     }
             }
             .padding(room)

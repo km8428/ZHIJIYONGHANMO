@@ -18,6 +18,9 @@ extension View {
         modifier(PanelScheme()).panelMaterial().phonePanel(scrolls: scrolls, tall: tall)
     }
 
+    /// Light or dark as the system is, for what comes up over a desk that may be neither.
+    func panelScheme() -> some View { modifier(PanelScheme()) }
+
     @ViewBuilder
     private func panelMaterial() -> some View {
         if #available(iOS 26, *) {

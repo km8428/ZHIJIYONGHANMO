@@ -3,10 +3,18 @@ import QuartzCore
 import SwiftUI
 import UIKit
 
-/// The groups the desk's looks are chosen in, one shown at a time.
-enum DeskGroup: Int, CaseIterable, Identifiable {
-    case desk, felt, tray, dishes
+/// What a `GroupDial` turns through: numbered from 0 on, in the order they stand along it.
+protocol DialGroup: RawRepresentable, CaseIterable, Identifiable, Hashable where RawValue == Int, AllCases == [Self] {
+    var name: String { get }
+}
+
+extension DialGroup {
     var id: Int { rawValue }
+}
+
+/// The groups the desk's looks are chosen in, one shown at a time.
+enum DeskGroup: Int, DialGroup {
+    case desk, felt, tray, dishes
 
     var name: String {
         switch self {
@@ -18,43 +26,113 @@ enum DeskGroup: Int, CaseIterable, Identifiable {
     }
 }
 
-/// Cached layout measurements and localized labels for `GroupDial`, computed once per locale
-/// rather than re-measured via CoreText on every frame.
+/// What every dial measures and moves by, whatever it turns through.
+enum DialSize {
+    /// How thick the capsule is: as the round buttons of the system's column are.
+    static let thickness: CGFloat = 48
+    fileprivate static let row: CGFloat = 44
+    fileprivate static let margin: CGFloat = 6
+    fileprivate static let spring = Animation.spring(duration: 0.32, bounce: 0.16)
+    fileprivate static let slide = Animation.spring(duration: 0.22, bounce: 0.2)
+
+    /// Draws the names of the app's dials ahead of the first of them being shown.
+    static func prewarm(scale: CGFloat = 3) {
+        for metrics in [DialMetrics.build(DeskGroup.self, fitted: false), DialMetrics.build(ShareRatio.self, fitted: true)] {
+            _ = DialGPU.shared.atlas(metrics, scale: scale)
+        }
+    }
+}
+
+/// Cached layout measurements and localized labels for a `GroupDial`, computed once per locale
+/// rather than re-measured via CoreText on every frame. A place is counted in names, a distance
+/// in points along them.
 private struct DialMetrics: Equatable {
-    let localeID: String
     let names: [String]
+    /// Each name takes the room it needs, and not as much as the longest.
+    let fitted: Bool
+    /// The room of the longest name, and of them all if they are not fitted: at rest it is clear
+    /// of the bead's rim, which bends it.
     let pitch: CGFloat
+    /// The room of each name along the capsule, and the bead's length on it.
+    let rooms: [CGFloat]
+    /// How far along the names the middle of each is.
+    let middles: [CGFloat]
     let menuSize: CGSize
 
-    func dialSize(upright: Bool) -> CGSize {
+    var total: CGFloat { rooms.reduce(0, +) }
+    /// How far in from the capsule's ends the names are at their full strength, as a share of it.
+    var fade: CGFloat { fitted ? 0.2 : 0.32 }
+
+    /// `across` is how wide the room the dial is given is: it is no longer than that.
+    func dialSize(upright: Bool, across: CGFloat) -> CGSize {
         let length = pitch * 2.8
         return upright
-            ? CGSize(width: GroupDial.thickness, height: length)
-            : CGSize(width: length, height: GroupDial.thickness)
+            ? CGSize(width: DialSize.thickness, height: length)
+            : CGSize(width: min(length, across), height: DialSize.thickness)
     }
 
-    @MainActor private static var cached: DialMetrics?
+    /// The names a place is between, and how far it is from the one to the other: less than 0 or
+    /// more than 1 past the ends.
+    private func between(_ place: CGFloat) -> (Int, Int, CGFloat) {
+        let from = min(max(Int(place.rounded(.down)), 0), max(names.count - 2, 0))
+        return (from, min(from + 1, names.count - 1), place - CGFloat(from))
+    }
+    /// How long the bead is there.
+    func length(at place: CGFloat) -> CGFloat {
+        let (a, b, part) = between(place)
+        return rooms[a] + (rooms[b] - rooms[a]) * min(1, max(0, part))
+    }
+    func distance(at place: CGFloat) -> CGFloat {
+        let (a, b, part) = between(place)
+        return middles[a] + (middles[b] - middles[a]) * part
+    }
+    /// How far it is there from one name to the next.
+    func step(at place: CGFloat) -> CGFloat {
+        let (a, b, _) = between(place)
+        return b > a ? middles[b] - middles[a] : pitch
+    }
+    /// The place that is `distance` along the names.
+    func place(at distance: CGFloat) -> CGFloat {
+        let a = names.indices.dropLast().last { middles[$0] <= distance } ?? 0
+        let b = min(a + 1, names.count - 1)
+        guard b > a else { return 0 }
+        return CGFloat(a) + (distance - middles[a]) / (middles[b] - middles[a])
+    }
+    func nearest(_ place: CGFloat) -> Int { min(max(Int(place.rounded()), 0), names.count - 1) }
+    /// The name whose room a distance is in, or is least far outside.
+    func name(at distance: CGFloat) -> Int {
+        func outside(_ i: Int) -> CGFloat { abs(middles[i] - distance) - rooms[i] / 2 }
+        return names.indices.min { outside($0) < outside($1) } ?? 0
+    }
 
-    @MainActor static func current() -> DialMetrics {
-        let id = Locale.current.identifier
-        if let cached, cached.localeID == id { return cached }
-        let made = build(localeID: id)
-        cached = made
+    @MainActor private static var cached: [String: DialMetrics] = [:]
+
+    @MainActor static func current<Group: DialGroup>(_ group: Group.Type, fitted: Bool) -> DialMetrics {
+        let key = "\(Locale.current.identifier) \(String(reflecting: group)) \(fitted)"
+        if let known = cached[key] { return known }
+        let made = build(group, fitted: fitted)
+        cached[key] = made
         return made
     }
 
-    static func build(localeID: String = Locale.current.identifier) -> DialMetrics {
-        let names = DeskGroup.allCases.map(\.name)
-        func widest(_ size: CGFloat) -> CGFloat {
-            let font = UIFont.systemFont(ofSize: size, weight: .semibold)
-            return names.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+    static func build<Group: DialGroup>(_ group: Group.Type, fitted: Bool) -> DialMetrics {
+        let names = group.allCases.map(\.name)
+        func width(_ name: String, _ size: CGFloat) -> CGFloat {
+            (name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]).width
         }
+        func widest(_ size: CGFloat) -> CGFloat { names.map { width($0, size) }.max() ?? 0 }
         let pitch = min(124, max(66, widest(15) + 38))
+        let rooms = names.map { fitted ? min(124, max(52, width($0, 15) + 34)) : pitch }
+        var middles: [CGFloat] = [], end: CGFloat = 0
+        for room in rooms {
+            middles.append(end + room / 2)
+            end += room
+        }
         let menuSize = CGSize(
             width: max(148, widest(17) + 76),
-            height: CGFloat(names.count) * GroupDial.rowHeight + 2 * GroupDial.menuMargin
+            height: CGFloat(names.count) * DialSize.row + 2 * DialSize.margin
         )
-        return DialMetrics(localeID: localeID, names: names, pitch: pitch, menuSize: menuSize)
+        return DialMetrics(names: names, fitted: fitted, pitch: pitch, rooms: rooms, middles: middles, menuSize: menuSize)
     }
 }
 
@@ -67,9 +145,11 @@ private final class DialGPU {
         var size: SIMD2<Float>
         var beadSize: SIMD2<Float>
         var scale: Float
-        var pitch: Float
+        var total: Float
         var thickness: Float
         var position: Float
+        var here: Float
+        var fade: Float
         var ink: Float
         var ground: Float
         var count: Int32
@@ -106,9 +186,10 @@ private final class DialGPU {
         self.pipeline = try? device.makeRenderPipelineState(descriptor: desc)
     }
 
-    func atlas(names: [String], pitch: CGFloat, scale: CGFloat) -> MTLTexture? {
+    func atlas(_ metrics: DialMetrics, scale: CGFloat) -> MTLTexture? {
+        let names = metrics.names, rooms = metrics.rooms
         guard let device, scale > 0, !names.isEmpty else { return nil }
-        let key = "\(names.joined(separator: "\u{1F}"))@\(Int((pitch * 10).rounded()))@\(Int((scale * 100).rounded()))"
+        let key = "\(names.joined(separator: "\u{1F}"))@\(rooms.map { String(Int(($0 * 10).rounded())) }.joined(separator: ","))@\(Int((scale * 100).rounded()))"
         lock.lock()
         if let hit = atlases[key] {
             lock.unlock()
@@ -116,8 +197,8 @@ private final class DialGPU {
         }
         lock.unlock()
 
-        let thickness = GroupDial.thickness
-        let totalW = pitch * CGFloat(names.count)
+        let thickness = DialSize.thickness
+        let totalW = metrics.total
         let pw = max(1, Int((totalW * scale).rounded()))
         let ph = max(1, Int((thickness * scale).rounded()))
         let bytesPerRow = pw * 4
@@ -136,12 +217,12 @@ private final class DialGPU {
         ctx.translateBy(x: 0, y: CGFloat(ph))
         ctx.scaleBy(x: scale, y: -scale)
 
-        let maxTextW = pitch - 28
         let baseFont = UIFont.systemFont(ofSize: 15, weight: .semibold)
 
         UIGraphicsPushContext(ctx)
         for (i, name) in names.enumerated() {
             let ns = name as NSString
+            let maxTextW = rooms[i] - 28
             var font = baseFont
             var measured = ns.size(withAttributes: [.font: font])
             if measured.width > maxTextW, measured.width > 0 {
@@ -150,7 +231,7 @@ private final class DialGPU {
                 measured = ns.size(withAttributes: [.font: font])
             }
             let origin = CGPoint(
-                x: (CGFloat(i) + 0.5) * pitch - measured.width * 0.5,
+                x: metrics.middles[i] - measured.width * 0.5,
                 y: (thickness - measured.height) * 0.5
             )
             ns.draw(at: origin, withAttributes: [.font: font, .foregroundColor: UIColor.white])
@@ -175,9 +256,14 @@ private final class DialGPU {
 /// slides on to the one it wants. Let go where it was held, the menu stays, to be tapped.
 ///
 /// It fills the room it is given and stands at `edge` of it: at the foot, or upright at the side.
-struct GroupDial: View {
-    @Binding var group: DeskGroup
+struct GroupDial<Group: DialGroup>: View {
+    @Binding var group: Group
     var edge: Edge = .bottom
+    /// What is chosen with it, said aloud.
+    var label: LocalizedStringKey = "书桌"
+    /// Each name takes the room it needs, and not as much as the longest: the bead grows and
+    /// shrinks on its way from one to the next. The capsule is as long either way.
+    var fitted = false
 
     /// Fallback state used only when shader effects are disabled (`-legacyEffects`).
     @State private var fallbackPosition: CGFloat = 0
@@ -186,52 +272,43 @@ struct GroupDial: View {
     @State private var open = false
     @State private var morphing = false
     @State private var closeToken = 0
+    /// How wide the room it is given is: it is no longer than that.
+    @State private var across = CGFloat.infinity
     /// The menu's row under the finger.
-    @State private var pointed: DeskGroup?
+    @State private var pointed: Group?
     @StateObject private var controller = DialController()
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var scheme
 
-    /// How thick the capsule is: as the round buttons of the system's column are.
-    static let thickness: CGFloat = 48
-    fileprivate static let rowHeight: CGFloat = 44
-    fileprivate static let menuMargin: CGFloat = 6
-    fileprivate static let spring = Animation.spring(duration: 0.32, bounce: 0.16)
-    private static let slide = Animation.spring(duration: 0.22, bounce: 0.2)
-
-    nonisolated static func prewarm(scale: CGFloat = 3) {
-        let metrics = DialMetrics.build()
-        _ = DialGPU.shared.atlas(names: metrics.names, pitch: metrics.pitch, scale: scale)
-    }
-
     private var upright: Bool { edge != .bottom }
-    private var groups: [DeskGroup] { DeskGroup.allCases }
+    private var groups: [Group] { Group.allCases }
+    private var metrics: DialMetrics { DialMetrics.current(Group.self, fitted: fitted) }
     private var useMetalTrack: Bool { Compat.shaderEffects && DialGPU.shared.available }
 
     var body: some View {
-        let metrics = DialMetrics.current()
-        let dialSize = metrics.dialSize(upright: upright)
+        let metrics = metrics
+        let dialSize = metrics.dialSize(upright: upright, across: across)
         let size = open ? metrics.menuSize : dialSize
         let currentBead = beadSize(metrics: metrics, size: size)
         let dark = scheme == .dark
-        let shape = RoundedRectangle(cornerRadius: Self.thickness / 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DialSize.thickness / 2, style: .continuous)
 
         let _ = controller.bind(
-            group: group,
+            chosen: group.rawValue,
             isOpen: open,
             upright: upright,
             metrics: metrics,
             useMetalTrack: useMetalTrack,
-            onChoose: { chosen in
-                if chosen != group { group = chosen }
+            onChoose: { index in
+                if index != group.rawValue { group = groups[index] }
             },
             onFallbackMove: { place, started in
                 if started { fallbackTurning = true }
                 fallbackPosition = place
             },
-            onFallbackEnd: { item in
+            onFallbackEnd: { index in
                 fallbackTurning = false
-                withAnimation(Self.spring) { fallbackPosition = CGFloat(item.rawValue) }
+                withAnimation(DialSize.spring) { fallbackPosition = CGFloat(index) }
             },
             onHold: hold,
             onTapOpenMenu: tapOpenMenu
@@ -242,15 +319,14 @@ struct GroupDial: View {
                 Color.clear.contentShape(Rectangle()).onTapGesture { close() }
             }
             ZStack {
-                BeadGlass(size: currentBead)
-                    .frame(width: currentBead.width, height: currentBead.height)
+                Bead(live: controller.bead, size: currentBead, follows: useMetalTrack && fitted && !open, upright: upright)
                     .offset(y: beadDown)
-                    .animation(Self.slide, value: pointed)
+                    .animation(DialSize.slide, value: pointed)
 
                 if useMetalTrack {
                     DialTrackRepresentable(
                         controller: controller,
-                        initialGroup: group,
+                        initial: group.rawValue,
                         upright: upright,
                         dark: dark,
                         scale: scale,
@@ -269,7 +345,7 @@ struct GroupDial: View {
                         .compositingGroup()
                         .modifier(Lens(width: currentBead.width, height: currentBead.height, down: beadDown, ground: dark ? 0.25 : 0.92))
                         .clipShape(shape)
-                        .animation(Self.slide, value: pointed)
+                        .animation(DialSize.slide, value: pointed)
                         .allowsHitTesting(false)
                     }
                 } else {
@@ -297,22 +373,23 @@ struct GroupDial: View {
             }
             .overlay { DialTouch(controller: controller) }
             .accessibilityRepresentation {
-                Picker("书桌", selection: $group) {
+                Picker(label, selection: $group) {
                     ForEach(groups) { Text(verbatim: metrics.names[$0.rawValue]).tag($0) }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: upright ? .trailing : .bottom)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { across = $0 > 0 ? $0 : .infinity }
         // The names run and are dragged one way, whichever way the language does.
         .environment(\.layoutDirection, .leftToRight)
         .onAppear {
             fallbackPosition = CGFloat(group.rawValue)
-            controller.snap(to: group)
+            controller.snap(to: group.rawValue)
         }
         .onChanged(of: group) { chosen in
-            controller.syncExternalGroup(chosen)
+            controller.syncExternal(chosen.rawValue)
             if !useMetalTrack, !fallbackTurning {
-                withAnimation(Self.spring) { fallbackPosition = CGFloat(chosen.rawValue) }
+                withAnimation(DialSize.spring) { fallbackPosition = CGFloat(chosen.rawValue) }
             }
         }
     }
@@ -322,30 +399,31 @@ struct GroupDial: View {
     /// The glass that marks the one chosen: at rest in the capsule's middle, and in the menu on
     /// its row, or on the one under the finger.
     private func beadSize(metrics: DialMetrics, size: CGSize) -> CGSize {
-        if open { return CGSize(width: size.width - 2 * Self.menuMargin, height: Self.rowHeight - 2) }
-        let across = Self.thickness - 6
-        return upright ? CGSize(width: across, height: metrics.pitch) : CGSize(width: metrics.pitch, height: across)
+        if open { return CGSize(width: size.width - 2 * DialSize.margin, height: DialSize.row - 2) }
+        let across = DialSize.thickness - 6
+        let along = metrics.length(at: useMetalTrack ? CGFloat(group.rawValue) : fallbackPosition)
+        return upright ? CGSize(width: across, height: along) : CGSize(width: along, height: across)
     }
 
     /// How far below the middle it is.
     private var beadDown: CGFloat {
-        open ? (CGFloat((pointed ?? group).rawValue) - CGFloat(groups.count - 1) / 2) * Self.rowHeight : 0
+        open ? (CGFloat((pointed ?? group).rawValue) - CGFloat(groups.count - 1) / 2) * DialSize.row : 0
     }
 
     private func fallbackNames(metrics: DialMetrics, dark: Bool) -> some View {
         let ink: Color = dark ? .white : .black
-        let pitch = metrics.pitch
+        let here = metrics.distance(at: fallbackPosition), fade = metrics.fade
         return ZStack {
             ForEach(groups) { item in
-                let away = CGFloat(item.rawValue) - fallbackPosition
+                let away = CGFloat(item.rawValue) - fallbackPosition, off = metrics.middles[item.rawValue] - here
                 Text(verbatim: metrics.names[item.rawValue])
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .foregroundStyle(ink.opacity(1 - 0.35 * min(1, abs(away))))
-                    .frame(width: pitch - 28)
+                    .frame(width: metrics.rooms[item.rawValue] - 28)
                     .rotationEffect(.degrees(upright ? 90 : 0))
-                    .offset(x: upright ? 0 : away * pitch, y: upright ? away * pitch : 0)
+                    .offset(x: upright ? 0 : off, y: upright ? off : 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -353,8 +431,8 @@ struct GroupDial: View {
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.03),
-                    .init(color: .black, location: 0.32),
-                    .init(color: .black, location: 0.68),
+                    .init(color: .black, location: fade),
+                    .init(color: .black, location: 1 - fade),
                     .init(color: .clear, location: 0.97),
                 ],
                 startPoint: upright ? .top : .leading,
@@ -377,34 +455,34 @@ struct GroupDial: View {
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 14)
-                .frame(height: Self.rowHeight)
+                .frame(height: DialSize.row)
             }
         }
-        .padding(Self.menuMargin)
+        .padding(DialSize.margin)
         .frame(width: metrics.menuSize.width)
         .foregroundStyle(dark ? .white : .black)
     }
 
     // MARK: Menu hold & tap
 
-    private func row(at point: CGPoint, menuWidth: CGFloat) -> DeskGroup? {
+    private func row(at point: CGPoint, menuWidth: CGFloat) -> Group? {
         guard open, point.x > -30, point.x < menuWidth + 30 else { return nil }
-        let index = Int(((point.y - Self.menuMargin) / Self.rowHeight).rounded(.down))
+        let index = Int(((point.y - DialSize.margin) / DialSize.row).rounded(.down))
         return groups.indices.contains(index) ? groups[index] : nil
     }
 
     private func hold(_ step: DialTouch.Hold) {
-        let metrics = DialMetrics.current()
+        let metrics = metrics
         switch step {
         case .began:
             guard !open else { return }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             controller.prepareSelectionFeedback()
-            controller.snap(to: group)
+            controller.snap(to: group.rawValue)
             pointed = group
             morphing = true
             closeToken += 1
-            withAnimation(Self.spring) { open = true }
+            withAnimation(DialSize.spring) { open = true }
         case .moved(let point):
             let item = row(at: point, menuWidth: metrics.menuSize.width)
             if item != pointed {
@@ -416,20 +494,20 @@ struct GroupDial: View {
             guard slid else { pointed = nil; return }
             if let pointed {
                 if pointed != group { group = pointed }
-                controller.snap(to: pointed)
+                controller.snap(to: pointed.rawValue)
             }
             close()
         }
     }
 
     private func tapOpenMenu(_ point: CGPoint) {
-        let metrics = DialMetrics.current()
+        let metrics = metrics
         if let item = row(at: point, menuWidth: metrics.menuSize.width) {
             if item != group {
-                controller.selectionTick()
+                controller.chosenTick()
                 group = item
             }
-            controller.snap(to: item)
+            controller.snap(to: item.rawValue)
         }
         close()
     }
@@ -438,7 +516,7 @@ struct GroupDial: View {
         pointed = nil
         closeToken += 1
         let mine = closeToken
-        withAnimation(Self.spring, lasting: 0.36) {
+        withAnimation(DialSize.spring, lasting: 0.36) {
             open = false
         } completion: {
             if closeToken == mine, !open { morphing = false }
@@ -448,42 +526,52 @@ struct GroupDial: View {
 
 // MARK: - Direct UIKit / 120Hz Metal Track
 
+/// How long the bead is while the names run under it: only the bead's own view watches it.
+@MainActor
+private final class BeadLength: ObservableObject {
+    /// Nil until the names have first moved: it is as long as the one chosen.
+    @Published var value: CGFloat?
+}
+
 /// Coordinates UIKit gestures directly with `DialTrackView` so panning and spring settling run at
-/// 120Hz without invalidating SwiftUI's `GroupDial.body` on intermediate frames.
+/// 120Hz without invalidating SwiftUI's `GroupDial.body` on intermediate frames. It knows the names
+/// by their numbers only.
 @MainActor
 private final class DialController: ObservableObject {
     weak var trackView: DialTrackView?
+    let bead = BeadLength()
 
-    private(set) var currentGroup: DeskGroup = .desk
+    private var chosen = 0
     private(set) var isOpen = false
     private(set) var upright = false
-    private(set) var metrics = DialMetrics.build()
+    private var metrics: DialMetrics?
     private var useMetalTrack = true
 
     private var turning = false
     private var position: CGFloat = 0
     private var targetIndex: Int = 0
     private let tick = UISelectionFeedbackGenerator()
+    private let knock = UIImpactFeedbackGenerator(style: .light)
 
-    private var onChoose: ((DeskGroup) -> Void)?
+    private var onChoose: ((Int) -> Void)?
     private var onFallbackMove: ((CGFloat, Bool) -> Void)?
-    private var onFallbackEnd: ((DeskGroup) -> Void)?
+    private var onFallbackEnd: ((Int) -> Void)?
     private var onHoldCallback: ((DialTouch.Hold) -> Void)?
     private var onTapOpenMenu: ((CGPoint) -> Void)?
 
     func bind(
-        group: DeskGroup,
+        chosen: Int,
         isOpen: Bool,
         upright: Bool,
         metrics: DialMetrics,
         useMetalTrack: Bool,
-        onChoose: @escaping (DeskGroup) -> Void,
+        onChoose: @escaping (Int) -> Void,
         onFallbackMove: @escaping (CGFloat, Bool) -> Void,
-        onFallbackEnd: @escaping (DeskGroup) -> Void,
+        onFallbackEnd: @escaping (Int) -> Void,
         onHold: @escaping (DialTouch.Hold) -> Void,
         onTapOpenMenu: @escaping (CGPoint) -> Void
     ) {
-        self.currentGroup = group
+        self.chosen = chosen
         self.isOpen = isOpen
         self.upright = upright
         self.metrics = metrics
@@ -497,74 +585,76 @@ private final class DialController: ObservableObject {
 
     func prepareSelectionFeedback() { tick.prepare() }
     func selectionTick() { tick.selectionChanged() }
-
-    private func nearest(_ place: CGFloat) -> DeskGroup {
-        let all = DeskGroup.allCases
-        return all[min(max(Int(place.rounded()), 0), all.count - 1)]
+    /// Another one is chosen: felt as a knock where the names are fitted.
+    func chosenTick() {
+        if metrics?.fitted == true { knock.impactOccurred(); knock.prepare() } else { tick.selectionChanged() }
     }
 
-    private func choose(_ item: DeskGroup) {
-        guard item != currentGroup else { return }
-        currentGroup = item
-        tick.selectionChanged()
+    private func choose(_ item: Int) {
+        guard item != chosen else { return }
+        chosen = item
+        chosenTick()
         onChoose?(item)
     }
 
-    func snap(to item: DeskGroup) {
+    /// The names have been drawn at `place`: the bead is as long as it is to be there.
+    func drew(at place: CGFloat) {
+        guard let metrics, metrics.fitted else { return }
+        let length = metrics.length(at: place)
+        if abs(length - (bead.value ?? metrics.length(at: CGFloat(chosen)))) > 0.01 { bead.value = length }
+    }
+
+    func snap(to item: Int) {
         turning = false
-        position = CGFloat(item.rawValue)
-        targetIndex = item.rawValue
+        position = CGFloat(item)
+        targetIndex = item
         trackView?.snap(to: position)
     }
 
-    func syncExternalGroup(_ item: DeskGroup) {
-        currentGroup = item
-        guard !turning, targetIndex != item.rawValue else { return }
-        targetIndex = item.rawValue
-        position = CGFloat(item.rawValue)
+    func syncExternal(_ item: Int) {
+        chosen = item
+        guard !turning, targetIndex != item else { return }
+        targetIndex = item
+        position = CGFloat(item)
         trackView?.spring(to: position, initialVelocity: nil)
     }
 
     func panMoved(_ by: CGFloat) {
-        guard !isOpen else { return }
+        guard !isOpen, let metrics else { return }
         let started = !turning
         if started {
             turning = true
             tick.prepare()
+            knock.prepare()
             if let live = trackView?.currentPosition { position = live }
         }
-        let pitch = metrics.pitch
-        let maxIndex = CGFloat(DeskGroup.allCases.count - 1)
-        var place = position - by / pitch
+        let here = metrics.distance(at: position)
+        var place = metrics.place(at: here - by)
         // Past the ends it drags.
-        if place < 0 || place > maxIndex {
-            place = position - by / pitch * 0.35
-        }
+        if place < 0 || place > CGFloat(metrics.names.count - 1) { place = metrics.place(at: here - by * 0.35) }
         position = place
         if useMetalTrack {
             trackView?.setDragPosition(place)
         } else {
             onFallbackMove?(place, started)
         }
-        let picked = nearest(place)
-        targetIndex = picked.rawValue
+        let picked = metrics.nearest(place)
+        targetIndex = picked
         choose(picked)
     }
 
     func panEnded(speed: CGFloat) {
-        guard !isOpen else { turning = false; return }
+        guard !isOpen, let metrics else { turning = false; return }
         if let live = trackView?.currentPosition, useMetalTrack { position = live }
-        let pitch = metrics.pitch
-        let item = nearest(position - speed / pitch * 0.12)
+        let item = metrics.nearest(metrics.place(at: metrics.distance(at: position) - speed * 0.12))
         turning = false
-        targetIndex = item.rawValue
+        targetIndex = item
         choose(item)
-        let target = CGFloat(item.rawValue)
         if useMetalTrack {
-            let v0 = min(8, max(-8, -speed / pitch))
-            trackView?.spring(to: target, initialVelocity: v0)
+            let v0 = min(8, max(-8, -speed / metrics.step(at: position)))
+            trackView?.spring(to: CGFloat(item), initialVelocity: v0)
         } else {
-            position = target
+            position = CGFloat(item)
             onFallbackEnd?(item)
         }
     }
@@ -578,15 +668,16 @@ private final class DialController: ObservableObject {
             onTapOpenMenu?(point)
             return
         }
+        guard let metrics else { return }
+        // A name to either side of the middle one is brought to it.
         let from = upright ? point.y - boundsSize.height / 2 : point.x - boundsSize.width / 2
         let base = turning ? position : CGFloat(targetIndex)
-        let item = nearest(base + from / metrics.pitch)
-        targetIndex = item.rawValue
+        let item = metrics.name(at: metrics.distance(at: base) + from)
+        targetIndex = item
         choose(item)
-        let target = CGFloat(item.rawValue)
-        position = target
+        position = CGFloat(item)
         if useMetalTrack {
-            trackView?.spring(to: target, initialVelocity: nil)
+            trackView?.spring(to: position, initialVelocity: nil)
         } else {
             onFallbackEnd?(item)
         }
@@ -595,14 +686,15 @@ private final class DialController: ObservableObject {
 
 private struct DialTrackRepresentable: UIViewRepresentable {
     let controller: DialController
-    let initialGroup: DeskGroup
+    let initial: Int
     let upright: Bool
     let dark: Bool
     let scale: CGFloat
     let metrics: DialMetrics
 
     func makeUIView(context: Context) -> DialTrackView {
-        let view = DialTrackView(initialPosition: CGFloat(initialGroup.rawValue))
+        let view = DialTrackView(initialPosition: CGFloat(initial), metrics: metrics)
+        view.onDraw = { [weak controller] in controller?.drew(at: $0) }
         controller.trackView = view
         view.configure(upright: upright, dark: dark, scale: scale, metrics: metrics)
         return view
@@ -640,14 +732,17 @@ private final class DialTrackView: UIView {
     private var upright = false
     private var dark = false
     private var renderScale: CGFloat = 3
-    private var metrics = DialMetrics.build()
+    private var metrics: DialMetrics
+    /// Told where along the names they have been drawn.
+    var onDraw: ((CGFloat) -> Void)?
 
     // Exact closed-form parameters matching Animation.spring(duration: 0.32, bounce: 0.16).
     private static let omega0: CGFloat = 2 * .pi / 0.32
     private static let zeta: CGFloat = 1 - 0.16
     private static let omegaD: CGFloat = omega0 * sqrt(1 - zeta * zeta)
 
-    init(initialPosition: CGFloat) {
+    init(initialPosition: CGFloat, metrics: DialMetrics) {
+        self.metrics = metrics
         self.currentPosition = initialPosition
         self.springTarget = initialPosition
         super.init(frame: .zero)
@@ -839,7 +934,7 @@ private final class DialTrackView: UIView {
               UIApplication.shared.applicationState != .background,
               let queue = gpu.queue,
               let pipeline = gpu.pipeline,
-              let atlas = gpu.atlas(names: metrics.names, pitch: metrics.pitch, scale: renderScale),
+              let atlas = gpu.atlas(metrics, scale: renderScale),
               let drawable = metalLayer.nextDrawable(),
               let cb = queue.makeCommandBuffer() else { return }
 
@@ -850,17 +945,19 @@ private final class DialTrackView: UIView {
         pass.colorAttachments[0].storeAction = .store
 
         guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
-        let across = GroupDial.thickness - 6
+        let across = DialSize.thickness - 6, along = metrics.length(at: currentPosition)
         let bead = upright
-            ? SIMD2<Float>(Float(across), Float(metrics.pitch))
-            : SIMD2<Float>(Float(metrics.pitch), Float(across))
+            ? SIMD2<Float>(Float(across), Float(along))
+            : SIMD2<Float>(Float(along), Float(across))
         var uniforms = DialGPU.Uniforms(
             size: SIMD2<Float>(Float(bounds.width), Float(bounds.height)),
             beadSize: bead,
             scale: Float(renderScale),
-            pitch: Float(metrics.pitch),
-            thickness: Float(GroupDial.thickness),
+            total: Float(metrics.total),
+            thickness: Float(DialSize.thickness),
             position: Float(currentPosition),
+            here: Float(metrics.distance(at: currentPosition)),
+            fade: Float(metrics.fade),
             ink: dark ? 1.0 : 0.0,
             ground: dark ? 0.25 : 0.92,
             count: Int32(metrics.names.count),
@@ -868,6 +965,9 @@ private final class DialTrackView: UIView {
         )
         enc.setRenderPipelineState(pipeline)
         enc.setFragmentBytes(&uniforms, length: MemoryLayout<DialGPU.Uniforms>.stride, index: 0)
+        // Where each name's room ends.
+        let ends = zip(metrics.middles, metrics.rooms).map { Float($0 + $1 / 2) }
+        enc.setFragmentBytes(ends, length: MemoryLayout<Float>.stride * ends.count, index: 1)
         enc.setFragmentTexture(atlas, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
@@ -876,10 +976,26 @@ private final class DialTrackView: UIView {
         cb.commit()
         dirty = false
         hasPresented = true
+        onDraw?(currentPosition)
     }
 }
 
 // MARK: - Glass Bead, Rim & Lens
+
+/// The bead at its size: that of the name chosen or of the menu's row, or, where it `follows` the
+/// names, whatever it is to be between two of them.
+private struct Bead: View {
+    @ObservedObject var live: BeadLength
+    let size: CGSize
+    let follows: Bool
+    let upright: Bool
+
+    var body: some View {
+        let along = follows ? live.value : nil
+        let now = CGSize(width: upright ? size.width : along ?? size.width, height: upright ? along ?? size.height : size.height)
+        BeadGlass(size: now).frame(width: now.width, height: now.height)
+    }
+}
 
 /// The bead: a lens lying on the capsule's glass. As the tabs' own mark does, it deepens the glass
 /// under it and keeps its colour; a second glass there would grey it. Its rim is the capsule's.
@@ -910,7 +1026,7 @@ private struct GlassRim<S: InsettableShape>: View {
     var shade: Double = 0
 
     var body: some View {
-        let round = min(size.width, size.height, GroupDial.thickness) / 2
+        let round = min(size.width, size.height, DialSize.thickness) / 2
         let turn = min(0.42, round / max(size.height, 1) * 0.8)
         ZStack {
             shape.strokeBorder(rim(turn, .white.opacity(glow * 0.18), sides: false), lineWidth: 2.7)

@@ -643,6 +643,68 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         }
     }
 
+    // MARK: A picture of it
+
+    /// The dish as it stands with nothing stirring in it, for a picture of the tray: what a view
+    /// draws is on the screen alone.
+    static func still(brush: BrushState, water: Bool = false, dish: Dish, pixels: Int) -> UIImage? {
+        InkstoneView(brush: brush, water: water, dish: dish).still(pixels: pixels)
+    }
+
+    private func still(pixels: Int) -> UIImage? {
+        isPaused = true
+        guard let device = gpu.device, let cb = gpu.queue?.makeCommandBuffer(), let renderPSO = gpu.renderPSO,
+              let silkTex = gpu.silkTex, let grainTex = gpu.grainTex, !surf.isEmpty else { return nil }
+        let white = !water && brush.poolChalk > brush.poolMetal
+        let isGold = !water && (brush.poolMetal > 0 || brush.poolChalk > 0)
+        var u = InkUniforms()
+        u.brush = SIMD4(0.5, 0.5, 0, 0)
+        u.brushB = SIMD4(0, 0, 0.05, Self.stepDT)
+        u.film = SIMD4(0, 1, 0, 0)
+        u.tuft = SIMD4(direction.x, direction.y, 0.2, 0.03)
+        u.prev = SIMD4(0.5, 0.5, 0, 1 / Float(Self.filmGrid))
+        u.poolInk = water ? SIMD4(brush.waterMurk, 1) : SIMD4(brush.poolPigment, 0)
+        u.wash = SIMD4(brush.pigment, 0)
+        u.px = SIMD4(Float(pixels), Float(pixels), 1 / Float(Self.grid), 1 / Float(Self.grid))
+        u.metal = SIMD4(isGold ? 1 : 0, 1, 1, 0)
+        u.dishAt = SIMD4(dishCentre.x, dishCentre.y, water ? brush.waterMilk : white ? 1 : 0, 0)
+        u.dish = SIMD4(outerRadius, wallRadius, shown, gpu.dishTexture(dish) == nil ? 0 : 1)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: pixels, height: pixels, mipmapped: false)
+        d.usage = [.renderTarget]
+        d.storageMode = .shared
+        guard let base = ensureBaseTexture(cb, width: pixels, height: pixels, isGold: isGold && !white, uniforms: &u),
+              let target = device.makeTexture(descriptor: d) else { return nil }
+        encodeLiquid(cb, into: target, base: base, silk: silkTex, grain: grainTex, pipeline: renderPSO, uniforms: &u)
+        cb.commit()
+        cb.waitUntilCompleted()
+        guard cb.status == .completed, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels * 4, space: space,
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
+              let data = context.data else { return nil }
+        target.getBytes(data, bytesPerRow: pixels * 4, from: MTLRegionMake2D(0, 0, pixels, pixels), mipmapLevel: 0)
+        return context.makeImage().map { UIImage(cgImage: $0) }
+    }
+
+    /// The liquid in its dish, as the fields have it.
+    private func encodeLiquid(_ cb: MTLCommandBuffer, into target: MTLTexture, base: MTLTexture, silk: MTLTexture, grain: MTLTexture,
+                              pipeline: MTLRenderPipelineState, uniforms u: inout InkUniforms) {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
+        enc.setRenderPipelineState(pipeline)
+        for (i, texture) in [surf[1], surf[0], dye[1], dye[0], film[0], silk, grain, base].enumerated() {
+            enc.setFragmentTexture(texture, index: i)
+        }
+        enc.setFragmentSamplerState(gpu.linearClamp, index: 0)
+        enc.setFragmentSamplerState(gpu.mipClamp, index: 1)
+        enc.setFragmentSamplerState(gpu.linearRepeat, index: 2)
+        enc.setFragmentBytes(&u, length: MemoryLayout<InkUniforms>.stride, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+    }
+
     // MARK: Brush tracking
 
     private func radius(_ uv: SIMD2<Float>) -> Float { simd_length(uv * 2 - 1) }
@@ -1066,27 +1128,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
             cb.commit()
             return
         }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = drawable.texture
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        if let enc = cb.makeRenderCommandEncoder(descriptor: pass) {
-            enc.setRenderPipelineState(renderPSO)
-            enc.setFragmentTexture(surf[1], index: 0)
-            enc.setFragmentTexture(surf[0], index: 1)
-            enc.setFragmentTexture(dye[1], index: 2)
-            enc.setFragmentTexture(dye[0], index: 3)
-            enc.setFragmentTexture(film[0], index: 4)
-            enc.setFragmentTexture(silkTex, index: 5)
-            enc.setFragmentTexture(grainTex, index: 6)
-            enc.setFragmentTexture(base, index: 7)
-            enc.setFragmentSamplerState(gpu.linearClamp, index: 0)
-            enc.setFragmentSamplerState(gpu.mipClamp, index: 1)
-            enc.setFragmentSamplerState(gpu.linearRepeat, index: 2)
-            enc.setFragmentBytes(&u, length: MemoryLayout<InkUniforms>.stride, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            enc.endEncoding()
-        }
+        encodeLiquid(cb, into: drawable.texture, base: base, silk: silkTex, grain: grainTex, pipeline: renderPSO, uniforms: &u)
         needsRedraw = false
         cb.present(drawable)
         Perf.track(water ? "water" : "inkstone", cb)
