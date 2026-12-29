@@ -9,6 +9,9 @@ final class BrushState {
     var scale: Float = 1
     /// 含墨量 0…1。0.8 以上为饱墨（易涨墨），在砚边逼墨可降下来。
     var load: Float = 0
+    /// How fast writing uses the ink up, against a store that goes by the square of the brush's
+    /// width: 1 is that store, 0 never runs out. Works written before this was kept go by 1.
+    var wear: Float = 1
     /// 压感灵敏度 0…1：越高，越轻的力就能把笔按开。
     var sensitivity: Float = 0.35
     /// 防抖强度 0…1：越高，笔迹越是慢半拍地跟着手走，手抖被抹平。
@@ -31,6 +34,15 @@ final class BrushState {
     var waterMilk: Float = 0
 
     var maxWidthCM: Float { Float(kind.widthCM) * scale }
+
+    /// The `wear` of a brush `width` centimetres wide. The line a store by the square of the width
+    /// can write is as short as the brush is thin, a stroke or two across the sheet for the finest:
+    /// so a thin brush is given more, and a broad one keeps about what it had.
+    /// `endurance` 0…1 makes it last from a quarter as long to four times; at 1 it is not used up.
+    static func wear(width: Float, endurance: Float) -> Float {
+        guard endurance < 1 else { return 0 }
+        return width / simd_length(SIMD2(width, 4)) * pow(4, 1 - 2 * endurance)
+    }
 
     /// Colour of the ink currently on the brush, for drawing the tuft.
     var inkRGB: SIMD3<Float> {
@@ -132,12 +144,18 @@ final class DeskSession: ObservableObject {
             // A brush taken fresh from the rest is dry.
             if oldValue.id != brush.id { brushState.load = 0 }
             brushState.kind = brush
+            setWear()
             persist()
         }
     }
     @Published var brushScale: Double {
-        didSet { brushState.scale = Float(brushScale); persist() }
+        didSet { brushState.scale = Float(brushScale); setWear(); persist() }
     }
+    /// 墨水持久度 0…1: how long the ink on the brush lasts. At 1 it is locked, and writing takes none.
+    @Published var endurance: Double {
+        didSet { setWear(); persist() }
+    }
+    var inkLocked: Bool { endurance >= 1 }
     @Published var ink: InkSettings {
         didSet {
             brushState.poolPigment = ink.pigment
@@ -186,6 +204,7 @@ final class DeskSession: ObservableObject {
         }
         pressure = defaults.object(forKey: "pressure") as? Double ?? 0.35
         stabilizer = defaults.object(forKey: "stabilizer") as? Double ?? 0.25
+        endurance = defaults.object(forKey: "endurance") as? Double ?? 0.5
         eraserMode = EraserMode(rawValue: defaults.string(forKey: "eraserMode") ?? "") ?? .free
         eraserSize = defaults.object(forKey: "eraserSize") as? Double ?? 1.6
         snowSize = defaults.object(forKey: "snowSize") as? Double ?? 0.45
@@ -193,6 +212,7 @@ final class DeskSession: ObservableObject {
         brushState.stabilizer = Float(stabilizer)
         brushState.kind = brush
         brushState.scale = Float(brushScale)
+        setWear()
         brushState.poolPigment = ink.pigment
         brushState.pigment = ink.pigment
         brushState.poolMetal = ink.metal
@@ -221,12 +241,17 @@ final class DeskSession: ObservableObject {
         waterEpoch += 1
     }
 
+    private func setWear() {
+        brushState.wear = BrushState.wear(width: brushState.maxWidthCM, endurance: Float(endurance))
+    }
+
     private func persist() {
         let defaults = UserDefaults.standard
         defaults.set(brush.id, forKey: "brush")
         defaults.set(brushScale, forKey: "brushScale")
         defaults.set(pressure, forKey: "pressure")
         defaults.set(stabilizer, forKey: "stabilizer")
+        defaults.set(endurance, forKey: "endurance")
         defaults.set(eraserMode.rawValue, forKey: "eraserMode")
         defaults.set(eraserSize, forKey: "eraserSize")
         defaults.set(snowSize, forKey: "snowSize")

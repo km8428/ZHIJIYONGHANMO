@@ -494,7 +494,7 @@ export class StrokeEngine {
 
   private consume(area: number) {
     const reservoir = 22 * this.maxWidth * this.maxWidth * this.brush.kind.capacity;
-    this.brush.load = Math.max(0, this.brush.load - area / reservoir);
+    this.brush.load = Math.max(0, this.brush.load - (this.brush.wear * area) / reservoir);
   }
 
   private seep(r: Vec2, tp: Vec2, w: number, pigment: number, water: number) {

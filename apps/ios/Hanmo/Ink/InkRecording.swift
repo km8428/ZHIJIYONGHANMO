@@ -79,6 +79,8 @@ struct InkRecording: Codable {
         var metal: Float? = nil
         /// Shell white in the ink (白墨); left out when there is none.
         var chalk: Float? = nil
+        /// How fast the ink was used up (`BrushState.wear`); left out in works from before it was kept.
+        var wear: Float? = nil
         var paperID: String
         var evaporation: Float
         var seed: Float
@@ -281,7 +283,8 @@ final class InkRecorder {
         let stroke = InkRecording.Stroke(
             brush: brush.kind, scale: brush.scale, sensitivity: brush.sensitivity, stabilizer: brush.stabilizer,
             load: brush.load, pigment: [brush.pigment.x, brush.pigment.y, brush.pigment.z],
-            metal: brush.metal > 0 ? brush.metal : nil, chalk: brush.chalk > 0 ? brush.chalk : nil, paperID: paper.id,
+            metal: brush.metal > 0 ? brush.metal : nil, chalk: brush.chalk > 0 ? brush.chalk : nil,
+            wear: brush.wear == 1 ? nil : brush.wear, paperID: paper.id,
             evaporation: evaporation, seed: seed, isPencil: first.isPencil, samples: Data())
         current = (tag, InkRecording.Op(kind: .stroke, at: Date().timeIntervalSinceReferenceDate, stroke: stroke), first.time)
         add(first)
@@ -557,6 +560,7 @@ final class InkPlayer {
         if stroke.pigment.count == 3 { brush.pigment = SIMD3(stroke.pigment[0], stroke.pigment[1], stroke.pigment[2]) }
         brush.metal = stroke.metal ?? 0
         brush.chalk = stroke.chalk ?? 0
+        brush.wear = stroke.wear ?? 1
         engine.paper = PaperKind.find(stroke.paperID)
         renderer.evaporation = stroke.evaporation
     }

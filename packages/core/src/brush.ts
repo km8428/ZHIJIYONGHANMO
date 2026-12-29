@@ -8,6 +8,8 @@ export class BrushState {
   scale = 1;
   /** 含墨量 0…1。0.8 以上为饱墨（易涨墨），在砚边逼墨可降下来。 */
   load = 0;
+  /** How fast writing uses the ink up: 1 is this store, 0 never runs out (墨水持久度 in the iOS app). */
+  wear = 1;
   /** 压感灵敏度 0…1 */
   sensitivity = 0.35;
   /** 防抖强度 0…1 */
