@@ -143,7 +143,7 @@ struct SheetEditor: View {
                                     renamed = preset.name
                                     renaming = preset
                                 } label: { Label("重命名", icon: .pencil) }
-                                Button(role: .destructive) {
+                                Button {
                                     store.deletePreset(preset.id)
                                 } label: { Label("删除", icon: .trash) }
                             }

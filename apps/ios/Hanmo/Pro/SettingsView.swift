@@ -18,17 +18,30 @@ struct SettingsView: View {
     /// How the gallery lays its works out: the row that counts them shows it.
     @AppStorage("galleryWaterfall") private var waterfall = true
 
+    @AppStorage(Theme.key) private var theme = Theme.auto
+    @Environment(\.replayWelcome) private var replayWelcome
+    /// No app took the letter: the address is shown instead.
+    @State private var unsent = false
+
     @CurrentDesk private var desk
+    @EnvironmentObject private var asked: NewSheetAsk
+    /// How tall the status bar is, and whether the page has been scrolled up under it.
+    @State private var top: CGFloat = 0
+    @State private var under = false
 
     var body: some View {
         NavigationStack {
             // The system's own bar, on both pages: it puts the title, and the ways out and
             // back, where each device has them.
             page
-                .navigationTitle("设置")
-                // As a page of the home its title stands where the other pages' do.
-                .toolbarTitleDisplayMode(embedded ? .inlineLarge : .large)
+                // As a page of the home it has no title, as the desk's has none: the tab says
+                // which page it is. The bar is there only for the button in the system's column.
+                .navigationTitle(embedded ? Text(verbatim: "") : Text("设置"))
+                .toolbarTitleDisplayMode(embedded ? .inline : .large)
+                .toolbar(embedded && !asked.columned ? .hidden : .automatic, for: .navigationBar)
                 .toolbarBackground(.hidden, for: .navigationBar)
+                // Told outright, as the gallery's is: the bar would be late to follow a change of theme.
+                .toolbarColorScheme(embedded ? (desk.isLight ? .light : .dark) : nil, for: .navigationBar)
                 .toolbar {
                     if embedded { NewSheetBarItem() }
                     if !embedded {
@@ -71,6 +84,29 @@ struct SettingsView: View {
                 SettingsFootnote(text: Text(pro.isPro ? "示例作品不计在内。" : "免费版最多存放 \(ProStore.freeWorks) 件自己的作品。示例作品可以随意修改，不占额度。"))
 
                 SettingsCard {
+                    SettingsRow(symbol: theme.icon, title: "主题") {
+                        // Only what is chosen turns into the menu; the row stays where it is.
+                        Menu {
+                            Picker("主题", selection: $theme) {
+                                ForEach(Theme.allCases) { Label($0.title, icon: $0.icon).tag($0) }
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(theme.title)
+                                IconView(.chevronUpDown, size: 17)
+                            }
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 40)
+                            .contentShape(Rectangle())
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("主题")
+                        .accessibilityValue(Text(theme.title))
+                    }
+                    SettingsDivider()
                     SettingsRow(symbol: .cloud, title: "iCloud 同步") {
                         Toggle("iCloud 同步", isOn: Binding(get: { pro.cloudOn }, set: { on in
                             if pro.isPro { pro.cloudWanted = on } else if on { paywall = .cloud }
@@ -98,7 +134,10 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.top, 28)
-                SettingsFootnote(text: Text(cloudFooter))
+                // Only what has to be done about it: what it is, the row says.
+                if pro.cloudOn, store.cloudState == .unavailable {
+                    SettingsFootnote(text: Text("请在系统设置里登录 iCloud，并为翰墨打开 iCloud 云盘。"))
+                }
 
                 SettingsCard {
                     // To the store's page: the system's own question cannot be had on demand.
@@ -111,6 +150,32 @@ struct SettingsView: View {
                         }
                     }
                     .buttonStyle(SettingsRowButtonStyle())
+                    SettingsDivider()
+                    Button {
+                        openURL(Support.letter) { if !$0 { unsent = true } }
+                    } label: {
+                        SettingsRow(symbol: .mail, title: "支持与反馈") {
+                            IconView(.arrowUpRight, size: 17)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(SettingsRowButtonStyle())
+                    .alert("没有可以发邮件的 App", isPresented: $unsent) {
+                        Button("拷贝邮箱地址") { UIPasteboard.general.string = Support.address }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text(verbatim: Support.address)
+                    }
+                    if embedded {
+                        SettingsDivider()
+                        Button(action: replayWelcome) {
+                            SettingsRow(symbol: .playCircle, title: "重播引导") {
+                                IconView(.chevronRight, size: 17)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .buttonStyle(SettingsRowButtonStyle())
+                    }
                     SettingsDivider()
                     NavigationLink {
                         FontCreditsView()
@@ -143,9 +208,12 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
             .animation(.snappy(duration: 0.3), value: pro.cloudOn)
             .animation(.snappy(duration: 0.3), value: pro.isPro)
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .global).minY < top - 1 } action: { under = $0 }
         }
         // The sheet and the mat run on past the page's end, to the foot of the screen.
         .onDeskSheetRuns(embedded)
+        .modifier(StatusVeil(under: embedded && under && !asked.columned, top: top))
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
         // The sheet lies on the same desk as the gallery behind it.
         .background {
             if embedded { WoodSurface().ignoresSafeArea() } else { Color(.systemGroupedBackground).ignoresSafeArea() }
@@ -216,15 +284,9 @@ struct SettingsView: View {
                 .allowsHitTesting(false)
         }
         .clipShape(RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous))
-        // The lip below it, lit, and the edge above it in shade.
-        .background {
-            RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous)
-                .fill(Color.white.opacity(0.95)).offset(y: 1.5)
-        }
-        .background {
-            RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous)
-                .fill(Color.black.opacity(0.28)).offset(y: -1).blur(radius: 0.6)
-        }
+        // Ink, with pale lettering, in the dark too: turned about it would glare there.
+        .environment(\.colorScheme, .light)
+        .modifier(CutEdge())
         .contentShape(RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous))
     }
 
@@ -237,13 +299,22 @@ struct SettingsView: View {
         case .idle(let date): "已同步 · \(date.formatted(date: .omitted, time: .shortened))"
         }
     }
+}
 
-    private var cloudFooter: LocalizedStringKey {
-        if !pro.isPro { return "Pro 功能。开启后，作品会通过你的 iCloud 在各台设备之间同步。" }
-        if pro.cloudOn, store.cloudState == .unavailable {
-            return "请在系统设置里登录 iCloud，并为翰墨打开 iCloud 云盘。"
-        }
-        return "开启后，作品会通过你的 iCloud 在各台设备之间同步。关闭不会删除任何作品。"
+/// Where a user writes to, and the letter begun for them: its subject says which version, on
+/// what system, and nothing else is told.
+private enum Support {
+    static let address = "cats_juice@outlook.com"
+
+    static var letter: URL {
+        let info = Bundle.main.localizedInfoDictionary ?? [:]
+        let name = info["CFBundleDisplayName"] as? String ?? "翰墨"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        var parts = URLComponents()
+        parts.scheme = "mailto"
+        parts.path = address
+        parts.queryItems = [URLQueryItem(name: "subject", value: "\(name) \(version) (iOS \(UIDevice.current.systemVersion))")]
+        return parts.url!
     }
 }
 
@@ -292,6 +363,19 @@ private struct FontCreditsView: View {
         .navigationTitle("字体信息")
         .navigationBarTitleDisplayMode(.large)
         .toolbarBackground(.hidden, for: .navigationBar)
+    }
+}
+
+/// The edge of what is cut into the page: the lip below it, lit, and the edge above it in shade.
+private struct CutEdge: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SettingsCard<EmptyView>.radius, style: .continuous)
+        content
+            // On a dark page there is little light to catch.
+            .background { shape.fill(Color.white.opacity(scheme == .dark ? 0.2 : 0.95)).offset(y: scheme == .dark ? 1 : 1.5) }
+            .background { shape.fill(Color.black.opacity(scheme == .dark ? 0.6 : 0.28)).offset(y: -1).blur(radius: 0.6) }
     }
 }
 

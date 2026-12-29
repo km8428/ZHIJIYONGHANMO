@@ -45,7 +45,7 @@ struct SealFaceView: View {
             let side = min(geo.size.width, geo.size.height)
             if SealArt.solid, let art = SealArt.face(of: hand.seal), let face = hand.faceImage {
                 // The stone itself, as it is when it leaves for the sheet.
-                SealStoneFace(face: face, corners: art.corners)
+                SealStoneFace(face: face, gold: hand.paste.isGold, corners: art.corners)
                     .frame(width: side / SealStoneView.room, height: side / SealStoneView.room)
                     .shadow(color: .black.opacity(0.2), radius: side * 0.1, x: side * 0.015, y: side * 0.06)
                     .position(x: geo.size.width / 2, y: geo.size.height / 2)
@@ -154,6 +154,16 @@ struct SealPanel: View {
                 onSize(true)
             }), range: SealHand.sizes, reading: String(format: "%.1f cm", hand.sizeCM), low: .zoomOut, high: .zoomIn, step: 0.1) { onSize(false) }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { across = $0 }
+            Text("印泥").font(.system(size: 15, weight: .semibold))
+                .padding(.top, 6)
+            HStack(spacing: 12) {
+                ForEach(SealPaste.allCases) { paste in
+                    Button { hand.paste = paste } label: { PasteSwatch(paste: paste, chosen: paste == hand.paste) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(paste.name))
+                        .accessibilityAddTraits(paste == hand.paste ? .isSelected : [])
+                }
+            }
             Text("印章").font(.system(size: 15, weight: .semibold))
                 .padding(.top, 6)
             // The shelf grows with every seal made: past four rows it scrolls, so the last row
@@ -165,13 +175,13 @@ struct SealPanel: View {
                     Button {
                         hand.seal = seal
                         onPick()
-                    } label: { SealThumb(seal: seal, chosen: seal == hand.seal, side: cell) }
+                    } label: { SealThumb(seal: seal, chosen: seal == hand.seal, paste: hand.paste.color, side: cell) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(verbatim: seal.text))
                         .accessibilityAddTraits(seal == hand.seal ? .isSelected : [])
                         .contextMenu {
                             if seal.made {
-                                Button(role: .destructive) {
+                                Button {
                                     // The hand does not go on holding a seal that is gone.
                                     if hand.seal == seal { hand.seal = Seal.builtIn[0] }
                                     shelf.remove(seal)
@@ -212,16 +222,41 @@ private extension SealHand.Tip {
     }
 }
 
+/// A paste to choose, out of the picture of it in its dish.
+private struct PasteSwatch: View {
+    let paste: SealPaste
+    let chosen: Bool
+
+    var body: some View {
+        let size: CGFloat = 46
+        // As the ink's colours are: the one in use draws in to leave room for its ring.
+        let dot = chosen ? size - 10 : size
+        Group {
+            if let picture = SealArt.paste(paste) {
+                Image(uiImage: picture).resizable().interpolation(.high).scaleEffect(1.04).clipShape(Circle())
+            } else {
+                Circle().fill(paste.color)
+            }
+        }
+        .frame(width: dot, height: dot)
+        .frame(width: size, height: size)
+        .overlay {
+            if chosen { Circle().strokeBorder(Color.primary.opacity(0.9), lineWidth: 2.5) }
+        }
+        .contentShape(Circle())
+    }
+}
+
 /// A seal as it prints, small, for choosing among them.
 private struct SealThumb: View {
     let seal: Seal
     let chosen: Bool
+    let paste: Color
     var side: CGFloat = 58
 
     private var face: UIImage? { SealFaces.picture(seal) }
 
     var body: some View {
-        let paste = Color(red: 0.73, green: 0.16, blue: 0.11)
         Group {
             if let face {
                 paste
@@ -239,7 +274,7 @@ private struct SealThumb: View {
     }
 }
 
-/// 印泥: a dish of cinnabar paste. Each pat of a finger or the pen on it coats the
+/// 印泥: a dish of paste, cinnabar or gold. Each pat of a finger or the pen on it coats the
 /// seal's face, and leaves the face pressed into the paste: deeper the harder the pat, a little
 /// askew as a hand sets it down, and closing over slowly afterward.
 struct SealDish: View {
@@ -283,11 +318,11 @@ struct SealDish: View {
             // The paste lies in the dish's hollow, which is not quite at its middle.
             let well = CGSize(width: CGFloat(dish.well.x) * across / 2, height: CGFloat(dish.well.y) * across / 2)
             ZStack {
-                PasteDish(dish: dish, across: across, paste: paste, well: well)
+                PasteDish(dish: dish, kind: hand.paste, across: across, paste: paste, well: well)
                 TimelineView(.animation(paused: dents.isEmpty)) { clock in
                     ZStack {
                         ForEach(dents) { dent in
-                            SealDent(seal: dent.seal, height: paste * 0.44)
+                            SealDent(seal: dent.seal, gold: hand.paste.isGold, height: paste * 0.44)
                                 .opacity(dent.showing(at: clock.date))
                                 .rotationEffect(dent.turn)
                                 .offset(dent.at)
@@ -342,6 +377,7 @@ struct SealDish: View {
 /// the upper left like the dish, so each hollow is dark on that side and bright on the other.
 private struct SealDent: View {
     let seal: Seal
+    let gold: Bool
     let height: CGFloat
 
     var body: some View {
@@ -349,16 +385,18 @@ private struct SealDent: View {
             let aspect = face.size.width / max(face.size.height, 1)
             let cut = Image(uiImage: face).resizable().interpolation(.high).luminanceToAlpha()
             let lift = max(0.7, height * 0.036)
+            let bright = gold ? Color(red: 1, green: 0.95, blue: 0.74) : Color(red: 1, green: 0.61, blue: 0.54)
+            let shade = gold ? Color(red: 0.24, green: 0.13, blue: 0) : Color(red: 0.13, green: 0, blue: 0)
             ZStack {
                 RoundedRectangle(cornerRadius: height * 0.06)
-                    .fill(Color(red: 1, green: 0.62, blue: 0.55).opacity(0.7)).offset(x: lift, y: lift)
+                    .fill(bright.opacity(0.7)).offset(x: lift, y: lift)
                 RoundedRectangle(cornerRadius: height * 0.06)
-                    .fill(Color(red: 0.16, green: 0, blue: 0).opacity(0.85)).offset(x: -lift, y: -lift)
+                    .fill(shade.opacity(0.85)).offset(x: -lift, y: -lift)
                 RoundedRectangle(cornerRadius: height * 0.06)
-                    .fill(Color(red: 0.47, green: 0.03, blue: 0.02))
-                Color(red: 1, green: 0.6, blue: 0.52).opacity(0.75).mask { cut }.offset(x: lift * 0.8, y: lift * 0.8)
-                Color(red: 0.1, green: 0, blue: 0).opacity(0.9).mask { cut }.offset(x: -lift * 0.8, y: -lift * 0.8)
-                Color(red: 0.27, green: 0.008, blue: 0.006).mask { cut }
+                    .fill(gold ? Color(red: 0.62, green: 0.43, blue: 0.13) : Color(red: 0.47, green: 0.03, blue: 0.02))
+                bright.opacity(0.75).mask { cut }.offset(x: lift * 0.8, y: lift * 0.8)
+                shade.opacity(0.9).mask { cut }.offset(x: -lift * 0.8, y: -lift * 0.8)
+                (gold ? Color(red: 0.43, green: 0.27, blue: 0.06) : Color(red: 0.27, green: 0.008, blue: 0.006)).mask { cut }
             }
             .frame(width: height * aspect, height: height)
             .scaleEffect(x: -1, y: 1)
@@ -382,10 +420,11 @@ enum SealFaces {
     static func forget(_ seal: Seal) { kept[seal.id] = nil }
 }
 
-/// 印泥盘: the chosen dish with cinnabar paste kneaded smooth in it, seen from above. Both are
+/// 印泥盘: the chosen dish with paste kneaded smooth in it, seen from above. Both are
 /// pictures made ahead of time; the marks seals leave in the paste are drawn over them.
 private struct PasteDish: View {
     let dish: Dish
+    let kind: SealPaste
     /// How wide the dish is, and the paste in it.
     let across: CGFloat
     let paste: CGFloat
@@ -395,7 +434,7 @@ private struct PasteDish: View {
     var body: some View {
         ZStack {
             DishPicture(dish: dish).frame(width: across, height: across)
-            if let picture = SealArt.paste {
+            if let picture = SealArt.paste(kind) {
                 Image(uiImage: picture).resizable().interpolation(.high)
                     .frame(width: paste, height: paste)
                     // The wall's shadow on it, from the upper left, and its own on the floor.

@@ -33,7 +33,7 @@ struct InkU {
     float4 sway;      // xy = tilt a shaken vessel pushes the surface towards, per step; zw = body swing
     float4 metal;     // x = 1 for gold ink (泥金), y = surf interp alpha, z = dye interp alpha, w = wall stained
     float4 prevPool;  // xy = tip uv a step ago in the pool, z = valid (0/1), w = run dye in project_dye (0/1)
-    float4 dishAt;    // xy = the middle of the dish, from the middle of the pool
+    float4 dishAt;    // xy = the middle of the dish, from the middle of the pool; z = 1 for white ink (白墨, with metal.x) or how milky the water is, w = white coming off the brush
     float4 dish;      // x = outer edge, y = top of the wall, z = how much of the stone the view shows, w = 1 with a picture of the dish
 };
 
@@ -162,13 +162,13 @@ fragment float4 ink_base_bake(FSOut in [[stage_in]],
     if (u.dish.w > 0.5f) {
         // A picture of the dish, with the light already on it: its rim at the picture's edge.
         porcelain = dishTex.sample(mipSmp, (c - u.dishAt.xy) / RO * 0.5f + 0.5f).rgb;
-        if (u.poolInk.w < 0.5f && u.metal.x > 0.5f) {
+        if (u.poolInk.w < 0.5f && u.metal.x > 0.5f && u.dishAt.z < 0.5f) {
             porcelain *= mix(float3(1.0f), float3(1.0f, 0.90f, 0.70f), 0.5f * (1.0f - smoothstep(RP, RI + 0.02f, r)));
         }
     } else if (u.poolInk.w > 0.5f) {
         float line = exp(-pow((r - 0.875f) / 0.007f, 2.0f));
         porcelain = mix(porcelain, float3(0.16f, 0.3f, 0.58f) * (0.6f + 0.5f * ndl), line * 0.85f);
-    } else if (u.metal.x > 0.5f) {
+    } else if (u.metal.x > 0.5f && u.dishAt.z < 0.5f) {
         porcelain *= mix(float3(1.0f), float3(1.0f, 0.90f, 0.70f), 0.8f * (1.0f - smoothstep(RP, RI + 0.02f, r)));
     }
 
@@ -512,6 +512,12 @@ static half3 goldPoolH(half tone) {
     return mix(c, half3(1.0h, 0.95h, 0.50h), smoothstep(0.92h, 1.3h, tone));
 }
 
+// 白墨: thick shell white, lit as the gold is but matt, with only a cool shade to its hollows.
+static half3 chalkPoolH(half tone) {
+    half3 c = mix(half3(0.66h, 0.665h, 0.68h), half3(0.875h, 0.87h, 0.86h), smoothstep(0.0h, 0.4h, tone));
+    return mix(c, half3(0.985h, 0.98h, 0.965h), smoothstep(0.35h, 0.9h, tone));
+}
+
 fragment half4 ink_render(FSOut in [[stage_in]],
                           texture2d<half> surf0 [[texture(0)]],
                           texture2d<half> surf1 [[texture(1)]],
@@ -643,7 +649,8 @@ fragment half4 ink_render(FSOut in [[stage_in]],
             half2 wallN = n.xy * 0.5h - gf * 2.4h;
             half tone = mix(0.50h + 0.8h * dot(wallN, GOLD_LIGHT_H), still, liquid);
             tone += grain * (0.04h + 0.07h * lamp * liquid);
-            metal = goldPoolH(tone);
+            bool chalk = u.dishAt.z > 0.5f;
+            metal = chalk ? chalkPoolH(0.25h + 0.75h * tone) : goldPoolH(tone);
 
             float across = (r - (rp - 0.075f) - float(swell.x) * 0.12f) * (1.0f / 0.034f);
             float lit = dot(e, normalize(float2(0.86f, 0.5f)) + float2(swell) * 0.6f);
@@ -652,13 +659,14 @@ fragment half4 ink_render(FSOut in [[stage_in]],
             half back = half(exp(-pow((r - (rp - 0.035f)) * (1.0f / 0.012f), 2.0f))
                              * smoothstep(0.55f, 0.95f, dot(e, normalize(float2(-0.92f, 0.4f)))));
             metal = mix(metal, half3(1.0h, 0.985h, 0.86h), liquid * (1.0h - shade) * max(window * 0.9h, back * 0.6h));
-            metal *= half3(1.0h) - half3(0.14h, 0.22h, 0.30h) * shade * liquid;
+            metal *= half3(1.0h) - (chalk ? half3(0.24h) : half3(0.14h, 0.22h, 0.30h)) * shade * liquid;
             metal += liquid * (glint * 0.3h + ring) + gloss * wetFilm * (1.0h - liquid);
             half wallShade = liquid * half(smoothstep(rp - 0.12f, rp, r)) * saturate(dot(eh, half2(-0.4504h, -0.6006h)) * 1.3h);
-            metal *= half3(1.0h) - half3(0.2h, 0.34h, 0.4h) * wallShade;
+            metal *= half3(1.0h) - (chalk ? half3(0.26h, 0.25h, 0.23h) : half3(0.2h, 0.34h, 0.4h)) * wallShade;
         } else {
             half2 wallN = n.xy * 0.5h - gf * 2.4h;
-            metal = goldPoolH(0.50h + 0.8h * dot(wallN, GOLD_LIGHT_H)) + gloss * wetFilm;
+            half tone = 0.50h + 0.8h * dot(wallN, GOLD_LIGHT_H);
+            metal = (u.dishAt.z > 0.5f ? chalkPoolH(tone) : goldPoolH(tone)) + gloss * wetFilm;
         }
 
         if (cover > 0.9995h && rd < RO - aa) {
@@ -685,7 +693,12 @@ fragment half4 ink_render(FSOut in [[stage_in]],
         porcelain *= mix(float3(1.0f), float3(0.90f, 0.955f, 0.965f), float(depth));
     }
     half3 col = half3(porcelain * exp(-u.poolInk.rgb * thick));
-    if (water) col *= half3(exp(-u.wash.rgb * float(streak) * 1.6f * float(depth)));
+    if (water) {
+        col *= half3(exp(-u.wash.rgb * float(streak) * 1.6f * float(depth)));
+        // White does not stain the water, it clouds it.
+        half cloud = half(1.0f - exp(-(u.dishAt.z * 1.5f + u.dishAt.w * max(float(streak), 0.0f) * 1.8f) * float(depth)));
+        col = mix(col, half3(0.93h, 0.935h, 0.925h), 0.85h * cloud);
+    }
     col += gloss * wetFilm * (1.0h - liquid);
 
     if (liquid > 0.0h) {

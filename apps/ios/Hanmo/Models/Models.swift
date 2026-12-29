@@ -52,6 +52,7 @@ struct InkColor: Identifiable, Codable, Hashable {
         InkColor(id: "shilv", name: "石绿", rgb: RGB(0.16, 0.45, 0.36)),
         InkColor(id: "tenghuang", name: "藤黄", rgb: RGB(0.90, 0.68, 0.12)),
         gold,
+        white,
     ]
 
     /// 泥金: gold powder in glue. It lies on the paper as a film of metal instead of dyeing it.
@@ -60,6 +61,10 @@ struct InkColor: Identifiable, Codable, Hashable {
     /// show it.
     static let goldPigment = gold.rgb.absorbance
     var isGold: Bool { id == Self.gold.id }
+
+    /// 白墨: ground shell white in glue. Like gold it covers what it is laid on instead of dyeing it.
+    static let white = InkColor(id: "baimo", name: "白墨", rgb: RGB(0.965, 0.96, 0.945))
+    var isWhite: Bool { id == Self.white.id }
 }
 
 struct InkSettings: Codable, Hashable {
@@ -72,11 +77,15 @@ struct InkSettings: Codable, Hashable {
     /// Pigment strength of the ink in the pool (absorbance × concentration).
     var pigment: SIMD3<Float> {
         if color.isGold { return InkColor.goldPigment * metal }
+        if color.isWhite { return .zero }
         return color.rgb.absorbance * (0.04 * pow(27, Float(concentration)))
     }
 
     /// Gold in the ink: 0 for every ink but 泥金, about 1 for one ground thick.
     var metal: Float { color.isGold ? 0.35 + 0.75 * Float(concentration) : 0 }
+
+    /// Shell white in the ink: 0 for every ink but 白墨. Thinned, the paper shows through it.
+    var chalk: Float { color.isWhite ? 0.12 + 0.98 * Float(concentration) : 0 }
 
     /// Water evaporation, units of water per second.
     var evaporation: Float { 0.04 * pow(50, Float(drying)) }
@@ -115,7 +124,17 @@ struct PaperKind: Identifiable, Codable, Hashable {
                   guide: RGB(0.70, 0.22, 0.14), absorbency: 0.6, grain: 0.8, friction: 0.8, fiber: 0.9, flecks: 0),
         PaperKind(id: "sajin", name: "洒金红宣", detail: "熟宣加工，喜庆题字", tint: RGB(0.74, 0.13, 0.10),
                   guide: RGB(0.93, 0.76, 0.36), absorbency: 0.1, grain: 0.3, friction: 0.3, fiber: 0.25, flecks: 1),
+        PaperKind(id: "hei", name: "黑宣", detail: "墨色染纸，宜白墨、泥金", tint: RGB(0.105, 0.102, 0.105),
+                  guide: RGB(0.72, 0.58, 0.34), absorbency: 0.1, grain: 0.4, friction: 0.35, fiber: 0.5, flecks: 0),
     ]
+
+    /// Dark enough that ink which only dyes the paper would not be seen on it.
+    var isDark: Bool { 0.3 * tint.r + 0.59 * tint.g + 0.11 * tint.b < 0.2 }
+    /// What is lettered on the paper itself.
+    var lettering: Color {
+        if flecks > 0 { return Color(red: 0.95, green: 0.8, blue: 0.4) }
+        return isDark ? Color.white.opacity(0.62) : Color.black.opacity(0.45)
+    }
 
     static func find(_ id: String) -> PaperKind { presets.first { $0.id == id } ?? presets[0] }
 }

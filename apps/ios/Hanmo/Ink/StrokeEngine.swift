@@ -318,7 +318,7 @@ final class StrokeEngine {
         // Ink only starts to seep once the brush has stood a moment, not the instant it lands.
         let rate = step * still * brush.load * min(1, max(0, Float(now - startTime) / 0.15))
         // Gold paste stays where it is put.
-        let runny = rate * (1 - brush.body)
+        let runny = rate * (1 - brush.body) * (1 - standing)
         if runny > 0 {
             seep(root: root, tip: tip, width: width, pigment: runny * (0.6 + 1.2 * absorb), water: runny * (0.5 + 3.0 * absorb))
             consume(area: width * width * runny * 1.5)
@@ -413,6 +413,9 @@ final class StrokeEngine {
         seepStamps.append(s)
     }
 
+    /// How much a coloured ink covers this paper rather than dyeing it: not at all but on black.
+    private var standing: Float { paper.isDark ? brush.cover : 0 }
+
     private func instance(root r: SIMD2<Float>, tip tp: SIMD2<Float>, width w: Float, pigment: Float, water: Float) -> StampInstance {
         let load = brush.load
         let dryness = currentDryness
@@ -434,6 +437,7 @@ final class StrokeEngine {
             radii: SIMD4(tipRadius, rootRadius, dryness, distance),
             pigment: SIMD4(pg.x, pg.y, pg.z, water),
             misc: SIMD4(rough, seed, axis.x, axis.y),
-            extra: SIMD4(feather, 4.2 * brush.metal * (0.6 + 0.4 * min(1, load / 0.3)), 0, 0))
+            extra: SIMD4(feather, 4.2 * (brush.metal + brush.chalk + 0.6 * standing) * (0.6 + 0.4 * min(1, load / 0.3)),
+                         brush.isWhite || standing > 0 ? 1 : 0, 0))
     }
 }

@@ -49,6 +49,8 @@ private final class PaperPipelines {
     let mergePSO: MTLRenderPipelineState
     let coverPSO: MTLRenderPipelineState
     let coverFinePSO: MTLRenderPipelineState
+    let coverMixedPSO: MTLRenderPipelineState
+    let sealFilmPSO: MTLRenderPipelineState?
     let dropAlphaPSO: MTLRenderPipelineState
     let copyPSO: MTLRenderPipelineState
     let erasePSO: MTLRenderPipelineState
@@ -147,6 +149,7 @@ private final class PaperPipelines {
               let merge = pipeline("fs_vert", "fold_frag", [.rgba16Float], additive: true),
               let cover = pipeline("fs_vert", "cover_frag", [.rgba16Float, .rgba16Float], covering: true),
               let coverFine = pipeline("fs_vert", "cover_fine_frag", [.rgba16Float], covering: true),
+              let coverMixed = pipeline("fs_vert", "cover_fine_frag", [.rgba16Float], fading: true),
               let dropAlpha = pipeline("fs_vert", "nothing_frag", [.rgba16Float], droppingAlpha: true),
               let copy = pipeline("fs_vert", "copy_frag", [.rgba16Float]),
               let erase = pipeline("fs_vert", "erase_frag", [.rgba16Float, .rgba16Float], fading: true),
@@ -154,12 +157,14 @@ private final class PaperPipelines {
         sensePSO = pipeline("snow_fs_vert", "snow_sense_frag", [.r8Unorm])
         sealCoverPSO = pipeline("fs_vert", "seal_cover_frag", [.rgba16Float, .rgba16Float], fading: true)
         sealFinePSO = pipeline("fs_vert", "seal_fine_frag", [.rgba16Float], over: true)
+        sealFilmPSO = pipeline("fs_vert", "seal_film_frag", [.rgba16Float], additive: true)
         erasePSO = erase
         eraseFinePSO = eraseFine
         finePSO = fineP
         mergePSO = merge
         coverPSO = cover
         coverFinePSO = coverFine
+        coverMixedPSO = coverMixed
         dropAlphaPSO = dropAlpha
         copyPSO = copy
         stampPSO = stamp
@@ -218,6 +223,9 @@ final class PaperRenderer {
     private let mergePSO: MTLRenderPipelineState
     private let coverPSO: MTLRenderPipelineState
     private let coverFinePSO: MTLRenderPipelineState
+    /// The same where gold is laid over white or white over gold: the film already there is hidden too.
+    private let coverMixedPSO: MTLRenderPipelineState
+    private let sealFilmPSO: MTLRenderPipelineState?
     private let dropAlphaPSO: MTLRenderPipelineState
     private let copyPSO: MTLRenderPipelineState
     private let erasePSO: MTLRenderPipelineState
@@ -283,16 +291,21 @@ final class PaperRenderer {
     /// `fine` tiles backed up on first touch during the open step.
     private var pendingFine: [FinePatch] = []
     private var pendingFineTiles: Set<Int> = []
-    /// 泥金: there may be gold on the sheet, and the stroke not yet folded in has some.
-    private var hasGold = false
-    private var strokeGold = false
+    /// What lies on the sheet as a film instead of dyeing it: 泥金 and 白墨.
+    private struct Films: OptionSet {
+        let rawValue: UInt8
+        static let gold = Films(rawValue: 1), white = Films(rawValue: 2)
+    }
+    /// What there may be on the sheet, and what the stroke not yet folded in is of (one at most).
+    private var films: Films = []
+    private var strokeFilm: Films = []
 
     /// What one history step puts back: the sheet as it was, inside the area the step touched.
     private struct UndoEntry {
         var x: Int, y: Int, w: Int, h: Int
         var wet: MTLTexture, dry: MTLTexture
         var finePatches: [FinePatch] = []
-        var hasGold = false
+        var films: Films = []
         /// The caller's name for the step, handed back when it is undone or redone.
         var tag = 0
         var bytes: Int {
@@ -311,7 +324,7 @@ final class PaperRenderer {
     private var stepOpen = false
     private var stepBox: Box?
     private var stepTag = 0
-    private var stepHadGold = false
+    private var stepHadFilms: Films = []
 
     /// The sheet in tiles, each with the simulation age until which it may still hold water (0 = dry).
     /// The simulation only runs in the wet ones, so a page of writing costs what the last few
@@ -372,6 +385,8 @@ final class PaperRenderer {
         mergePSO = pipes.mergePSO
         coverPSO = pipes.coverPSO
         coverFinePSO = pipes.coverFinePSO
+        coverMixedPSO = pipes.coverMixedPSO
+        sealFilmPSO = pipes.sealFilmPSO
         dropAlphaPSO = pipes.dropAlphaPSO
         copyPSO = pipes.copyPSO
         erasePSO = pipes.erasePSO
@@ -536,9 +551,9 @@ final class PaperRenderer {
         base = nil
         stepOpen = false
         stepBox = nil
-        stepHadGold = false
-        hasGold = false
-        strokeGold = false
+        stepHadFilms = []
+        films = []
+        strokeFilm = []
         cur = 0
         tilesX = (w + tileSize - 1) / tileSize
         tilesY = (h + tileSize - 1) / tileSize
@@ -690,8 +705,8 @@ final class PaperRenderer {
 
         fineBox = nil
         fineContent = nil
-        hasGold = false
-        strokeGold = false
+        films = []
+        strokeFilm = []
         cb.commit()
         cb.waitUntilCompleted()
         baseDirtyTiles = Array(repeating: true, count: tileUntil.count)
@@ -895,7 +910,7 @@ final class PaperRenderer {
                let wetSnap = snapshot(blit, of: base.wet, box),
                let drySnap = snapshot(blit, of: base.dry, box) {
                 var e = UndoEntry(x: box.x0, y: box.y0, w: box.x1 - box.x0, h: box.y1 - box.y0,
-                                  wet: wetSnap, dry: drySnap, hasGold: stepHadGold, tag: stepTag)
+                                  wet: wetSnap, dry: drySnap, films: stepHadFilms, tag: stepTag)
                 var fineOK = true
                 if !pendingFine.isEmpty {
                     e.finePatches = pendingFine
@@ -911,8 +926,9 @@ final class PaperRenderer {
             blit.endEncoding()
         }
         if let fb = fineBox, let fine, let fineStroke {
-            if strokeGold { encodeCover(into: cb, under: fineStroke, fine: fine, fb) }
-            strokeGold = false
+            var sign = foldSign
+            if !strokeFilm.isEmpty { encodeCover(into: cb, under: fineStroke, fine: fine, fb) }
+            strokeFilm = []
             let rp = MTLRenderPassDescriptor()
             rp.colorAttachments[0].texture = fine
             rp.colorAttachments[0].loadAction = .load
@@ -920,6 +936,7 @@ final class PaperRenderer {
             if let enc = cb.makeRenderCommandEncoder(descriptor: rp) {
                 enc.setScissorRect(MTLScissorRect(x: fb.x0, y: fb.y0, width: fb.x1 - fb.x0, height: fb.y1 - fb.y0))
                 enc.setRenderPipelineState(mergePSO)
+                enc.setFragmentBytes(&sign, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
                 enc.setFragmentTexture(fineStroke, index: 0)
                 enc.setFragmentSamplerState(sampler, index: 0)
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -964,7 +981,15 @@ final class PaperRenderer {
                 for x in (box.x0 / tileSize)...((box.x1 - 1) / tileSize) { baseDirtyTiles[y * tilesX + x] = true }
             }
         }
-        pass([fine], coverFinePSO, fb)
+        pass([fine], coverFine, fb)
+    }
+
+    /// Folded in, the stroke's film counts as gold below zero and as white above it.
+    private var foldSign: SIMD4<Float> { SIMD4(1, 1, 1, strokeFilm == .white ? 1 : -1) }
+
+    /// The stroke's film hides the ink under it; laid over the other film, it hides that as well.
+    private var coverFine: MTLRenderPipelineState {
+        films.subtracting(strokeFilm).isEmpty ? coverFinePSO : coverMixedPSO
     }
 
     /// All pixels outside these tiles are already correct in the reusable base.
@@ -1018,7 +1043,7 @@ final class PaperRenderer {
         cb.commit()
         stepOpen = true
         stepTag = tag
-        stepHadGold = hasGold
+        stepHadFilms = films
         stepBox = wholeSheet ? (0, 0, width, height) : nil
     }
 
@@ -1052,8 +1077,8 @@ final class PaperRenderer {
         pendingFine = []
         pendingFineTiles = []
         fineBox = nil
-        strokeGold = false
-        hasGold = stepHadGold
+        strokeFilm = []
+        films = stepHadFilms
         stepOpen = false
         stepBox = nil
     }
@@ -1107,8 +1132,8 @@ final class PaperRenderer {
         blit.endEncoding()
         cb.commit()
         let inverse = UndoEntry(x: entry.x, y: entry.y, w: entry.w, h: entry.h,
-                                wet: wetSnap, dry: drySnap, finePatches: invPatches, hasGold: hasGold, tag: entry.tag)
-        hasGold = entry.hasGold
+                                wet: wetSnap, dry: drySnap, finePatches: invPatches, films: films, tag: entry.tag)
+        films = entry.films
         // The restored area may still have been wet.
         markLive(box, until: simAge + dryingTime)
         return inverse
@@ -1221,10 +1246,11 @@ final class PaperRenderer {
 
     /// Lays a seal's print on the sheet: `cover` is how thick the paste lies over the seal's
     /// face, 0…255, `center` and `size` where the face came down in sheet pixels, turned by
-    /// `rotation`. Returns the area that changed. Wants an undo step open to be undoable.
+    /// `rotation`. `gold` paste is laid as a film of gold, whatever its `pigment`. Returns the area
+    /// that changed. Wants an undo step open to be undoable.
     @discardableResult
     func printSeal(cover: [UInt8], width cw: Int, height ch: Int, center: SIMD2<Float>, size: SIMD2<Float>,
-                   rotation: Float = 0, pigment: SIMD3<Float>) -> Box? {
+                   rotation: Float = 0, pigment: SIMD3<Float>, gold: Bool = false) -> Box? {
         guard !wet.isEmpty, let sealCoverPSO, let sealFinePSO, cw > 0, ch > 0, cover.count == cw * ch,
               let cb = queue.makeCommandBuffer() else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: cw, height: ch, mipmapped: false)
@@ -1245,9 +1271,14 @@ final class PaperRenderer {
             backupFineRegion(blit, fb, beyondContent: true)
             blit.endEncoding()
         }
+        // Gold lies as a film. So does cinnabar on black paper, as its own white ground with the red
+        // on it: on any other the red alone is thick enough to be seen as it is.
+        let film: Films = gold ? .gold : paper.isDark ? .white : []
+        let sign: Float = film == .gold ? -1 : film == .white ? 1 : 0
+        let pigment = gold ? .zero : pigment
         func uniforms(_ scale: Float) -> SealUniforms {
             SealUniforms(rect: SIMD4(center.x, center.y, size.x / 2, size.y / 2) * scale,
-                         turn: SIMD4(cos(rotation), sin(rotation), 0, 0), pigment: SIMD4(pigment, 0))
+                         turn: SIMD4(cos(rotation), sin(rotation), 0, 0), pigment: SIMD4(pigment, sign))
         }
         func draw(_ enc: MTLRenderCommandEncoder, _ pso: MTLRenderPipelineState, _ area: Box, scale: Float) {
             var u = uniforms(scale)
@@ -1275,6 +1306,10 @@ final class PaperRenderer {
             rp.colorAttachments[0].loadAction = .load
             rp.colorAttachments[0].storeAction = .store
             if let enc = cb.makeRenderCommandEncoder(descriptor: rp) { draw(enc, sealFinePSO, fb, scale: fineScale) }
+            if !film.isEmpty, let sealFilmPSO {
+                if let enc = cb.makeRenderCommandEncoder(descriptor: rp) { draw(enc, sealFilmPSO, fb, scale: fineScale) }
+                films.formUnion(film)
+            }
             fineContent = Self.union(fineContent, fb)
         }
         cb.commit()
@@ -1355,9 +1390,9 @@ final class PaperRenderer {
         guard bx1 > bx0, by1 > by0 else { return }
 
         if !contact.isEmpty {
-            if contact.contains(where: { $0.extra.y > 0 }) {
-                hasGold = true
-                strokeGold = true
+            if let film = contact.first(where: { $0.extra.y > 0 }) {
+                strokeFilm = film.extra.z > 0.5 ? .white : .gold
+                films.formUnion(strokeFilm)
             }
             let contactBuf = stampBuffer(for: contact)
             let lp = MTLRenderPassDescriptor()
@@ -1584,7 +1619,7 @@ final class PaperRenderer {
             fineBounds: sampleBounds(fineContent), strokeBounds: sampleBounds(fineBox),
             guideGrid: layout.map { SIMD4(Float($0.origin.x), Float($0.origin.y), Float($0.cell.x), Float($0.cell.y)) } ?? SIMD4(0, 0, 1, 1),
             guideGap: SIMD4(Float(layout?.gap.x ?? 0), Float(layout?.gap.y ?? 0), decorTex == nil ? 0 : 1, diamond ? 1 : 0),
-            gold: SIMD4(hasGold ? 1 : 0, Float(width) / max(pxPerCM, 1), Float(height) / max(pxPerCM, 1), 0))
+            gold: SIMD4(films.isEmpty ? 0 : 1, Float(width) / max(pxPerCM, 1), Float(height) / max(pxPerCM, 1), strokeFilm == .white ? 1 : 0))
         enc.setRenderPipelineState(compositePSO)
         enc.setFragmentTexture(wet[cur], index: 0)
         enc.setFragmentTexture(dry[cur], index: 1)
@@ -1640,7 +1675,7 @@ final class PaperRenderer {
         guard !wet.isEmpty, let cb = queue.makeCommandBuffer() else { return nil }
         // Settle into the spare pair; the next simulation step overwrites it anyway.
         encodeStep(cb, settle: true, rects: nil)
-        if stepOpen, let fb = fineBox, strokeGold, let fineStroke {
+        if stepOpen, let fb = fineBox, !strokeFilm.isEmpty, let fineStroke {
             let box: Box = (max(0, Int(Float(fb.x0) / fineScale)), max(0, Int(Float(fb.y0) / fineScale)),
                             min(width, Int((Float(fb.x1) / fineScale).rounded(.up))), min(height, Int((Float(fb.y1) / fineScale).rounded(.up))))
             if box.x1 > box.x0, box.y1 > box.y0 {
@@ -1699,6 +1734,9 @@ final class PaperRenderer {
     }
 
     private static let fineMagic: Int32 = 0x31464D48 // "HMF1"
+    /// The same with 白墨 on the sheet: what is above zero in alpha is its thickness. Only such
+    /// sheets are written so, and every other can still be read by an app from before it.
+    private static let fineMagicWhite: Int32 = 0x32464D48 // "HMF2"
 
     /// The detail layer: a header (magic, full size, box) and the raw RGBA16F inside the box that
     /// holds ink. Most of a sheet is blank, so the box keeps this far smaller than the texture.
@@ -1707,7 +1745,7 @@ final class PaperRenderer {
         guard let fine, let cb = queue.makeCommandBuffer() else { return nil }
         let box = fineBox.map { Self.union(fineContent, $0) } ?? fineContent ?? (0, 0, 0, 0)
         let w = box.x1 - box.x0, h = box.y1 - box.y0
-        let header: [Int32] = [Self.fineMagic, Int32(fineWidth), Int32(fineHeight), Int32(box.x0), Int32(box.y0), Int32(w), Int32(h)]
+        let header: [Int32] = [films.contains(.white) ? Self.fineMagicWhite : Self.fineMagic, Int32(fineWidth), Int32(fineHeight), Int32(box.x0), Int32(box.y0), Int32(w), Int32(h)]
         var data = header.withUnsafeBufferPointer { Data(buffer: $0) }
         guard w > 0, h > 0 else {
             cb.commit()
@@ -1725,14 +1763,14 @@ final class PaperRenderer {
             blit.endEncoding()
             let vp = MTLViewport(originX: Double(-fb.x0), originY: Double(-fb.y0),
                                  width: Double(fineWidth), height: Double(fineHeight), znear: 0, zfar: 1)
-            if strokeGold {
+            if !strokeFilm.isEmpty {
                 let cp = MTLRenderPassDescriptor()
                 cp.colorAttachments[0].texture = temp
                 cp.colorAttachments[0].loadAction = .load
                 cp.colorAttachments[0].storeAction = .store
                 guard let enc = cb.makeRenderCommandEncoder(descriptor: cp) else { return nil }
                 enc.setViewport(vp)
-                enc.setRenderPipelineState(coverFinePSO)
+                enc.setRenderPipelineState(coverFine)
                 enc.setFragmentTexture(fineStroke, index: 0)
                 enc.setFragmentSamplerState(sampler, index: 0)
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -1745,6 +1783,8 @@ final class PaperRenderer {
             guard let enc = cb.makeRenderCommandEncoder(descriptor: mp) else { return nil }
             enc.setViewport(vp)
             enc.setRenderPipelineState(mergePSO)
+            var sign = foldSign
+            enc.setFragmentBytes(&sign, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
             enc.setFragmentTexture(fineStroke, index: 0)
             enc.setFragmentSamplerState(sampler, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -1785,7 +1825,7 @@ final class PaperRenderer {
         let header = data.withUnsafeBytes { raw in (0..<7).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: Int32.self) } }
         let fullW = Int(header[1]), fullH = Int(header[2]), x = Int(header[3]), y = Int(header[4]), w = Int(header[5]), h = Int(header[6])
         let maxSide = maxTextureSide
-        guard header[0] == Self.fineMagic, w > 0, h > 0, fullW > 0, fullH > 0,
+        guard header[0] == Self.fineMagic || header[0] == Self.fineMagicWhite, w > 0, h > 0, fullW > 0, fullH > 0,
               w <= 16384, h <= 16384, x >= 0, y >= 0, x + w <= fullW, y + h <= fullH,
               data.count == headerBytes + w * h * 8 else { return false }
         var legacyAlpha = false
@@ -1793,8 +1833,12 @@ final class PaperRenderer {
         data.withUnsafeBytes { raw in
             let pixels = raw.baseAddress! + headerBytes
             let scan = Self.analyzeFineAlpha(pixels, count: w * h)
-            hasGold = scan.hasGold
-            legacyAlpha = scan.hasPositiveAlpha
+            films = scan.hasGold ? .gold : []
+            if header[0] == Self.fineMagicWhite {
+                if scan.hasPositiveAlpha { films.insert(.white) }
+            } else {
+                legacyAlpha = scan.hasPositiveAlpha
+            }
             if fullW == fineWidth, fullH == fineHeight {
                 fine.replace(region: MTLRegionMake2D(x, y, w, h), mipmapLevel: 0, withBytes: pixels, bytesPerRow: w * 8)
                 fineContent = (x, y, x + w, y + h)
@@ -1827,7 +1871,8 @@ final class PaperRenderer {
 
     /// Scans RGBA16F alpha half-floats in one allocation-free pass:
     /// - negative non-zero half (`raw > 0x8000`) means 泥金 gold thickness (`-thickness`);
-    /// - positive non-zero half (`0 < raw < 0x8000`) only appears in legacy pre-gold files.
+    /// - positive non-zero half (`0 < raw < 0x8000`) means 白墨 in an "HMF2" file, and nothing in a
+    ///   legacy pre-gold one.
     private static func analyzeFineAlpha(_ pixels: UnsafeRawPointer, count: Int) -> (hasGold: Bool, hasPositiveAlpha: Bool) {
         var foundGold = false
         var foundPositive = false

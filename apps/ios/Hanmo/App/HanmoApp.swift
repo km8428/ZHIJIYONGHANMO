@@ -16,6 +16,7 @@ struct HanmoApp: App {
         _ = OnboardingView.wanted
         // AirPayment: report purchases that finish outside the buy flow.
         PurchaseReporter.start()
+        AlertFields.straighten()
     }
 
     var body: some Scene {
@@ -44,6 +45,11 @@ final class ThumbnailFrames: ObservableObject {
     var canvas: CGRect = .zero
     /// The work whose sheet is in flight; its thumbnail is hidden meanwhile.
     @Published var flying: UUID?
+}
+
+extension EnvironmentValues {
+    /// Shows the welcome again, over everything.
+    @Entry var replayWelcome: () -> Void = {}
 }
 
 struct RootView: View {
@@ -86,6 +92,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             HomeTabs(frames: frames) { present($0) }
+                .environment(\.replayWelcome) { withAnimation(.easeOut(duration: 0.3)) { welcoming = true } }
                 // Not while a work is on its way to the desk or back: its desk takes no touches
                 // until its ink is down, and a touch would otherwise fall through to the gallery
                 // and, say, lay a new sheet that then could not be opened.
@@ -115,9 +122,13 @@ struct RootView: View {
                     store.welcomed()
                     DeskWarmup.start(shouldPoolVessels: { open == nil })
                 }
+                // Over the settings, when it is asked for again; it sees to its own going.
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
                 .zIndex(3)
             }
         }
+        // The welcome is light whatever is chosen.
+        .background { if !welcoming { ThemedWindow() } }
         .onChanged(of: open?.id) { store.editing = $0 }
         .onChanged(of: scenePhase) { if $0 == .active, !welcoming { DeskWarmup.start(shouldPoolVessels: { open == nil }) } }
         .onAppear {

@@ -98,9 +98,10 @@ enum SealArt {
     private static var faces: [String: Face] = [:]
 
     /// The seal lying on its side, its face to the left.
-    static var side: UIImage? { picture("stone-side") }
+    static func side(_ paste: SealPaste) -> UIImage? { picture(paste.isGold ? "stone-side-gold" : "stone-side") }
+    static var side: UIImage? { side(.cinnabar) }
     /// 印泥: the paste alone, from above, to lie in a dish (design/desk-dishes).
-    static var paste: UIImage? { picture("paste") }
+    static func paste(_ paste: SealPaste) -> UIImage? { picture(paste.isGold ? "paste-gold" : "paste") }
 }
 
 extension SealArt {
@@ -216,9 +217,29 @@ extension SealArt {
         stuff.lightingModel = .constant
         stuff.diffuse.contents = t.skin
         stuff.diffuse.mipFilter = .linear
+        stuff.shaderModifiers = [.surface: gilding]
+        stuff.setValue(Float(0), forKey: "gilt")
         shape.materials = [stuff]
         return shape
     }
+
+    /// The paste crept up from the foot of the stone is red in its picture. With `gilt` at 1 it is
+    /// gold, as `SealPaste.gilded` has it; the stone and the rust further up it are left alone.
+    private static let gilding = """
+    #pragma arguments
+    float gilt;
+    #pragma body
+    if (gilt > 0.5) {
+        float up = (scn_node.inverseModelViewTransform * float4(_surface.position, 1.0)).z;
+        float3 c = pow(max(_surface.diffuse.rgb, 0.0), float3(1.0 / 2.2));
+        float red = smoothstep(0.0, 0.06, c.r - max(c.g, c.b)) * (1.0 - smoothstep(0.2, 0.3, up));
+        float light = clamp((dot(c, float3(0.5, 0.3, 0.2)) - 0.176) / 0.49, 0.0, 1.0);
+        float3 g = mix(float3(0.376, 0.227, 0.047), float3(0.651, 0.439, 0.125), clamp(light / 0.3, 0.0, 1.0));
+        g = mix(g, float3(0.839, 0.647, 0.259), clamp((light - 0.3) / 0.25, 0.0, 1.0));
+        g = mix(g, float3(0.957, 0.827, 0.486), clamp((light - 0.55) / 0.25, 0.0, 1.0));
+        _surface.diffuse.rgb = pow(mix(c, g, red), float3(2.2));
+    }
+    """
 }
 
 /// The stone itself, over everything, while it is away from where its picture is held to show
@@ -299,8 +320,9 @@ final class SealStoneView: SCNView {
         return stone.geometry != nil
     }
 
-    /// The face to show under the stone: `SealHand.faceImage`.
-    func show(face: UIImage?) {
+    /// The face to show under the stone: `SealHand.faceImage`, and whether the paste is gold.
+    func show(face: UIImage?, gold: Bool) {
+        stone.geometry?.firstMaterial?.setValue(Float(gold ? 1 : 0), forKey: "gilt")
         guard face !== footShown else { return }
         footShown = face
         foot.geometry?.firstMaterial?.diffuse.contents = face
@@ -364,13 +386,14 @@ final class SealStoneView: SCNView {
 /// it is before it sets out, so that nothing changes when it does.
 struct SealStoneFace: UIViewRepresentable {
     let face: UIImage
+    let gold: Bool
     let corners: [CGPoint]
 
     func makeUIView(context: Context) -> SealStoneView { SealStoneView() }
 
     func updateUIView(_ view: SealStoneView, context: Context) {
         view.take(aspect: Double(face.size.width / max(1, face.size.height)))
-        view.show(face: face)
+        view.show(face: face, gold: gold)
         if view.resting != corners { view.resting = corners }
     }
 }

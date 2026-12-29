@@ -416,6 +416,8 @@ struct BarGroup<Content: View>: ToolbarContent {
     let placement: ToolbarItemPlacement
     /// The colour of the lettering on the desk: the glass is greyed with a little of it.
     let tint: Color
+    /// One button by itself, in a circle rather than a capsule.
+    var single = false
     @ViewBuilder var content: Content
 
     /// Whether the glass is ours. The system does not fold a bar of ours that is too long into a
@@ -442,8 +444,8 @@ struct BarGroup<Content: View>: ToolbarContent {
                     .labelStyle(BarLabelStyle())
                     .menuStyle(.button)
                     .buttonStyle(BarButtonStyle())
-                    .padding(.horizontal, 6)
-                    .frame(height: 44)
+                    .padding(.horizontal, single ? 0 : 6)
+                    .frame(width: single ? 44 : nil, height: 44)
                     .glassEffect(.regular.tint(tint.opacity(0.05)).interactive(), in: Capsule())
             }
             .sharedBackgroundVisibility(.hidden)

@@ -159,7 +159,8 @@ struct OnboardingTrial: View {
     private func papers(width: CGFloat) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(PaperKind.presets) { kind in
+                // Not the black one: the ink here is black, and would not be seen on it.
+                ForEach(PaperKind.presets.filter { !$0.isDark }) { kind in
                     let on = kind.id == paper.id
                     Button {
                         paper = kind
@@ -248,7 +249,7 @@ struct OnboardingTrial: View {
             tool(on: sealing, high: high, wide: wide, label: "印章") { sealing = true } picture: {
                 let tall = min(SealStone.metrics(scale: 0.8).thickness * 1.24, high - 14)
                 let wide = tall * (SealArt.side.map { $0.size.width / max($0.size.height, 1) } ?? 2.27)
-                SealStone(scale: tall / 1.24 / SealStone.metrics().thickness)
+                SealStone(scale: tall / 1.24 / SealStone.metrics().thickness, paste: .cinnabar)
                     .frame(width: wide, height: tall)
                     .shadow(color: .black.opacity(0.35), radius: 3, x: 2, y: 4)
             }

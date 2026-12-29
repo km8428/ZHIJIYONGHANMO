@@ -327,10 +327,10 @@ struct OnboardingView: View {
     }
 
     /// While the page is up the whole window is light, so that the clock and battery are dark
-    /// on its white; nothing else in the app sets this.
+    /// on its white; it is given back to the chosen theme after.
     private static func light(_ on: Bool) {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            for window in scene.windows { window.overrideUserInterfaceStyle = on ? .light : .unspecified }
+            for window in scene.windows { window.overrideUserInterfaceStyle = on ? .light : Theme.current.style }
         }
     }
 

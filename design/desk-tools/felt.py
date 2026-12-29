@@ -156,7 +156,7 @@ def save(data, asset):
         '  "info": {\n    "author": "xcode",\n    "version": 1\n  }\n}\n' % asset)
 
 
-def main():
+def main(build=mat, cut_edge=fray, asset="Felt"):
     # The lights and the sky the brushes are rendered under.
     with bpy.data.libraries.load(str(HERE / "brushes.blend")) as (src, dst):
         dst.scenes = ["dakai"]
@@ -203,7 +203,7 @@ def main():
     render.image_settings.color_mode = "RGBA"
     scene.view_settings.view_transform = "Standard"
 
-    obj = mat()
+    obj = build()
     obj.data.materials.append(grey)
     scratch = Path(bpy.app.tempdir)
     # The mat by itself is its outline; with the desk, the shadow it throws as well.
@@ -212,7 +212,7 @@ def main():
     desk.hide_render = False
     whole = pixels(scene, scratch / "whole.png")
 
-    inside = fray(alone[..., 3:4])
+    inside = cut_edge(alone[..., 3:4])
     grey_of = level(alone[..., :3].mean(axis=2, keepdims=True), alone[..., 3:4])
     # The mat where it lies flat is the felt as the app lays it down: darker than that is shade,
     # lighter is light.
@@ -238,9 +238,10 @@ def main():
     b = on[..., 3:4] * inside
     alpha = a + b
     rgb = np.where(alpha > 1e-5, on[..., :3] * b / np.maximum(alpha, 1e-5), 0)
-    save(np.concatenate([rgb, alpha], axis=2), "Felt-shade")
-    save(np.concatenate([np.ones_like(rgb), inside], axis=2), "Felt-mask")
-    print("felt flat", round(flat, 3))
+    save(np.concatenate([rgb, alpha], axis=2), f"{asset}-shade")
+    save(np.concatenate([np.ones_like(rgb), inside], axis=2), f"{asset}-mask")
+    print(asset, "flat", round(flat, 3))
 
 
-main()
+if __name__ == "__main__":
+    main()

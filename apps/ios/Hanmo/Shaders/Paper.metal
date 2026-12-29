@@ -6,8 +6,8 @@ using namespace metal;
 //   wet  (RGBA16F)  rgb = mobile pigment (absorbance), a = water
 //   dry  (RGBA16F)  rgb = pigment fixed in the fibres (absorbance)
 //   fine (RGBA16F)  the same at display resolution, and in a the film of gold (泥金) lying on the
-//                   sheet: minus its thickness. Files from before there was gold hold numbers
-//                   above zero there, which mean nothing.
+//                   sheet: minus its thickness. White ink (白墨) lies there too, above zero. Files
+//                   from before there was gold hold numbers above zero there, which mean nothing.
 //   paper (RGBA8)   r = permeability / 1.5, g = surface grain, b = visible fibre, a = gold flecks
 //
 // Colour on screen is `paper * exp(-(dry + wet))`, so overlapping washes darken the way real ink does.
@@ -257,9 +257,11 @@ fragment float4 copy_frag(FSOut in [[stage_in]], texture2d<float> src [[texture(
     return src.sample(smp, in.uv);
 }
 
-// Folds a finished stroke's detail into the sheet, where gold is kept as minus its thickness.
-fragment float4 fold_frag(FSOut in [[stage_in]], texture2d<float> src [[texture(0)]], sampler smp [[sampler(0)]]) {
-    return src.sample(smp, in.uv) * float4(1.0, 1.0, 1.0, -1.0);
+// Folds a finished stroke's detail into the sheet, where gold is kept as minus its thickness and
+// white as its thickness: `sign` is −1 or 1 in alpha.
+fragment float4 fold_frag(FSOut in [[stage_in]], constant float4 &sign [[buffer(0)]],
+                          texture2d<float> src [[texture(0)]], sampler smp [[sampler(0)]]) {
+    return src.sample(smp, in.uv) * sign;
 }
 
 // Gold hides what it is laid over: blended as `dst.rgb * (1 - alpha)`.
@@ -313,7 +315,7 @@ fragment float4 erase_fine_frag(FSOut in [[stage_in]], constant EraseU &u [[buff
 struct SealU {
     float4 rect;    // centre.xy, half size.xy, in target pixels
     float4 turn;    // cos, sin of its turn
-    float4 pigment; // what a full coat takes out of the light, rgb
+    float4 pigment; // what a full coat takes out of the light, rgb; the film under it: −1 gold, 1 white
 };
 
 static float sealCover(float2 p, SealU u, texture2d<float> print, sampler smp) {
@@ -337,6 +339,14 @@ fragment float4 seal_fine_frag(FSOut in [[stage_in]], constant SealU &u [[buffer
                                texture2d<float> print [[texture(0)]], sampler smp [[sampler(0)]]) {
     float a = sealCover(in.pos.xy, u, print, smp);
     return float4(u.pigment.rgb * a, a);
+}
+
+// The film a print leaves, gold or a white ground: as thick as covers what the print does, and
+// standing a little proud where the paste is full. Added to what `seal_fine_frag` left.
+fragment float4 seal_film_frag(FSOut in [[stage_in]], constant SealU &u [[buffer(0)]],
+                               texture2d<float> print [[texture(0)]], sampler smp [[sampler(0)]]) {
+    float a = sealCover(in.pos.xy, u, print, smp);
+    return float4(0.0, 0.0, 0.0, -log(1.0 - min(a * 1.06, 0.985)) * u.pigment.a);
 }
 
 // Ink seeping out of a resting brush: adds up over time.
@@ -485,16 +495,16 @@ struct CompU {
     float4 fineBounds, strokeBounds; // UV bounds that can sample nonzero detail
     float4 guideGrid;  // first cell's top left uv.xy, cell size uv.xy
     float4 guideGap;   // gap between cells uv.xy, decoration on (z), 斗方 diamond paper (w)
-    float4 gold;       // gold on the sheet (0/1), sheet size in cm
+    float4 gold;       // gold or white on the sheet (0/1), sheet size in cm, the stroke in progress is white (0/1)
 };
 
 static float lineMask(float dist, float halfWidth) {
     return 1.0 - smoothstep(halfWidth - 0.6, halfWidth + 0.6, dist);
 }
 
-// Thickness of the gold.
+// Thickness of the gold, or of the white.
 static float goldFilm(texture2d<float> fine, texture2d<float> stroke, sampler smp, float2 uv) {
-    return max(0.0, -fine.sample(smp, uv).a) + stroke.sample(smp, uv).a;
+    return abs(fine.sample(smp, uv).a) + stroke.sample(smp, uv).a;
 }
 // Its height: where it is thick already, more of it hardly shows.
 static float goldHeight(texture2d<float> fine, texture2d<float> stroke, sampler smp, float2 uv) {
@@ -536,6 +546,18 @@ static float3 goldColor(texture2d<float> fine, texture2d<float> stroke, sampler 
     float3 nw = normalize(float3(-relief * 0.8 - folds * 0.8, 1.0));
     float3 h = normalize(float3(GOLD_LIGHT * 0.75, 0.66) + float3(0.0, 0.0, 1.0));
     return c + wetness * 0.45 * pow(saturate(dot(nw, h)), 70.0);
+}
+
+// 白墨: shell white, matt, lit only where its edges and the tracks of the hairs stand up.
+static float3 chalkColor(texture2d<float> fine, texture2d<float> stroke, sampler smp, float2 uv, float2 cm, float pxCM, float grain, float wetness) {
+    float e = max(0.013, 0.8 / pxCM);
+    float2 dx = float2(e / cm.x, 0.0), dy = float2(0.0, e / cm.y);
+    float2 relief = float2(goldHeight(fine, stroke, smp, uv + dx) - goldHeight(fine, stroke, smp, uv - dx),
+                           goldHeight(fine, stroke, smp, uv + dy) - goldHeight(fine, stroke, smp, uv - dy)) * 0.034 / (2.0 * e);
+    float facing = clamp(dot(-relief, GOLD_LIGHT), -0.5, 0.5);
+    float3 c = float3(0.965, 0.96, 0.945) * (1.0 + 0.16 * facing - 0.05 * (grain - 0.5));
+    // Wet, the ground is a touch darker and less even than when it has dried.
+    return c * (1.0 - 0.05 * wetness);
 }
 
 fragment float4 composite_frag(FSOut in [[stage_in]],
@@ -607,6 +629,9 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     float3 col = bare ? float3(1.0) : u.tint.rgb;
     if (!bare) {
         col *= 1.0 - u.tint.a * (0.045 * (pt.g - 0.5) + 0.028 * pt.b);
+        // On black paper it is the fibres that catch the light: shading would not be seen.
+        float dark = 1.0 - smoothstep(0.12, 0.3, dot(u.tint.rgb, float3(0.3, 0.59, 0.11)));
+        col += dark * u.tint.a * (0.05 * (pt.g - 0.5) + 0.045 * pt.b);
         col = mix(col, float3(0.93, 0.76, 0.38) * (0.85 + 0.3 * pt.g), pt.a * u.misc.x);
     }
 
@@ -693,8 +718,8 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     int taps = clamp(int(ceil(max(ratio.x, ratio.y) - 0.25)), 1, 4);
     float3 fine = float3(0.0);
     // How much of what was there before the stroke in progress shows through its gold, and how
-    // much of the pixel gold covers.
-    float under = 1.0, gold = 0.0;
+    // much of the pixel gold or white covers, and white alone.
+    float under = 1.0, gold = 0.0, chalk = 0.0;
     bool hasFine = all(uv >= u.fineBounds.xy) && all(uv <= u.fineBounds.zw);
     bool hasStroke = all(uv >= u.strokeBounds.xy) && all(uv <= u.strokeBounds.zw);
     if (hasFine || hasStroke) {
@@ -708,13 +733,16 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
                 float clear = exp(-current.a);
                 fine += fixed.rgb * clear + current.rgb;
                 under += clear;
-                gold += 1.0 - exp(-max(0.0, -fixed.a) - current.a);
+                float lain = 1.0 - exp(-abs(fixed.a));
+                gold += (1.0 - clear) + clear * lain;
+                chalk += (1.0 - clear) * u.gold.w + (fixed.a > 0.0 ? clear * lain : 0.0);
             }
         }
         float share = 1.0 / float(taps * taps);
         fine *= share;
         under *= share;
         gold *= share;
+        chalk *= share;
     }
     float3 density = (dry + wet.rgb * 1.12) * under + fine;
     // Ink piles up to an opaque film rather than darkening without limit.
@@ -725,7 +753,12 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     if (u.gold.x > 0.5) {
         float2 cm = u.gold.yz;
         float pxCM = u.rect.z / cm.x;
-        if (gold > 0.002) metal = goldColor(fineT, strokeT, smp, uv, cm, pxCM, saturate(wet.a * 5.0)) * through;
+        if (gold > 0.002) {
+            float white = saturate(chalk / gold), damp = saturate(wet.a * 5.0);
+            if (white < 0.998) metal = goldColor(fineT, strokeT, smp, uv, cm, pxCM, damp);
+            if (white > 0.002) metal = mix(metal, chalkColor(fineT, strokeT, smp, uv, cm, pxCM, pt.g, damp), white);
+            metal *= through;
+        }
         if (!bare && gold < 0.98) {
             // The film is thick enough to throw a shadow on the paper beside it.
             float2 off = GOLD_LIGHT * max(0.022, 1.0 / pxCM) / cm;

@@ -189,11 +189,6 @@ struct FeltMat: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.systemScheme) private var system
 
-    /// The render's: the desk kept round the mat, the mat's side, and how much of a side is its
-    /// corner (`MARGIN` and `SIDE` in felt.py).
-    private static let margin: CGFloat = 30
-    private static let side: CGFloat = 260
-    private static let corner: CGFloat = 56
     /// How round its corners are cut, where it lies by the corners of a screen that has round
     /// ones; square as the render's otherwise.
     var radii: RectangleCornerRadii?
@@ -204,8 +199,8 @@ struct FeltMat: View {
             fill
                 // The edge strays a little out past where the mat is taken to end.
                 .padding(-4)
-                .mask { edge("Felt-mask") }
-                .overlay { edge("Felt-shade") }
+                .mask { RenderedEdge(picture: "Felt-mask", radii: radii) }
+                .overlay { RenderedEdge(picture: "Felt-shade", radii: radii) }
         } else {
             let shape = RoundedRectangle(cornerRadius: 5)
             fill
@@ -218,9 +213,22 @@ struct FeltMat: View {
                 .shadow(color: .black.opacity(0.5), radius: 1.5, x: 1, y: 2)
         }
     }
+}
 
-    @available(iOS 17, *)
-    private func edge(_ picture: String) -> some View {
+/// A rendered edge, laid round a sheet of any size: the outline (`-mask`), or the light and
+/// shade and the shadow thrown (`-shade`). The felt's and the page's are rendered alike.
+@available(iOS 17, *)
+private struct RenderedEdge: View {
+    let picture: String
+    var radii: RectangleCornerRadii?
+
+    /// The render's: the desk kept round the sheet, the sheet's side, and how much of a side is
+    /// its corner (`MARGIN` and `SIDE` in felt.py).
+    private static let margin: CGFloat = 30
+    private static let side: CGFloat = 260
+    private static let corner: CGFloat = 56
+
+    var body: some View {
         GeometryReader { geo in
             let size = CGSize(width: geo.size.width - 2 * Self.margin, height: geo.size.height - 2 * Self.margin)
             let shape = Shader.Argument.float3(Self.margin, Self.side, Self.corner)
@@ -240,41 +248,111 @@ struct FeltMat: View {
     }
 }
 
+/// A picture of a sheet of paper, given the edge the pages of the home have, and the shadow that
+/// comes with it: a work in the gallery.
+struct TornEdge: ViewModifier {
+    var radius: CGFloat = 5
+
+    /// The edge strays in and out: drawn this far in, it takes a little off the picture all
+    /// round and never runs out past it.
+    private static let inset: CGFloat = 0.8
+
+    func body(content: Content) -> some View {
+        if #available(iOS 17, *), Compat.shaderEffects, UIImage(named: "Page-mask") != nil {
+            let radii = RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
+            content
+                .mask { RenderedEdge(picture: "Page-mask", radii: radii).padding(Self.inset) }
+                .overlay { RenderedEdge(picture: "Page-shade", radii: radii).padding(Self.inset).allowsHitTesting(false) }
+        } else {
+            content
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
+        }
+    }
+}
+
+/// The same edge on a square sheet hung by its corner, a 斗方: only cut, with no shade.
+struct TornDiamond: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 17, *), Compat.shaderEffects, UIImage(named: "Page-mask") != nil {
+            content.mask {
+                GeometryReader { geo in
+                    let side = min(geo.size.width, geo.size.height) / 2.0.squareRoot()
+                    RenderedEdge(picture: "Page-mask", radii: RectangleCornerRadii(topLeading: 2, bottomLeading: 2, bottomTrailing: 2, topTrailing: 2))
+                        .frame(width: side - 1.6, height: side - 1.6)
+                        .rotationEffect(.degrees(45))
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
+            }
+        } else {
+            content.clipShape(PaperOutline(diamond: true))
+        }
+    }
+}
+
+/// The paper a page of the home is written on, its edge torn a little rough
+/// (design/desk-tools/page.py). White, or dyed dark.
+private struct PagePaper: View {
+    let dark: Bool
+    /// How round its corners are.
+    let radius: CGFloat
+
+    /// Darker than the dark felt it lies on, and as warm as the white one.
+    private static let night = Color(red: 0.112, green: 0.108, blue: 0.102)
+
+    var body: some View {
+        let paper = PaperKind.presets[0]
+        let sheet = ZStack {
+            Rectangle().fill(dark ? Self.night : paper.tint.color)
+            // The tooth of the paper, as on the sheets in the tray.
+            if UIImage(named: "Desk-matte") != nil {
+                Rectangle()
+                    .fill(ImagePaint(image: Image("Desk-matte"), scale: 0.22))
+                    .blendMode(.multiply)
+                    .opacity(0.35 + 0.6 * paper.grain)
+            }
+        }
+        .compositingGroup()
+        if #available(iOS 17, *), Compat.shaderEffects, UIImage(named: "Page-mask") != nil {
+            let radii = RectangleCornerRadii(topLeading: radius, bottomLeading: radius, bottomTrailing: radius, topTrailing: radius)
+            sheet
+                // The edge strays a little out past where the sheet is taken to end.
+                .padding(-2)
+                .mask { RenderedEdge(picture: "Page-mask", radii: radii) }
+                .overlay { RenderedEdge(picture: "Page-shade", radii: radii) }
+        } else {
+            sheet
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .shadow(color: .black.opacity(dark ? 0.5 : 0.3), radius: 5, y: 3)
+        }
+    }
+}
+
 /// A page of the home laid out as the desk is: a sheet of paper for the page, on the mat of
-/// felt, on the desk. What is written on the sheet is in ink, whatever the desk.
+/// felt, on the desk. The sheet is white by day and dyed dark in the dark theme, whatever the desk.
 ///
 /// On a narrow screen the mat is wider than the screen and runs off it on every side but the
 /// top, where its edge shows: the page keeps the width it had.
 struct OnDeskSheet: ViewModifier {
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.systemScheme) private var system
     /// How far past the page's end the sheet runs: enough for a short page to reach the foot of
     /// the tallest screen, and a long one pulled up past its end. No more than that: the mat is
     /// one layer, and one over some 2700 points tall (8192 pixels) is not drawn at all.
     private static let run: CGFloat = 700
 
     func body(content: Content) -> some View {
-        let paper = PaperKind.presets[0], narrow = width == .compact
+        let narrow = width == .compact, dark = (system ?? scheme) == .dark
         content
-            .environment(\.colorScheme, .light)
+            .environment(\.colorScheme, dark ? .dark : .light)
             .padding(narrow ? 12 : 18)
             .background {
-                ZStack {
-                    Rectangle().fill(paper.tint.color)
-                    // The tooth of the paper, as on the sheets in the tray.
-                    if UIImage(named: "Desk-matte") != nil {
-                        Rectangle()
-                            .fill(ImagePaint(image: Image("Desk-matte"), scale: 0.22))
-                            .blendMode(.multiply)
-                            .opacity(0.35 + 0.6 * paper.grain)
-                    }
-                }
-                .compositingGroup()
                 // Round as the cards on it are, about the same centres.
-                .clipShape(RoundedRectangle(cornerRadius: narrow ? 36 : 42, style: .continuous))
-                .shadow(color: .black.opacity(0.3), radius: 5, y: 3)
-                // The sheet runs off the foot of the screen, and the mat with it: only their
-                // heads are seen.
-                .padding(.bottom, -Self.run)
+                PagePaper(dark: dark, radius: narrow ? 36 : 42)
+                    // The sheet runs off the foot of the screen, and the mat with it: only their
+                    // heads are seen.
+                    .padding(.bottom, -Self.run)
             }
             // Where there is room the mat shows well out round the sheet.
             .padding(.horizontal, narrow ? 8 : 64)
@@ -286,6 +364,27 @@ struct OnDeskSheet: ViewModifier {
                     .padding(.bottom, -Self.run - 100)
             }
             .padding(.horizontal, narrow ? 0 : 14)
+    }
+}
+
+/// Softens what runs up under the status bar on a page that has no bar of its own for the
+/// system to do it: the time would be lost among it.
+struct StatusVeil: ViewModifier {
+    /// The page has been scrolled up under it.
+    let under: Bool
+    /// How tall the status bar is.
+    let top: CGFloat
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            Rectangle().fill(.regularMaterial)
+                .mask { LinearGradient(stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+                .frame(height: top + 16)
+                .offset(y: -top)
+                .opacity(under ? 1 : 0)
+                .animation(.easeOut(duration: 0.2), value: under)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -586,17 +685,20 @@ private struct LiveBrushHead: View {
     }
 }
 
-/// 印章: a jade seal lying after the brushes, its face to the left and red with paste. Along it:
+/// 印章: a jade seal lying after the brushes, its face to the left and red, or gold, with paste. Along it:
 /// the maker's lines and a spray of plum cut into its side, a band of scrolls round its shoulder,
 /// and the bridge its cord runs through. The picture is rendered ahead of time.
 struct SealStone: View {
     var scale: CGFloat = 1
+    /// What its face is inked with: the paste in the hand's dish, unless told.
+    var paste: SealPaste?
+    @AppStorage(SealHand.pasteKey) private var kept = SealPaste.cinnabar
 
     /// How far the paste has crept up the stone from its face, and the stone's thickness, in points.
     static func metrics(scale: CGFloat = 1) -> (bare: CGFloat, thickness: CGFloat) { (24 * scale, 30 * scale) }
 
     var body: some View {
-        if let picture = SealArt.side {
+        if let picture = SealArt.side(paste ?? kept) {
             // The picture has a little room round the stone, for the tassel's spread.
             let height = Self.metrics(scale: scale).thickness * 1.24
             Color.clear.overlay(alignment: .leading) {
@@ -972,7 +1074,7 @@ struct PaperStack: View {
                         .minimumScaleFactor(0.6)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 10)
-                        .foregroundStyle(paper.flecks > 0 ? Color(red: 0.95, green: 0.8, blue: 0.4) : Color.black.opacity(0.45))
+                        .foregroundStyle(paper.lettering)
                     }
             }
             .padding(room)

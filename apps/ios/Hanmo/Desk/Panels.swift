@@ -825,6 +825,8 @@ struct InkPanel: View {
                                                     GoldInkSwatch(diameter: dot)
                                                 } else {
                                                     Circle().fill(ink.rgb.color)
+                                                        // White on the panel's white has an edge of its own.
+                                                        .overlay { if ink.isWhite { Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1) } }
                                                 }
                                             }
                                             .frame(width: dot, height: dot)

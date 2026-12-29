@@ -315,7 +315,7 @@ struct InkstoneCanvas: UIViewRepresentable {
             view.resetLiquid()
         }
         if c.ink != ink || c.brushID != brushKind.id || c.water != water {
-            let goldChanged = c.ink.color.isGold != ink.color.isGold
+            let goldChanged = (c.ink.color.isGold || c.ink.color.isWhite) != (ink.color.isGold || ink.color.isWhite)
             c.ink = ink
             c.brushID = brushKind.id
             c.water = water
@@ -831,7 +831,9 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         let rootRadius = max(0.012, brush.maxWidthCM * 0.42 / Self.diameterCM)
         let tuftLength = Float(kind.tuftCM) / Self.diameterCM * foreshorten
         let speed = simd_length(velocity)
-        let isGold = !water && brush.poolMetal > 0
+        // Gold and white are both thick, and lie in the dish alike.
+        let white = !water && brush.poolChalk > brush.poolMetal
+        let isGold = !water && (brush.poolMetal > 0 || brush.poolChalk > 0)
         let onWall = touching && !inPool && rimRadius(tipUV) < outerRadius
 
         let injectingDye = inPool && (water ? releasing : speed > 1e-4)
@@ -864,10 +866,10 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         u.wash = SIMD4(brush.pigment, releasing ? 1 : 0)
         u.px = SIMD4(Float(dw), Float(dh), 1 / Float(Self.grid), 1 / Float(Self.grid))
         u.metal = SIMD4(isGold ? 1 : 0, 1, 1, wallStained ? 1 : 0)
-        u.dishAt = SIMD4(dishCentre.x, dishCentre.y, 0, 0)
+        u.dishAt = SIMD4(dishCentre.x, dishCentre.y, water ? brush.waterMilk : white ? 1 : 0, water && releasing ? min(1, brush.chalk) : 0)
         u.dish = SIMD4(outerRadius, wallRadius, shown, gpu.dishTexture(dish) == nil ? 0 : 1)
 
-        guard let base = ensureBaseTexture(cb, width: dw, height: dh, isGold: isGold, uniforms: &u) else { return }
+        guard let base = ensureBaseTexture(cb, width: dw, height: dh, isGold: isGold && !white, uniforms: &u) else { return }
 
         var clearDye = false
         let poolGroups = MTLSize(width: Self.poolActive / 16, height: Self.poolActive / 16, depth: 1)
