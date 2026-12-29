@@ -708,7 +708,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         sealSizing = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        sealGhost.contents = hand?.face?.ghost
+        sealGhost.contents = hand.flatMap { $0.face?.ghost($0.paste) }
         if let face = hand?.face {
             sealShape = face.aspect
             readyStone()
@@ -846,7 +846,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         let all = window?.bounds ?? .zero
         if sealHolder.frame != all { sealHolder.frame = all }
         if model.frame != all { model.frame = all }
-        model.show(face: hand.faceImage)
+        model.show(face: hand.faceImage, gold: hand.paste.isGold)
         // The picture is square, in the middle of what it was given.
         let side = min(sealHome.width, sealHome.height)
         let home = model.convert(CGRect(x: sealHome.midX - side / 2, y: sealHome.midY - side / 2, width: side, height: side), from: nil)
@@ -999,18 +999,18 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             wake(full: false)
             return
         }
-        let pigment = Seal.paste
         // A bare seal leaves nothing, and nothing is not a step to undo.
         guard let print = hand.lift(job.stamping), print.cover.contains(where: { $0 > 0 }), let png = print.png else {
             sealHaptics.end(printed: false, at: job.at)
             placeSeal()
             return
         }
+        let pigment = hand.paste.pigment, gold = hand.paste.isGold
         let op = InkRecording.Seal(x: at.x, y: at.y, width: size.x, height: size.y, rotation: 0, duration: job.stamping.time,
-                                   pigment: [pigment.x, pigment.y, pigment.z], print: png)
+                                   pigment: [pigment.x, pigment.y, pigment.z], print: png, gold: gold ? true : nil)
         renderer.beginUndoStep(tag: recorder.sealed([op]))
         if let box = renderer.printSeal(cover: print.cover, width: print.width, height: print.height,
-                                        center: at, size: size, pigment: pigment) {
+                                        center: at, size: size, pigment: pigment, gold: gold) {
             rubbedBoxes.append(box)
         }
         sealHaptics.end(printed: true, at: job.at)

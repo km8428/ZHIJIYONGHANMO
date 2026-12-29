@@ -69,6 +69,9 @@
 （`Surfaces.metal`）把这两张图铺到任意大小的毛毡四周：四角原样，中间的边来回镜像重复（`FeltMat`，`DeskObjects.swift`）。
 毛毡表面的纤维纹理另见 `design/desk-surfaces/make.py` 的 `felt()`。
 
+设置页和书桌页垫的那张纸由 `page.py` 生成（借用 `felt.py` 的渲染）：`Page-shade` 与 `Page-mask` 是轻微撕毛的纸边
+（`PagePaper`，`DeskObjects.swift`）。
+
 ```sh
 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
   --python-exit-code 1 --python design/desk-tools/felt.py

@@ -85,6 +85,7 @@ final class DemoPlayer {
     private var started: TimeInterval?
     private var basePigment: SIMD3<Float>?
     private var baseMetal: Float = 0
+    private var baseChalk: Float = 0
     private var baseSensitivity: Float = 0.35
     private var baseLoad: Float?
     /// Launch argument: the suite in gold ink instead of black.
@@ -115,6 +116,7 @@ final class DemoPlayer {
         if let basePigment {
             engine.brush.pigment = basePigment
             engine.brush.metal = baseMetal
+            engine.brush.chalk = baseChalk
             engine.brush.sensitivity = baseSensitivity
             self.basePigment = nil
         }
@@ -139,10 +141,12 @@ final class DemoPlayer {
             let standard = InkColor.presets[0].rgb.absorbance * 0.66
             basePigment = engine.brush.pigment
             baseMetal = engine.brush.metal
+            baseChalk = engine.brush.chalk
             baseSensitivity = engine.brush.sensitivity
             engine.brush.sensitivity = 1
             engine.brush.pigment = gold ? InkColor.goldPigment : standard * stroke.dilution
             engine.brush.metal = gold ? 1 : 0
+            engine.brush.chalk = 0
             renderer.beginStroke()
             engine.begin(sample(stroke, t: 0, time: now))
             return
@@ -160,6 +164,7 @@ final class DemoPlayer {
                 self.basePigment = nil
             }
             engine.brush.metal = baseMetal
+            engine.brush.chalk = baseChalk
             engine.brush.sensitivity = baseSensitivity
         } else if elapsed > stroke.hold + stroke.duration + stroke.pause {
             index += 1

@@ -309,18 +309,21 @@ struct GalleryView: View {
     private func thumbnail(_ work: Artwork) -> some View {
         ZStack {
             if let part = work.couplet {
+                // Not a sheet but what its sheets hang on: each of them has its own edge.
                 CoupletThumbnail(sheets: store.members(of: work), spec: part.spec)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else if let image = store.thumbnail(for: work) {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
+                    .modifier(TornEdge())
             } else {
                 Rectangle()
                     .fill(work.paper.tint.color)
                     .aspectRatio(work.widthCM / work.heightCM, contentMode: .fit)
+                    .modifier(TornEdge())
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private func caption(_ work: Artwork) -> String {
@@ -342,8 +345,6 @@ struct GalleryView: View {
                 // The sheet itself is in flight to or from the desk.
                 .opacity(frames.flying == work.id ? 0 : 1)
                 .animation(nil, value: frames.flying)
-                // Packed close together, the sheets want a fainter, tighter shadow.
-                .shadow(color: .black.opacity(waterfall ? 0.13 : 0.2), radius: waterfall ? 1 : 3, x: 0, y: waterfall ? 1 : 2)
                 .overlay(alignment: .bottomTrailing) {
                     if selecting {
                         IconView(selected ? .checkCircleFill : .circle, size: 34, carved: selected ? .light : .dark)
@@ -434,7 +435,7 @@ struct GalleryView: View {
                         Label("移出文件夹", icon: .arrowUpLeft)
                     }
                 }
-                Button(role: .destructive) {
+                Button {
                     deleting = work
                 } label: {
                     Label("删除", icon: .trash)
@@ -471,7 +472,6 @@ struct GalleryView: View {
                     let k = CGFloat(sheets.count - 1 - i)
                     let side: CGFloat = k == 1 ? -1 : 1
                     thumbnail(work)
-                        .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
                         .frame(width: w * 0.66, height: h * 0.62, alignment: .bottom)
                         .rotationEffect(.degrees(Double(k == 0 ? 0 : side * 7)), anchor: .bottom)
                         .offset(x: k == 0 ? 0 : side * w * 0.11, y: -h * (open ? 0.36 : 0.29) + k * 5)
@@ -530,8 +530,7 @@ struct GalleryView: View {
                     ForEach(0..<2, id: \.self) { col in
                         let i = row * 2 + col
                         // Each sheet cropped to a square, so the four sit in an even grid.
-                        let cell = RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        Color.clear
+                        let sheet = Color.clear
                             .aspectRatio(1, contentMode: .fit)
                             .overlay {
                                 if i < inside.count {
@@ -544,8 +543,11 @@ struct GalleryView: View {
                                     cream.opacity(0.07)
                                 }
                             }
-                            .clipShape(cell)
-                            .shadow(color: .black.opacity(i < inside.count ? 0.13 : 0), radius: 1, y: 1)
+                        if i < inside.count {
+                            sheet.clipped().modifier(TornEdge())
+                        } else {
+                            sheet.clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
                     }
                 }
             }
@@ -613,7 +615,7 @@ struct GalleryView: View {
             } label: {
                 Label("重命名", icon: .pencil)
             }
-            Button(role: .destructive) {
+            Button {
                 withAnimation(.spring(duration: 0.35)) { store.deleteFolder(item.id) }
             } label: {
                 Label("删除文件夹（作品移回首页）", icon: .trash)
@@ -744,7 +746,7 @@ struct CoupletThumbnail: View {
                     Color.black.opacity(0.12)
                     if let work = sheets.first, let image = store.thumbnail(for: work) {
                         // Thumbnails are kept without transparency: the diamond is cut out again here.
-                        Image(uiImage: image).resizable().clipShape(PaperOutline(diamond: true)).padding(8)
+                        Image(uiImage: image).resizable().modifier(TornDiamond()).padding(8)
                     }
                 }
             }
@@ -777,7 +779,7 @@ struct CoupletThumbnail: View {
                                 }
                             }
                             .frame(width: place.rect.width * k, height: place.rect.height * k)
-                            .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
+                            .modifier(TornEdge(radius: 2))
                             .offset(x: (place.rect.minX + pad) * k, y: (place.rect.minY + pad) * k)
                         }
                     }
@@ -974,10 +976,15 @@ struct HomeTabs: View {
     @Environment(\.colorScheme) private var system
     @CurrentTray private var tray
     @State private var width: CGFloat = 0
-    /// Whether the tabs stand on something light: the desk, or on its own page, where there is no
-    /// room beside it, the tray at its foot.
+    /// Whether the tabs stand on something light: the desk, or where a page fills the screen to
+    /// its foot, what lies there: the tray on the desk's own page, the sheet of paper on the settings'.
     private var light: Bool {
-        tab == .desk && !columned && width < DeskStylePage.besideFrom ? !tray.dark : desk.isLight
+        guard !columned, width < DeskStylePage.besideFrom else { return desk.isLight }
+        switch tab {
+        case .desk: return !tray.dark
+        case .settings: return system != .dark
+        default: return desk.isLight
+        }
     }
     @StateObject private var asked = NewSheetAsk()
     /// The screen has the system's column down the right, and the tabs stand in it: the button
@@ -1047,13 +1054,22 @@ struct HomeTabs: View {
     }
 
     private var settings: some View {
-        SettingsView(embedded: true).environment(\.colorScheme, desk.isLight ? .light : .dark)
+        SettingsView(embedded: true)
+            .environment(\.colorScheme, desk.isLight ? .light : .dark)
+            // What felt set to 自动 goes by, as on the desk's page: the theme, not the desk.
+            .environment(\.systemScheme, system)
+            .toolbarColorScheme(paleFoot, for: .tabBar)
     }
+
+    /// In a dark theme the bar's glass stays dark, with white names, over something pale: it is
+    /// told so. Otherwise it finds its own tone.
+    private var paleFoot: ColorScheme? { light && system == .dark ? .light : nil }
 
     /// What is chosen here may follow the system, and is shown as it will be: the page is told
     /// the system's own appearance, not the bar's.
     private var deskPage: some View {
         DeskStylePage().environment(\.colorScheme, system)
+            .toolbarColorScheme(paleFoot, for: .tabBar)
     }
 
     /// A tab's name and its icon: our own drawing, flat, for the system to tint.
@@ -1085,6 +1101,7 @@ private struct TrayPreview: View {
             vessel(water: false, ink)
             vessel(water: true, water)
             SealDish(hand: hand, dish: Dish.find(paste)).frame(width: dish, height: dish)
+                .onAppear { hand.recall() }
         }
         .padding(vertical ? .horizontal : .top, 20)
         .padding(.bottom, vertical ? 0 : 12)
@@ -1142,25 +1159,13 @@ private struct DeskStylePage: View {
                     .onGeometryChange(for: Bool.self) { $0.frame(in: .global).minY < bars.top - 1 } action: { under = $0 }
             }
             .onDeskSheetRuns()
-            // With no bar for the system to soften what runs under it, the time would be lost
-            // among it: it is softened here, under the status bar alone.
-            .overlay(alignment: .top) {
-                let height = bars.top + 16
-                Rectangle().fill(.regularMaterial)
-                    .mask { LinearGradient(stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
-                    .frame(height: height)
-                    .offset(y: -bars.top)
-                    .opacity(under && !asked.columned ? 1 : 0)
-                    .animation(.easeOut(duration: 0.2), value: under)
-                    .allowsHitTesting(false)
-            }
+            .modifier(StatusVeil(under: under && !asked.columned, top: bars.top))
             // The groups are turned through just above the tray.
             .overlay {
                 if !beside, room.width > 0 {
                     GroupDial(group: $group).padding(.bottom, 12)
-                        // It lies over the sheet of paper, on which the system's glass is light
-                        // in the dark too, and wants dark names.
-                        .environment(\.colorScheme, .light)
+                        // It lies over the sheet of paper, which is as light or dark as the theme.
+                        .environment(\.colorScheme, system)
                 }
             }
             .animation(.easeOut(duration: 0.2), value: group)

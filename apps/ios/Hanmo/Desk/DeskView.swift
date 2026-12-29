@@ -113,7 +113,7 @@ struct DeskView: View {
     /// The size of the whole desk, bars and all.
     @State private var deskSize: CGSize = .zero
     /// The inside of an iPhone Duo held upright: the sheet above, and below it one big dock with
-    /// every button the bar would hold.
+    /// every button the bar would hold but the way back.
     private var tall: Bool { Device.isPhone && !compact && deskSize.height > deskSize.width }
     /// What the bar's own buttons are carved into: the tray, or the desk.
     private var barGround: IconGround {
@@ -141,21 +141,21 @@ struct DeskView: View {
                             .popover(isPresented: panelBinding(.share)) { sharePanel }
                         Color.clear.popover(isPresented: panelBinding(.copybook)) { copybookPanel }
                         Color.clear.popover(isPresented: panelBinding(.desk)) { DeskPopover() }
-                        Color.clear.popover(isPresented: panelBinding(.effects)) { EffectsPanel(session: session, snow: $artwork.snow, preview: { canvas.setSnow($0) }).panelBackground(scrolls: true) }
+                        Color.clear.popover(isPresented: panelBinding(.effects)) { effectsPanel }
                         Color.clear.modifier(clearConfirmation)
                         Color.clear.modifier(resetConfirmation)
                     }
                 }
                 // The desk runs on under the bar.
                 .toolbarBackground(.hidden, for: .navigationBar)
-                .modifier(DeskTitle(title: $artwork.title, hidden: titleless))
+                .modifier(DeskTitle(title: $artwork.title, hidden: titleless || tall))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarRole(.editor)
                 .toolbarTitleMenu {
                     // Only a sample has a menu here; any other work's title is renamed at a tap, as before.
-                    if store.isSample(artwork), !titleless {
+                    if store.isSample(artwork), !titleless, !tall {
                         RenameButton()
-                        Button(role: .destructive) { confirmingReset = true } label: {
+                        Button { confirmingReset = true } label: {
                             Label("恢复范例", icon: .restore)
                         }
                     }
@@ -203,6 +203,7 @@ struct DeskView: View {
             canvas.setSeal(on ? sealHand : nil)
         }
         .onChanged(of: sealHand.seal) { _ in if sealing { canvas.setSeal(sealHand) } }
+        .onChanged(of: sealHand.paste) { _ in if sealing { canvas.setSeal(sealHand) } }
         .onChanged(of: snow) { canvas.setSnow($0, settled: artwork.snow?.fill ?? 0) }
         .onChanged(of: artwork.snow?.size) { _ in markDirty() }
         // A panel hangs on a button of one layout: when the desk turns or folds into another, it
@@ -360,24 +361,23 @@ struct DeskView: View {
         .padding([.leading, .bottom], 12)
     }
 
-    /// The bar's buttons, on the Duo's upright dock: back, undo and redo to the left, the rest to
+    /// The bar's buttons, on the Duo's upright dock: undo and redo to the left, the rest to
     /// the right, each opening its panel from where it stands.
     private var tallButtons: some View {
         HStack(spacing: 0) {
-            backButtons(width: 46)
+            undoButtons(width: 46)
             Spacer(minLength: 8)
             otherButtons(width: 46)
         }
         .padding(.top, -4)
+        // The tray runs 12 past the dock's own side at the left and not at the right: as far in
+        // from its rim at either end.
+        .padding(.leading, -12)
     }
 
-    /// Back to the gallery, undo and redo.
+    /// Undo and redo.
     @ViewBuilder
-    private func backButtons(width: CGFloat) -> some View {
-        tallButton("返回作品集", .chevronLeft, width: width) {
-            save()
-            onClose()
-        }
+    private func undoButtons(width: CGFloat) -> some View {
         tallButton("撤销", .undo, enabled: canvas.canUndo, width: width) {
             canvas.undo()
             markDirty()
@@ -392,10 +392,12 @@ struct DeskView: View {
     /// layout shows them at a time.
     @ViewBuilder
     private func otherButtons(width: CGFloat) -> some View {
+        menuButtons(width: width)
         tallButton("分享或保存图片", .share, width: width) { panel = .share }
             .background { ShareAnchor(anchor: shareAnchor) }
             .popover(isPresented: panelBinding(.share)) { sharePanel }
-        // The rest under one button, in one list, as on every other layout.
+        // The same under one button, by name, as on every other layout. What it opens comes from
+        // the button of its own beside it.
         moreMenu {
             IconView(.ellipsis, size: 25, carved: barGround)
                 .frame(width: width, height: 44)
@@ -403,7 +405,32 @@ struct DeskView: View {
                 .accessibilityLabel("更多")
         }
         .buttonStyle(.plain)
-        .modifier(MorePanels(hung: true, desk: self))
+    }
+
+    /// All that is in the menu, laid out: there is room for it here. Each opens its panel, or
+    /// asks its question, from where it stands.
+    @ViewBuilder
+    private func menuButtons(width: CGFloat) -> some View {
+        tallButton("书写回放", .playCircle, enabled: canvas.canReplay, width: width) {
+            save()
+            replay = canvas.recording
+        }
+        tallButton("换一张新纸", .newSheet, width: width) { confirmingClear = true }
+            .modifier(clearConfirmation)
+        if store.isSample(artwork) {
+            tallButton("恢复范例", .restore, width: width) { confirmingReset = true }
+                .modifier(resetConfirmation)
+        }
+        tallButton("字帖", .photo, width: width) { panel = .copybook }
+            .popover(isPresented: panelBinding(.copybook)) { copybookPanel }
+        tallButton("特效", .sparkles, width: width) { panel = .effects }
+            .popover(isPresented: panelBinding(.effects)) { effectsPanel }
+        tallButton("桌面", .desk, width: width) { panel = .desk }
+            .popover(isPresented: panelBinding(.desk)) { DeskPopover() }
+    }
+
+    private var effectsPanel: some View {
+        EffectsPanel(session: session, snow: $artwork.snow, preview: { canvas.setSnow($0) }).panelBackground(scrolls: true)
     }
 
     private func tallButton(_ label: LocalizedStringKey, _ symbol: Icon, enabled: Bool = true, width: CGFloat = 46, action: @escaping () -> Void) -> some View {
@@ -523,23 +550,72 @@ struct DeskView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        // On the Duo held upright the buttons are on the dock instead; only the title stays. Beside
-        // the column down the right the desk draws them itself, and there is no bar.
-        if !tall {
+        // On the Duo held upright the buttons are on the dock instead; only the way back stays,
+        // beside the title.
+        if tall {
+            BarGroup(placement: .topBarLeading, tint: desk.textColor, single: true) { backButton }
+            if #available(iOS 26, *) {
+                ToolbarItem(placement: .topBarLeading) { nameButton }.sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .topBarLeading) { nameButton }
+            }
+        } else {
             BarGroup(placement: .topBarLeading, tint: desk.textColor) { leadingButtons }
             BarGroup(placement: .topBarTrailing, tint: desk.textColor) { trailingButtons }
+        }
+    }
+
+    /// The work's title beside the way back, on the Duo held upright: our own, as the system's
+    /// sets the arrow of its menu on a disc. A sample's opens the menu; any other's is renamed.
+    @ViewBuilder
+    private var nameButton: some View {
+        let sample = store.isSample(artwork)
+        let rename = {
+            newTitle = artwork.title
+            renaming = true
+        }
+        // The bar squeezes what can be squeezed, to a bare ellipsis: the name is as wide as it
+        // is written, and cut short only past what the bar has room for.
+        let font = UIFont.preferredFont(forTextStyle: .headline)
+        let written = (artwork.title as NSString).size(withAttributes: [.font: font]).width
+        let name = HStack(spacing: 4) {
+            Text(artwork.title)
+                .font(Font(font))
+                .lineLimit(1)
+                .frame(width: min(300, written.rounded(.up) + 1), alignment: .leading)
+            if sample { IconView(.chevronDown, size: 18).opacity(0.6) }
+        }
+        .foregroundStyle(desk.textColor)
+        .fixedSize()
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        if sample {
+            Menu {
+                Button(action: rename) { menuLabel("重命名", .pencil) }
+                Button { confirmingReset = true } label: { menuLabel("恢复范例", .restore) }
+            } label: {
+                name
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+        } else {
+            Button(action: rename) { name }.buttonStyle(.plain)
+        }
+    }
+
+    private var backButton: some View {
+        Button {
+            save()
+            onClose()
+        } label: {
+            Label("返回作品集", icon: .chevronLeft)
         }
     }
 
     @ViewBuilder
     private var leadingButtons: some View {
         Group {
-            Button {
-                save()
-                onClose()
-            } label: {
-                Label("返回作品集", icon: .chevronLeft)
-            }
+            backButton
             Button {
                 canvas.undo()
                 markDirty()
@@ -622,7 +698,7 @@ struct DeskView: View {
             if hung {
                 content
                     .popover(isPresented: desk.panelBinding(.copybook)) { desk.copybookPanel }
-                    .popover(isPresented: desk.panelBinding(.effects)) { EffectsPanel(session: desk.session, snow: desk.$artwork.snow, preview: { desk.canvas.setSnow($0) }).panelBackground(scrolls: true) }
+                    .popover(isPresented: desk.panelBinding(.effects)) { desk.effectsPanel }
                     .popover(isPresented: desk.panelBinding(.desk)) { DeskPopover() }
                     .modifier(desk.clearConfirmation)
                     .modifier(desk.resetConfirmation)

@@ -87,3 +87,112 @@ struct HingeReader: UIViewRepresentable {
 
     func updateUIView(_ view: UIView, context: Context) {}
 }
+
+/// 主题：whether the app is light, dark, or as the system is. The desk's own tone still comes from
+/// what it is made of; what is set to 自动 there goes by this.
+enum Theme: String, CaseIterable, Identifiable {
+    case auto, light, dark
+
+    static let key = "theme"
+    static var current: Theme { UserDefaults.standard.string(forKey: key).flatMap(Theme.init) ?? .auto }
+
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .auto: "自动"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+
+    var icon: Icon {
+        switch self {
+        case .auto: .halfDisc
+        case .light: .sunMax
+        case .dark: .moon
+        }
+    }
+
+    var style: UIUserInterfaceStyle {
+        switch self {
+        case .auto: .unspecified
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+/// Puts the window it is in into the chosen theme. The window's own style reaches everything in
+/// it, sheets and covers too, and goes back to the system's when none is asked for.
+struct ThemedWindow: UIViewRepresentable {
+    @AppStorage(Theme.key) private var theme = Theme.auto
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) { probe.style = theme.style }
+
+    final class Probe: UIView {
+        var style = UIUserInterfaceStyle.unspecified {
+            didSet { if style != oldValue { dress(animated: true) } }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            dress(animated: false)
+        }
+
+        private func dress(animated: Bool) {
+            guard let window, window.overrideUserInterfaceStyle != style else { return }
+            guard animated else { window.overrideUserInterfaceStyle = style; return }
+            UIView.transition(with: window, duration: 0.3, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                window.overrideUserInterfaceStyle = self.style
+            }
+        }
+    }
+}
+
+/// Sets the field of an alert straight. Inside an iPhone Duo the system counts the field's side
+/// margin twice, once for the list it stands in and once for the field, and it lies that much
+/// too far to the right, up against the alert's edge.
+@MainActor
+enum AlertFields {
+    private static var watch: NSObjectProtocol?
+
+    static func straighten() {
+        guard watch == nil else { return }
+        // An alert's field takes the keyboard as the alert comes up.
+        watch = NotificationCenter.default.addObserver(
+            forName: UITextField.textDidBeginEditingNotification, object: nil, queue: .main
+        ) { note in
+            guard let field = note.object as? UITextField else { return }
+            MainActor.assumeIsolated {
+                straighten(field)
+                // And once the alert has been laid out, which may be after.
+                DispatchQueue.main.async { straighten(field) }
+            }
+        }
+    }
+
+    private static func straighten(_ field: UITextField) {
+        var cell: UICollectionViewCell?, list: UICollectionView?, inAlert = false
+        var next: UIResponder? = field
+        while let now = next, !inAlert {
+            if cell == nil { cell = now as? UICollectionViewCell }
+            if list == nil { list = now as? UICollectionView }
+            inAlert = now is UIAlertController
+            next = now.next
+        }
+        // Only where the row is as wide as its list, and so has no margin left to be given.
+        guard inAlert, let cell, let list, list.adjustedContentInset.left > 0,
+              cell.frame.width >= list.bounds.width - 0.5 else { return }
+        list.contentInsetAdjustmentBehavior = .never
+        list.contentInset.left = 0
+        list.contentInset.right = 0
+        list.contentOffset.x = 0
+    }
+}

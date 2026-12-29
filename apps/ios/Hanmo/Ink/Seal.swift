@@ -37,6 +37,34 @@ struct Seal: Identifiable, Equatable, Codable {
     static let pasteColor = SIMD3<Float>(0.73, 0.16, 0.11)
 }
 
+/// 印泥: what the seal is inked with.
+enum SealPaste: String, CaseIterable, Identifiable {
+    case cinnabar, gold
+
+    var id: String { rawValue }
+    var name: LocalizedStringKey { self == .gold ? "金印泥" : "朱砂印泥" }
+    var isGold: Bool { self == .gold }
+
+    /// What a full coat takes out of the light, as recordings keep it. Gold is laid as a film
+    /// whatever this says; an app from before it prints it in this yellow.
+    var pigment: SIMD3<Float> { isGold ? InkColor.goldPigment : Seal.paste }
+    /// The colour of a print, where one is only drawn.
+    var tint: SIMD3<Float> { isGold ? SIMD3(0.80, 0.60, 0.20) : Seal.pasteColor }
+    var color: Color { Color(red: Double(tint.x), green: Double(tint.y), blue: Double(tint.z)) }
+
+    /// The pictures of the seal and its paste are of cinnabar. In gold each keeps its light and
+    /// shade, on gold's own scale from brown shadow to pale highlight. Colours are 0…255.
+    static func gilded(_ c: SIMD3<Float>) -> SIMD3<Float> {
+        let light = min(1, max(0, (0.5 * c.x + 0.3 * c.y + 0.2 * c.z - 45) / 125))
+        let stops: [(Float, SIMD3<Float>)] = [(0, SIMD3(96, 58, 12)), (0.3, SIMD3(166, 112, 32)), (0.55, SIMD3(214, 165, 66)),
+                                              (0.8, SIMD3(244, 211, 124)), (1, SIMD3(255, 243, 205))]
+        for (a, b) in zip(stops, stops.dropFirst()) where light <= b.0 {
+            return a.1 + (b.1 - a.1) * ((light - a.0) / (b.0 - a.0))
+        }
+        return stops[stops.count - 1].1
+    }
+}
+
 /// A seal's face, read into memory: what stands and what is cut away.
 final class SealFace {
     let seal: Seal
@@ -62,9 +90,10 @@ final class SealFace {
     var aspect: Double { Double(width) / Double(max(1, height)) }
 
     /// What the seal would leave, faint: shown on the sheet while it is held above it.
-    private(set) lazy var ghost: CGImage? = {
+    func ghost(_ paste: SealPaste) -> CGImage? {
+        if let kept = ghosts[paste] { return kept }
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        let c = Seal.pasteColor
+        let c = paste.tint
         for i in 0..<(width * height) {
             // Premultiplied.
             let a = Float(mask[i]) / 255 * 0.32
@@ -73,8 +102,11 @@ final class SealFace {
             rgba[i * 4 + 2] = UInt8(c.z * a * 255)
             rgba[i * 4 + 3] = UInt8(a * 255)
         }
-        return Self.image(rgba: rgba, width: width, height: height)
-    }()
+        let image = Self.image(rgba: rgba, width: width, height: height)
+        ghosts[paste] = image
+        return image
+    }
+    private var ghosts: [SealPaste: CGImage] = [:]
 
     static func gray(_ image: CGImage) -> [UInt8]? {
         let w = image.width, h = image.height
@@ -342,6 +374,23 @@ final class SealHand: ObservableObject {
             load()
         }
     }
+    /// What is in the dish. The face is wiped when it is changed: the two do not mix. Kept from
+    /// one sitting to the next.
+    @Published var paste: SealPaste = SealHand.keptPaste {
+        didSet {
+            guard paste != oldValue else { return }
+            if !trial { UserDefaults.standard.set(paste.rawValue, forKey: SealHand.pasteKey) }
+            if loaded { load() }
+        }
+    }
+    static let pasteKey = "seal.paste"
+    private static var keptPaste: SealPaste { UserDefaults.standard.string(forKey: pasteKey).flatMap(SealPaste.init) ?? .cinnabar }
+
+    /// Takes up the paste chosen on another desk since this hand was made.
+    func recall() {
+        if !trial { paste = Self.keptPaste }
+    }
+
     /// How long the longer side of the print is on the sheet. Any seal in the hand is cut to
     /// this size; kept from one sitting to the next.
     @Published var sizeCM: Double = SealHand.keptSize {
@@ -372,10 +421,11 @@ final class SealHand: ObservableObject {
     @Published var tip: Tip? = .pat
 
     /// Paste on the face: 1 is a full coat, past that it is too thick.
-    private var paste = [Float](repeating: 0, count: SealGrid.count)
+    private var coat = [Float](repeating: 0, count: SealGrid.count)
 
     init(trial: Bool = false) {
         self.trial = trial
+        if trial { paste = .cinnabar }
         // The welcome's sheet has the seal out from the start; a desk reads it when it is
         // first taken up.
         if trial { load() }
@@ -391,12 +441,12 @@ final class SealHand: ObservableObject {
     private func load() {
         loaded = true
         cut = SealFace(seal)
-        paste = [Float](repeating: 0, count: SealGrid.count)
+        coat = [Float](repeating: 0, count: SealGrid.count)
         tip = .pat
         drawFace()
     }
 
-    var pasteMean: Float { paste.reduce(0, +) / Float(paste.count) }
+    var pasteMean: Float { coat.reduce(0, +) / Float(coat.count) }
 
     /// What was being said before the hand was told to press.
     private var tipBefore: Tip?
@@ -431,10 +481,10 @@ final class SealHand: ObservableObject {
                 let c = SIMD2((Float(i) + 0.5) / Float(n) * 2 - 1, (Float(j) + 0.5) / Float(n) * 2 - 1)
                 let side = max(0, 1 + 0.3 * simd_dot(lean, c))
                 let blotch = 0.82 + 0.3 * SealNoise.value(Float(i) / 5, Float(j) / 5, seed)
-                var v = paste[j * n + i]
+                var v = coat[j * n + i]
                 if v < 1 { v += (1 - v) * min(1, max(0, amount * side * blotch)) }
                 if v > 0.9 { v += 0.04 * side * blotch }
-                paste[j * n + i] = min(1.6, v)
+                coat[j * n + i] = min(1.6, v)
             }
         }
         let mean = pasteMean
@@ -449,7 +499,7 @@ final class SealHand: ObservableObject {
         let had = pasteMean
         let (print, laid) = imprint(face, stamping.weight, seed: UInt32.random(in: 0..<1_000_000))
         // The paper took its share.
-        for i in paste.indices { paste[i] *= 1 - 0.6 * (1 - exp(-1.7 * stamping.weight[i])) }
+        for i in coat.indices { coat[i] *= 1 - 0.6 * (1 - exp(-1.7 * stamping.weight[i])) }
         tip = had < 0.15 ? .bare : laid < 0.55 ? .pale : nil
         drawFace()
         return print
@@ -475,7 +525,7 @@ final class SealHand: ObservableObject {
                 // all give a little, so the print wanders off and thins out before it ends.
                 let wu = u + 0.09 * (SealNoise.value(u * 3.1, v * 3.1, seed &+ 5) - 0.5)
                 let wv = v + 0.09 * (SealNoise.value(u * 3.1, v * 3.1, seed &+ 6) - 0.5)
-                let on = SealGrid.read(paste, u, v), down = SealGrid.read(weight, wu, wv)
+                let on = SealGrid.read(coat, u, v), down = SealGrid.read(weight, wu, wv)
                 let part = down / most + 0.2 * (SealNoise.value(u * 6, v * 6, seed &+ 7) - 0.5)
                 let touch = min(1, max(0, (part - 0.03) / 0.42))
                 let dep = min(1, on) * (1 - exp(-1.7 * down)) * touch * touch * (3 - 2 * touch)
@@ -543,10 +593,11 @@ final class SealHand: ObservableObject {
                 // Nothing is cut in this picture: what is cut in the seal lies in shadow.
                 if art.plain { c += (shade - c) * 0.62 * (1 - stands) }
                 // Paste takes only on what stands.
-                let on = min(1, max(0, SealGrid.read(paste, u, v) * 1.15)) * (art.plain ? stands : 1)
+                let on = min(1, max(0, SealGrid.read(coat, u, v) * 1.15)) * (art.plain ? stands : 1)
                 if on > 0 {
                     let red = pasted.read((at.x - Float(frame.minX)) / Float(frame.width), (at.y - Float(frame.minY)) / Float(frame.height))
-                    c += (red.color - c) * on * red.alpha
+                    let colour = paste.isGold ? SealPaste.gilded(red.color) : red.color
+                    c += (colour - c) * on * red.alpha
                 }
                 let o = (y * w + x) * 4
                 rgba[o] = UInt8(min(255, max(0, c.x)))
@@ -558,7 +609,7 @@ final class SealHand: ObservableObject {
         let n = SealGrid.side
         var cover = [UInt8](repeating: 0, count: n * n * 4)
         for i in 0..<(n * n) {
-            let a = UInt8(255 * min(1, max(0, paste[i] * 1.15)))
+            let a = UInt8(255 * min(1, max(0, coat[i] * 1.15)))
             cover[i * 4] = a
             cover[i * 4 + 1] = a
             cover[i * 4 + 2] = a

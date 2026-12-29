@@ -27,6 +27,9 @@ enum Icon: String, CaseIterable {
     // The home's tabs: in outline at rest, solid for the one shown.
     case tabHome, tabHomeFill, tabFlow, tabFlowFill, tabDesk, tabDeskFill, tabGear, tabGearFill
     case cloud, cloudCheck, star, font, film, seal, proBadge
+    /// The app's theme: as the system's, and dark; the sun is the light one.
+    case halfDisc, moon
+    case mail
     case snowflake, cloudSnow, sunMin, sunMax, sunHorizon, zoomOut, zoomIn, wind
     // The two ends of a slider: thin ink and thick, a fine line and a broad one, a touch that
     // needs weight and one that answers to anything, a hand that shakes and one held steady.
@@ -283,9 +286,12 @@ enum IconArt {
             p.body(all(ring(50, 50, 35, 9), line([pt(26, 26), pt(74, 74)], 9)))
 
         case .trash:
-            p.body(all(rr(36, 8, 28, 16, 6), rr(10, 17, 80, 14, 7)))
-            p.body(poly([pt(19, 38), pt(81, 38), pt(75, 94), pt(25, 94)], 10))
-            for x in [39, 61] as [CGFloat] { p.mark(rr(x - 3.5, 50, 7, 32, 3.5)) }
+            // A thin lid with a loop to lift it by, and a pail that narrows to a rounded foot.
+            p.body(stroked(arc(pt(50, 22), 11, 180, 360), 7.5).union(rr(14, 20, 72, 11.5, 5.75)))
+            p.body(poly([pt(20, 36.5), pt(80, 36.5), pt(75, 94), pt(25, 94)], 13))
+            p.mark(line([pt(35.5, 50), pt(37.2, 79)], 5.5))
+            p.mark(line([pt(50, 50), pt(50, 79)], 5.5))
+            p.mark(line([pt(64.5, 50), pt(62.8, 79)], 5.5))
         case .pencil:
             // A writing brush, tip down to the left: a bamboo handle with a joint in it, a
             // ferrule set off from it by a cut, and a full tuft drawn to a point.
@@ -334,6 +340,9 @@ enum IconArt {
             p.body(poly([pt(18, 6), pt(59, 6), pt(82, 29), pt(82, 94), pt(18, 94)], 10))
             p.deep(poly([pt(59, 6), pt(82, 29), pt(59, 29)], 3))
             p.mark(all(line([pt(50, 37), pt(50, 67)], 10), line([pt(35, 52), pt(65, 52)], 10)))
+        case .mail:
+            p.body(rr(6, 17, 88, 66, 15))
+            p.mark(line([pt(23, 36), pt(50, 57), pt(77, 36)], w))
         case .duplicate:
             p.deep(rr(30, 6, 64, 64, 15))
             p.body(rr(6, 30, 64, 64, 15))
@@ -538,6 +547,16 @@ enum IconArt {
             p.body(sun(pt(50, 50), disc: 15, rays: 31, 32, 9))
         case .sunMax:
             p.body(sun(pt(50, 50), disc: 19, rays: 32, 41, 8.5))
+        case .halfDisc:
+            p.body(ring(50, 50, 35, 9))
+            let half = arc(pt(50, 50), 35, -90, 90)
+            half.closeSubpath()
+            p.body(half)
+        case .moon:
+            // Two circles, one bitten out of the other, its horns rounded.
+            let whole = disc(47, 53, 35), bite = disc(66, 35, 29)
+            let moon = whole.subtracting(bite)
+            p.body(stroked(moon, 5).union(moon))
         case .sunHorizon:
             let c = pt(50, 62)
             let half = arc(c, 21, 180, 360)

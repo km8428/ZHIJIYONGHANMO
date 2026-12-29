@@ -16,18 +16,30 @@ struct MadeWithAirBuild: View {
         Link(destination: Self.url) {
             VStack(spacing: 8) {
                 // The mark cut into the page, as the icons are: a hollow, dark under its upper
-                // wall, and the lip below it lit.
+                // wall, and the lip below it lit. On a dark page its floor is pale, as theirs is.
                 AirBuildMark()
-                    .fill(Color.black.opacity(scheme == .dark ? 0.55 : 0.5)
-                        .shadow(.inner(color: .black.opacity(0.75), radius: 1.6, y: 1.8)))
-                    .background { AirBuildMark().fill(lip).offset(y: 1.2) }
+                    .fill((scheme == .dark ? Color(white: 0.6) : Color.black.opacity(0.5))
+                        .shadow(.inner(color: .black.opacity(scheme == .dark ? 0.6 : 0.75), radius: 1.6, x: scheme == .dark ? 0.8 : 0, y: scheme == .dark ? 1.4 : 1.8)))
+                    .background {
+                        if scheme == .dark {
+                            // The light comes from the upper left: it catches the lip at the lower
+                            // right, and dies away towards the other corner.
+                            AirBuildMark()
+                                .fill(LinearGradient(stops: [.init(color: .white.opacity(0), location: 0.3), .init(color: .white.opacity(0.75), location: 1)],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .offset(x: 0.7, y: 0.8)
+                        } else {
+                            AirBuildMark().fill(lip).offset(y: 1.2)
+                        }
+                    }
                     .frame(width: logoSize, height: logoSize)
                     .accessibilityHidden(true)
                 // The words are cut too: darker than the page, with the same lit lip.
                 Text("使用 AirBuild 制作")
                     .fontWeight(.medium)
-                    .foregroundStyle(Color.primary.opacity(scheme == .dark ? 0.5 : 0.55))
-                    .shadow(color: lip, radius: 0, y: 1)
+                    .foregroundStyle(Color.primary.opacity(scheme == .dark ? 0.6 : 0.55))
+                    // Pale words on a dark page would only be doubled by it.
+                    .shadow(color: scheme == .dark ? .clear : lip, radius: 0, y: 1)
             }
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(.rect)

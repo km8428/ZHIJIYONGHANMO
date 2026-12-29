@@ -46,8 +46,8 @@ fragment float snow_sense_frag(SnowFS in [[stage_in]],
                            + wetT.sample(smp, uv).rgb * 1.12;
             float peak = max(density.r, max(density.g, density.b));
             peak = 3.1 * (1.0 - exp(-peak * 1.6 / 3.1));
-            // Gold is in the alpha of both, see Paper.metal.
-            cover += 1.0 - exp(-peak - max(0.0, -fine.a) - stroke.a);
+            // Gold and white are in the alpha of both, see Paper.metal.
+            cover += 1.0 - exp(-peak - abs(fine.a) - stroke.a);
         }
     }
     return cover * 0.25;
