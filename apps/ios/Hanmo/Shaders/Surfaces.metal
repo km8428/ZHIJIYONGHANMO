@@ -622,6 +622,75 @@ fragment half4 goldInkSwatchFragment(SurfaceVertex in [[stage_in]], constant Sur
     return half4(half3(red.r, green.g, blue.b) + (a - cover) * half(ground), a);
 }
 
+struct DialUniforms {
+    float2 size;
+    float2 beadSize;
+    float scale;
+    float total;
+    float thickness;
+    float position;
+    float here;
+    float fade;
+    float ink;
+    float ground;
+    int count;
+    int upright;
+};
+
+// `here` is how far along the names the capsule's middle is, and `ends` where each name's room ends.
+static half4 dialNameSample(float2 p, constant DialUniforms &u, constant float *ends, texture2d<half> atlas) {
+    if (p.x < 0.0f || p.x > u.size.x || p.y < 0.0f || p.y > u.size.y) return half4(0.0h);
+    float alongT = (u.upright != 0) ? (p.y / u.size.y) : (p.x / u.size.x);
+    float mask = min(clamp((alongT - 0.03f) / (u.fade - 0.03f), 0.0f, 1.0f),
+                     clamp((0.97f - alongT) / (u.fade - 0.03f), 0.0f, 1.0f));
+    if (mask <= 0.0f) return half4(0.0h);
+
+    float2 d = p - u.size * 0.5f;
+    // Upright, the names are turned 90° clockwise, read from the top down.
+    float lx = (u.upright != 0) ? d.y : d.x;
+    float ly = (u.upright != 0) ? -d.x : d.y;
+
+    float totalW = u.total;
+    float atlasX = lx + u.here;
+    float atlasY = ly + u.thickness * 0.5f;
+    if (atlasX <= 0.0f || atlasX >= totalW || atlasY <= 0.0f || atlasY >= u.thickness) return half4(0.0h);
+
+    int idx = 0;
+    while (idx < u.count - 1 && atlasX >= ends[idx]) idx++;
+    float fade = 1.0f - 0.35f * min(1.0f, abs(float(idx) - u.position));
+
+    constexpr sampler s(address::clamp_to_edge, filter::linear);
+    half glyph = atlas.sample(s, float2(atlasX / totalW, atlasY / u.thickness)).a;
+    half a = glyph * half(fade * mask);
+    return half4(half3(u.ink) * a, a);
+}
+
+/// Single-pass dial track: slides the pre-rasterized group names, fades them toward the capsule's
+/// ends, and refracts + disperses them through the middle bead's rim with zero offscreen passes.
+fragment half4 dialTrackFragment(SurfaceVertex in [[stage_in]], constant DialUniforms &u [[buffer(0)]],
+                                 constant float *ends [[buffer(1)]],
+                                 texture2d<half> atlas [[texture(0)]]) {
+    float2 pos = in.position.xy / u.scale;
+    float2 half_ = u.beadSize * 0.5f;
+    float r = min(half_.x, half_.y);
+    float2 q = pos - u.size * 0.5f;
+    float2 n = q - clamp(q, r - half_, half_ - r);
+    float len = length(n);
+    float deep = r - len;
+    if (deep <= 0.0f || len < 1e-3f) return dialNameSample(pos, u, ends, atlas);
+    n /= len;
+    float along = u.beadSize.x > u.beadSize.y ? abs(n.x) : abs(n.y);
+    float band = mix(10.0f, 18.0f, along * along);
+    if (deep >= band) return dialNameSample(pos, u, ends, atlas);
+    float2 bend = n * (band * 0.54f) * pow(1.0f - deep / band, 1.5f);
+    half4 green = dialNameSample(pos - bend, u, ends, atlas);
+    half4 red = mix(green, dialNameSample(pos - bend * 0.96f, u, ends, atlas), 0.45h);
+    half4 blue = mix(green, dialNameSample(pos - bend * 1.04f, u, ends, atlas), 0.45h);
+    half3 cover = half3(red.a, green.a, blue.a);
+    half a = max3(cover.r, cover.g, cover.b);
+    return half4(half3(red.r, green.g, blue.b) + (a - cover) * half(u.ground), a);
+}
+
 // A tall casement of four panes, `half_` from its middle to its edges, seen lying aslant in the
 // varnish. `soft` is how far its edges are spread.
 static float casement(float2 p, float2 half_, float soft) {

@@ -65,29 +65,45 @@ private struct SwatchGrid<Item: Identifiable, Swatch: View>: View where Item.ID 
     let follows: (Item) -> Bool
     @ViewBuilder let swatch: (_ item: Item, _ dark: Bool) -> Swatch
 
+    private static var columns: Int { 4 }
+
     var body: some View {
+        let across = Self.columns
+        let rows = (items.count + across - 1) / across
         PanelSection(title: title) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 4), spacing: 12) {
-                ForEach(items) { item in
-                    let selected = item.id == chosen, shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    Button {
-                        chosen = item.id
-                    } label: {
-                        VStack(spacing: 5) {
-                            Color.clear
-                                .aspectRatio(4 / 3, contentMode: .fit)
-                                .overlay { ModeSwatch(follows: follows(item)) { swatch(item, $0) } }
-                                .clipShape(shape)
-                                .overlay(shape.strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1))
-                            Text(verbatim: name(item)).font(.system(size: 11, weight: selected ? .semibold : .regular, design: .serif))
-                                // A long name takes a second line: all of them stay one size.
-                                .multilineTextAlignment(.center)
-                                .lineLimit(2)
+            VStack(spacing: 12) {
+                ForEach(0..<rows, id: \.self) { row in
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(0..<across, id: \.self) { col in
+                            let index = row * across + col
+                            if index < items.count {
+                                let item = items[index]
+                                let selected = item.id == chosen
+                                let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                Button {
+                                    chosen = item.id
+                                } label: {
+                                    VStack(spacing: 5) {
+                                        Color.clear
+                                            .aspectRatio(4 / 3, contentMode: .fit)
+                                            .overlay { ModeSwatch(follows: follows(item)) { swatch(item, $0) } }
+                                            .clipShape(shape)
+                                            .overlay(shape.strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1))
+                                        Text(verbatim: name(item)).font(.system(size: 11, weight: selected ? .semibold : .regular, design: .serif))
+                                            // A long name takes a second line: all of them stay one size.
+                                            .multilineTextAlignment(.center)
+                                            .lineLimit(2)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .top)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            } else {
+                                Color.clear.frame(maxWidth: .infinity)
+                            }
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
         }
@@ -885,14 +901,104 @@ struct InkPanel: View {
 
 // MARK: - 书桌
 
-struct DeskPanel: View {
-    /// The group shown. Which it is, is chosen with a `GroupDial` beside the panel.
-    let group: DeskGroup
-    /// In a popover or a sheet, not on a page of its own.
-    var inPanel = false
+/// Sizes to the active group's natural height while keeping all four groups mounted in place so
+/// turning `GroupDial` crossfades cached layers instead of tearing down and rebuilding grids.
+private struct ActiveGroupLayout: Layout {
+    var active: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.indices.contains(active) else { return .zero }
+        return subviews[active].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let childProposal = ProposedViewSize(width: bounds.width, height: nil)
+        for subview in subviews {
+            // Of its own height, not told one: given a height, its stacks would share that out
+            // among the sections, and the swatches of the long ones be shrunk to fit.
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: childProposal)
+        }
+    }
+}
+
+/// Zero-blur circular drop shadow matching `.shadow(color: .black.opacity(0.3), radius: 1.5, x: 1, y: 2)`
+/// without forcing CoreAnimation to rasterize an offscreen alpha-silhouette shadow for each dish.
+private struct DishSwatchShadow: View {
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            let spread: CGFloat = 3.2
+            let total = side + spread * 2
+            let inner = max(0, (side * 0.5 - 1.2) / max(1, total * 0.5))
+            Circle()
+                .fill(
+                    RadialGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.30), location: inner),
+                            .init(color: .black.opacity(0.14), location: min(1, inner + (1 - inner) * 0.48)),
+                            .init(color: .clear, location: 1),
+                        ],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: total * 0.5
+                    )
+                )
+                .frame(width: total, height: total)
+                .position(x: geo.size.width * 0.5 + 1, y: geo.size.height * 0.5 + 2)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct DeskTopChoices: View {
     @AppStorage("deskMaterial") private var materialID = DeskMaterial.automaticID
+
+    private static let families: [(family: DeskMaterial.Family, items: [DeskMaterial])] =
+        DeskMaterial.Family.allCases.map { f in (f, DeskMaterial.presets.filter { $0.family == f }) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            ForEach(Self.families, id: \.family) { entry in
+                SwatchGrid(title: entry.family.name, items: entry.items, chosen: $materialID,
+                           name: \.localizedName, follows: { DeskMaterial.follows($0.id) }) { material, dark in
+                    WoodSurface(material: DeskMaterial.find(material.id, dark: dark))
+                }
+            }
+        }
+    }
+}
+
+private struct FeltChoices: View {
     @AppStorage("feltColor") private var feltID = FeltColor.automaticID
+
+    var body: some View {
+        SwatchGrid(title: "羊毛毡", items: FeltColor.presets, chosen: $feltID,
+                   name: { localized($0.name) }, follows: { $0.id == FeltColor.automaticID }) { felt, dark in
+            FeltFill(color: FeltColor.find(felt.id, dark: dark).rgb)
+        }
+    }
+}
+
+private struct TrayChoices: View {
     @AppStorage("trayMaterial") private var trayID = TrayMaterial.automaticID
+
+    private static let families: [(family: DeskMaterial.Family, items: [TrayMaterial])] =
+        [DeskMaterial.Family.metal, .jade, .wood].map { f in (f, TrayMaterial.presets.filter { $0.wood.family == f }) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            ForEach(Self.families, id: \.family) { entry in
+                SwatchGrid(title: entry.family.name, items: entry.items, chosen: $trayID,
+                           name: { localized($0.name) }, follows: { $0.id == TrayMaterial.automaticID }) { tray, dark in
+                    WoodSurface(material: TrayMaterial.find(tray.id, dark: dark).wood)
+                }
+            }
+        }
+    }
+}
+
+private struct DishesChoices: View {
+    let inPanel: Bool
     @AppStorage(Dish.Place.ink.key) private var inkDish = Dish.Place.ink.standard
     @AppStorage(Dish.Place.water.key) private var waterDish = Dish.Place.water.standard
     @AppStorage(Dish.Place.paste.key) private var pasteDish = Dish.Place.paste.standard
@@ -900,71 +1006,58 @@ struct DeskPanel: View {
     @State private var place = Dish.Place.ink
     @Environment(\.horizontalSizeClass) private var sizeClass
 
+    private static let dishNames: [String: String] = Dictionary(uniqueKeysWithValues: Dish.presets.map { ($0.id, localized($0.name)) })
+
     var body: some View {
-        // One laid over the other while it fades into it.
-        ZStack(alignment: .top) {
-            switch group {
-            case .desk:
-                VStack(alignment: .leading, spacing: 22) {
-                    ForEach(DeskMaterial.Family.allCases, id: \.self) { family in
-                        SwatchGrid(title: family.name, items: DeskMaterial.presets.filter { $0.family == family }, chosen: $materialID,
-                                   name: \.localizedName, follows: { DeskMaterial.follows($0.id) }) { material, dark in
-                            WoodSurface(material: DeskMaterial.find(material.id, dark: dark))
-                        }
-                    }
-                }
-            case .felt:
-                SwatchGrid(title: "羊毛毡", items: FeltColor.presets, chosen: $feltID,
-                           name: { localized($0.name) }, follows: { $0.id == FeltColor.automaticID }) { felt, dark in
-                    FeltFill(color: FeltColor.find(felt.id, dark: dark).rgb)
-                }
-            case .tray:
-                VStack(alignment: .leading, spacing: 22) {
-                    ForEach([DeskMaterial.Family.metal, .jade, .wood], id: \.self) { family in
-                        SwatchGrid(title: family.name, items: TrayMaterial.presets.filter { $0.wood.family == family }, chosen: $trayID,
-                                   name: { localized($0.name) }, follows: { $0.id == TrayMaterial.automaticID }) { tray, dark in
-                            WoodSurface(material: TrayMaterial.find(tray.id, dark: dark).wood)
-                        }
-                    }
-                }
-            case .dishes:
-                VStack(spacing: 14) {
-                    Picker("盘", selection: $place) {
-                        ForEach(Dish.Place.allCases) { Text($0.name).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    let chosen = dishBinding(place)
-                    // Four across where it is narrow, a popover or a phone: six leave a name no room.
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: inPanel || sizeClass == .compact ? 4 : 6), spacing: 10) {
-                        ForEach(Dish.presets) { dish in
-                            let selected = dish.id == chosen.wrappedValue
-                            Button {
-                                chosen.wrappedValue = dish.id
-                            } label: {
-                                VStack(spacing: 4) {
-                                    DishPicture(dish: dish)
-                                        .shadow(color: .black.opacity(0.3), radius: 1.5, x: 1, y: 2)
-                                        .padding(3)
-                                        .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2))
-                                    // All of one size: a long name goes onto a second line rather than
-                                    // being shrunk to fit beside names that are not.
-                                    Text(localized(dish.name)).font(.system(size: 10, weight: selected ? .semibold : .regular, design: .serif))
-                                        .multilineTextAlignment(.center)
-                                        .lineLimit(2...3)
-                                        .frame(maxWidth: .infinity)
+        let across = inPanel || sizeClass == .compact ? 4 : 6
+        let rows = (Dish.presets.count + across - 1) / across
+        let chosen = dishBinding(place)
+        VStack(spacing: 14) {
+            Picker("盘", selection: $place) {
+                ForEach(Dish.Place.allCases) { Text($0.name).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            // Four across where it is narrow, a popover or a phone: six leave a name no room.
+            VStack(spacing: 10) {
+                ForEach(0..<rows, id: \.self) { row in
+                    HStack(alignment: .top, spacing: 6) {
+                        ForEach(0..<across, id: \.self) { col in
+                            let index = row * across + col
+                            if index < Dish.presets.count {
+                                let dish = Dish.presets[index]
+                                let selected = dish.id == chosen.wrappedValue
+                                let label = Self.dishNames[dish.id] ?? dish.name
+                                Button {
+                                    chosen.wrappedValue = dish.id
+                                } label: {
+                                    VStack(spacing: 4) {
+                                        DishPicture(dish: dish)
+                                            .environment(\.swatch, true)
+                                            .background { DishSwatchShadow() }
+                                            .padding(3)
+                                            .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2))
+                                        // All of one size: a long name goes onto a second line rather than
+                                        // being shrunk to fit beside names that are not.
+                                        Text(verbatim: label).font(.system(size: 10, weight: selected ? .semibold : .regular, design: .serif))
+                                            .multilineTextAlignment(.center)
+                                            .lineLimit(2...3)
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .top)
+                                    .contentShape(Rectangle())
                                 }
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(Text(verbatim: label))
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            } else {
+                                Color.clear.frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text(verbatim: localized(dish.name)))
-                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
                 }
             }
         }
-        .padding(20)
     }
 
     private func dishBinding(_ place: Dish.Place) -> Binding<String> {
@@ -972,6 +1065,45 @@ struct DeskPanel: View {
         case .ink: $inkDish
         case .water: $waterDish
         case .paste: $pasteDish
+        }
+    }
+}
+
+struct DeskPanel: View {
+    /// The group shown. Which it is, is chosen with a `GroupDial` beside the panel.
+    let group: DeskGroup
+    /// In a popover or a sheet, not on a page of its own.
+    var inPanel = false
+    @State private var warmed = false
+
+    var body: some View {
+        // One laid over the other while it fades into it, kept warm as independent child views so
+        // dialling across groups only flips layer opacity without diffing any swatch grid.
+        ActiveGroupLayout(active: group.rawValue) {
+            ForEach(DeskGroup.allCases) { item in
+                Group {
+                    if warmed || item == group {
+                        switch item {
+                        case .desk: DeskTopChoices()
+                        case .felt: FeltChoices()
+                        case .tray: TrayChoices()
+                        case .dishes: DishesChoices(inPanel: inPanel)
+                        }
+                    } else {
+                        Color.clear.frame(height: 1)
+                    }
+                }
+                .opacity(item == group ? 1 : 0)
+                .animation(.easeOut(duration: 0.18), value: group)
+                .allowsHitTesting(item == group)
+                .accessibilityHidden(item != group)
+            }
+        }
+        .padding(20)
+        .task {
+            guard !warmed else { return }
+            await Task.yield()
+            warmed = true
         }
     }
 }
@@ -990,7 +1122,6 @@ struct DeskPopover: View {
                 .padding(.bottom, DialSize.thickness + 14)
         }
         .overlay { GroupDial(group: $group).padding(.bottom, 14) }
-        .animation(.easeOut(duration: 0.2), value: group)
         .panelWidth(380)
         // As tall for one group as for another.
         .frame(idealHeight: 470)

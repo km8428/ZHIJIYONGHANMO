@@ -37,8 +37,33 @@ struct SurfaceTile: View {
     /// How much of the surface the small picture is of, in points (`SWATCH` in make.py).
     private static let corner = CGSize(width: 136, height: 102)
 
+    private nonisolated(unsafe) static let swatchCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+
+    nonisolated static func prewarmSwatches() {
+        var names: Set<String> = ["Desk-linen", "Desk-matte", "Felt"]
+        for m in DeskMaterial.presets {
+            if let picture = m.picture { names.insert(picture) }
+        }
+        for name in names {
+            _ = preparedSwatch(name)
+        }
+    }
+
+    nonisolated private static func preparedSwatch(_ name: String) -> UIImage? {
+        let key = (name + "-swatch") as NSString
+        if let hit = swatchCache.object(forKey: key) { return hit }
+        guard let raw = UIImage(named: key as String) else { return nil }
+        let decoded = raw.preparingForDisplay() ?? raw
+        swatchCache.setObject(decoded, forKey: key)
+        return decoded
+    }
+
     var body: some View {
-        if swatch, let small = UIImage(named: name + "-swatch") {
+        if swatch, let small = Self.preparedSwatch(name) {
             Color.clear
                 .overlay(alignment: .topLeading) {
                     // At its own size where the swatch is no larger, and grown to cover one that is.
@@ -86,37 +111,59 @@ struct WoodSurface: View {
 
     var body: some View {
         let m = material ?? current
-        GeometryReader { geo in
-            if m.kind == 5, UIImage(named: "Desk-linen") != nil {
-                // Linen is a melange: pale yarns and dyed ones woven in at random. Its picture
-                // says which yarn is where; the dyed one is the cloth's colour, deepened, the
-                // pale one that colour bleached most of the way to white.
-                let c = RGB((m.dark.r + m.light.r) / 2, (m.dark.g + m.light.g) / 2, (m.dark.b + m.light.b) / 2)
-                let deep = Color(red: c.r * 0.74, green: c.g * 0.72, blue: c.b * 0.68)
-                let pale: (Double) -> Double = { $0 + (1 - $0) * 0.45 + 0.1 * $0 }
-                let tile = SurfaceTile(name: "Desk-linen", width: Self.linenTile)
-                Group {
-                    if #available(iOS 17, *), Compat.shaderEffects {
-                        tile.colorEffect(ShaderLibrary.duotone(.color(deep), .color(Color(red: min(1, pale(c.r)), green: min(1, pale(c.g)), blue: min(1, pale(c.b))))))
-                    } else {
-                        tile.colorMultiply(Color(red: min(1, c.r / 0.5), green: min(1, c.g / 0.5), blue: min(1, c.b / 0.5)))
-                    }
+        if m.kind == 5, UIImage(named: "Desk-linen") != nil {
+            // Linen is a melange: pale yarns and dyed ones woven in at random. Its picture
+            // says which yarn is where; the dyed one is the cloth's colour, deepened, the
+            // pale one that colour bleached most of the way to white.
+            let c = RGB((m.dark.r + m.light.r) / 2, (m.dark.g + m.light.g) / 2, (m.dark.b + m.light.b) / 2)
+            let deep = Color(red: c.r * 0.74, green: c.g * 0.72, blue: c.b * 0.68)
+            let pale: (Double) -> Double = { $0 + (1 - $0) * 0.45 + 0.1 * $0 }
+            let tile = SurfaceTile(name: "Desk-linen", width: Self.linenTile)
+            Group {
+                if #available(iOS 17, *), Compat.shaderEffects {
+                    tile.colorEffect(ShaderLibrary.duotone(.color(deep), .color(Color(red: min(1, pale(c.r)), green: min(1, pale(c.g)), blue: min(1, pale(c.b))))))
+                } else {
+                    tile.colorMultiply(Color(red: min(1, c.r / 0.5), green: min(1, c.g / 0.5), blue: min(1, c.b / 0.5)))
                 }
-                .overlay(LinearGradient(colors: [.white.opacity(0.04), .clear, .black.opacity(0.07)],
+            }
+            .overlay(LinearGradient(colors: [.white.opacity(0.04), .clear, .black.opacity(0.07)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing))
+        } else if m.kind == 3, UIImage(named: "Desk-matte") != nil {
+            // A plain top is painted: a photograph of a painted surface, in the top's colour.
+            let c = RGB((m.dark.r + m.light.r) / 2, (m.dark.g + m.light.g) / 2, (m.dark.b + m.light.b) / 2)
+            SurfaceTile(name: "Desk-matte", width: Self.matteTile)
+                .colorMultiply(Color(red: min(1, c.r / Self.matteLight), green: min(1, c.g / Self.matteLight),
+                                     blue: min(1, c.b / Self.matteLight)))
+                .overlay(LinearGradient(colors: [.white.opacity(0.05), .clear, .black.opacity(0.07)],
                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-            } else if m.kind == 3, UIImage(named: "Desk-matte") != nil {
-                // A plain top is painted: a photograph of a painted surface, in the top's colour.
-                let c = RGB((m.dark.r + m.light.r) / 2, (m.dark.g + m.light.g) / 2, (m.dark.b + m.light.b) / 2)
-                SurfaceTile(name: "Desk-matte", width: Self.matteTile)
-                    .colorMultiply(Color(red: min(1, c.r / Self.matteLight), green: min(1, c.g / Self.matteLight),
-                                         blue: min(1, c.b / Self.matteLight)))
-                    .overlay(LinearGradient(colors: [.white.opacity(0.05), .clear, .black.opacity(0.07)],
-                                            startPoint: .topLeading, endPoint: .bottomTrailing))
-            } else {
-                let request = Request(material: m, swatch: swatch, size: geo.size, scale: displayScale, background: scenePhase == .background)
+        } else if swatch {
+            swatchSurface(m)
+        } else {
+            GeometryReader { geo in
+                let request = Request(material: m, swatch: false, size: geo.size, scale: displayScale, background: scenePhase == .background)
                 surface(request)
                     .task(id: request) { await draw(request) }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func swatchSurface(_ m: DeskMaterial) -> some View {
+        if let name = m.picture {
+            let tile = SurfaceTile(name: name, width: m.tile)
+            if m.kind == 7 {
+                tile.overlay(LinearGradient(colors: [.white.opacity(0.28), .clear, .black.opacity(0.06)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing))
+            } else {
+                tile.overlay {
+                    EllipticalGradient(colors: [Color(white: 0.7), Color(white: 0.52), Color(white: 0.34)],
+                                       center: UnitPoint(x: 0.15, y: 0), startRadiusFraction: 0, endRadiusFraction: 1.15)
+                        .blendMode(.softLight)
+                }
+                .compositingGroup()
+            }
+        } else {
+            DrawnSwatch(material: m)
         }
     }
 
@@ -178,6 +225,53 @@ struct WoodSurface: View {
         }.value
         guard !Task.isCancelled, let picture else { return }
         drawn = (r, picture)
+    }
+}
+
+/// A swatch of a material that has no photograph: its picture, kept or drawn off the main thread,
+/// and its plain colour until there is one.
+private struct DrawnSwatch: View {
+    let material: DeskMaterial
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct Request: Equatable {
+        var material: DeskMaterial
+        var scale: CGFloat
+        /// Nothing can be drawn from the background: asked again once the app is back.
+        var background: Bool
+    }
+    /// Held here too: the cache may be emptied while the swatch is on screen.
+    @State private var drawn: (material: DeskMaterial, scale: CGFloat, picture: UIImage)?
+
+    var body: some View {
+        let request = Request(material: material, scale: displayScale, background: scenePhase == .background)
+        Group {
+            if let picture = picture(for: request) {
+                Image(uiImage: picture).resizable()
+            } else {
+                Rectangle().fill(material.light.color)
+            }
+        }
+        .task(id: request) { await draw(request) }
+    }
+
+    private func picture(for r: Request) -> UIImage? {
+        if let drawn, drawn.material == r.material, drawn.scale == r.scale { return drawn.picture }
+        return SurfacePicture.swatch(r.material, kept: true, scale: r.scale)
+    }
+
+    private func draw(_ r: Request) async {
+        if let picture = picture(for: r) {
+            if drawn?.picture !== picture { drawn = (r.material, r.scale, picture) }
+            return
+        }
+        guard !r.background else { return }
+        let picture = await Task.detached(priority: .userInitiated) {
+            SurfacePicture.swatch(r.material, scale: r.scale)
+        }.value
+        guard !Task.isCancelled, let picture else { return }
+        drawn = (r.material, r.scale, picture)
     }
 }
 
@@ -353,27 +447,47 @@ struct OnDeskSheet: ViewModifier {
     /// the tallest screen, and a long one pulled up past its end. No more than that: the mat is
     /// one layer, and one over some 2700 points tall (8192 pixels) is not drawn at all.
     private static let run: CGFloat = 700
+    private static let maxCachedPageHeight: CGFloat = 1800
+    /// High-water page height for the current width so switching to shorter groups does not
+    /// resize and re-render the full-page `PagePaper` and `FeltMat` edge shaders.
+    @State private var sheetSize = CGSize.zero
 
     func body(content: Content) -> some View {
         let narrow = width == .compact, dark = (system ?? scheme) == .dark
+        let topPad: CGFloat = narrow ? 16 : 44
+        let bottomPad: CGFloat = narrow ? 22 : 44
+        let fixedHeight = sheetSize.height > 0 ? sheetSize.height : nil
         content
             .environment(\.colorScheme, dark ? .dark : .light)
             .padding(narrow ? 12 : 18)
-            .background {
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { now in
+                guard now.height <= Self.maxCachedPageHeight else {
+                    if sheetSize != .zero { sheetSize = .zero }
+                    return
+                }
+                if abs(now.width - sheetSize.width) > 1 {
+                    sheetSize = now
+                } else if now.height > sheetSize.height {
+                    sheetSize.height = now.height
+                }
+            }
+            .background(alignment: .top) {
                 // Round as the cards on it are, about the same centres.
                 PagePaper(dark: dark, radius: narrow ? 36 : 42)
                     // The sheet runs off the foot of the screen, and the mat with it: only their
                     // heads are seen.
-                    .padding(.bottom, -Self.run)
+                    .frame(height: fixedHeight.map { $0 + Self.run })
+                    .padding(.bottom, fixedHeight == nil ? -Self.run : 0)
             }
             // Where there is room the mat shows well out round the sheet.
             .padding(.horizontal, narrow ? 8 : 64)
-            .padding(.top, narrow ? 16 : 44)
-            .padding(.bottom, narrow ? 22 : 44)
-            .background {
+            .padding(.top, topPad)
+            .padding(.bottom, bottomPad)
+            .background(alignment: .top) {
                 FeltMat()
                     .padding(.horizontal, narrow ? -60 : 0)
-                    .padding(.bottom, -Self.run - 100)
+                    .frame(height: fixedHeight.map { $0 + topPad + bottomPad + Self.run + 100 })
+                    .padding(.bottom, fixedHeight == nil ? -Self.run - 100 : 0)
             }
             .padding(.horizontal, narrow ? 0 : 14)
     }
@@ -437,22 +551,24 @@ struct FeltFill: View {
     private static let tile: CGFloat = 460
 
     var body: some View {
-        GeometryReader { geo in
-            if UIImage(named: "Felt") != nil {
-                // A picture of grey felt, dyed.
-                SurfaceTile(name: "Felt", width: Self.tile)
-                    .colorMultiply(Color(red: min(1, Double(color.r) / Self.light), green: min(1, Double(color.g) / Self.light),
-                                         blue: min(1, Double(color.b) / Self.light)))
-            } else if #available(iOS 17, *), Compat.shaderEffects {
-                Rectangle()
-                    .fill(color.color)
-                    // The colour goes in as an argument: a shader whose arguments have not changed
-                    // is not run again, so changing only the fill would leave the old felt showing.
-                    .colorEffect(ShaderLibrary.feltWool(.float2(geo.size), .color(color.color)))
-            } else if let picture = SurfacePicture.felt(color, size: geo.size, scale: displayScale) {
-                Image(uiImage: picture).resizable()
-            } else {
-                Rectangle().fill(color.color)
+        if UIImage(named: "Felt") != nil {
+            // A picture of grey felt, dyed.
+            SurfaceTile(name: "Felt", width: Self.tile)
+                .colorMultiply(Color(red: min(1, Double(color.r) / Self.light), green: min(1, Double(color.g) / Self.light),
+                                     blue: min(1, Double(color.b) / Self.light)))
+        } else {
+            GeometryReader { geo in
+                if #available(iOS 17, *), Compat.shaderEffects {
+                    Rectangle()
+                        .fill(color.color)
+                        // The colour goes in as an argument: a shader whose arguments have not changed
+                        // is not run again, so changing only the fill would leave the old felt showing.
+                        .colorEffect(ShaderLibrary.feltWool(.float2(geo.size), .color(color.color)))
+                } else if let picture = SurfacePicture.felt(color, size: geo.size, scale: displayScale) {
+                    Image(uiImage: picture).resizable()
+                } else {
+                    Rectangle().fill(color.color)
+                }
             }
         }
     }

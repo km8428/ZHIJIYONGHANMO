@@ -476,8 +476,10 @@ enum DeskWarmup {
                 started = false
                 return
             }
+            let displayScale = UIScreen.main.scale
             await Task.detached(priority: .utility) {
-                SurfacePicture.prewarm()
+                SurfacePicture.prewarm(scale: displayScale)
+                DialSize.prewarm(scale: displayScale)
                 PaperRenderer.prewarm()
                 InkstoneView.prewarmPipelines()
                 SnowLayer.prewarm()

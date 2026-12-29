@@ -29,10 +29,23 @@ enum SurfacePicture {
         return cache
     }()
 
-    static func prewarm() {
+    /// Canonical 4:3 swatch size matching `SurfaceTile.corner` (`408×306` px at `@3x`).
+    static let swatchSize = CGSize(width: 136, height: 102)
+
+    static func prewarm(scale: CGFloat = 3) {
         for name in ["deskSurfaceFragment", "varnishedWoodFragment", "blastedMetalFragment", "polishedJadeFragment", "feltWoolFragment", "goldInkSwatchFragment"] {
             _ = pipeline(name)
         }
+        for material in DeskMaterial.presets where material.picture == nil && material.kind != 3 && material.kind != 5 {
+            _ = swatch(material, scale: scale)
+        }
+        SurfaceTile.prewarmSwatches()
+        DishPicture.prewarmSwatches(scale: scale)
+    }
+
+    /// `kept`: only if it has been drawn already.
+    static func swatch(_ m: DeskMaterial, kept: Bool = false, scale: CGFloat) -> UIImage? {
+        desk(m, swatch: true, kept: kept, size: swatchSize, scale: scale)
     }
 
     /// A desk's or a tray's top in `m`, whichever way that is drawn; nil where it is not, but a
