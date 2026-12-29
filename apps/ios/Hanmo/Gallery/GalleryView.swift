@@ -52,6 +52,9 @@ struct GalleryView: View {
                 .toolbarTitleDisplayMode(.inlineLarge)
                 .modifier(Subtitle(text: selecting ? nil : Text("\(shownWorks.count) 件作品")))
                 .toolbar { toolbar }
+                // Told outright: left to itself the system goes by how light the desk is under the bar, and
+                // on one of a middle tone gives the title and the status bar the other colour than ours.
+                .toolbarColorScheme(desk.isLight ? .light : .dark, for: .navigationBar)
                 .tint(cream)
         }
         // The bar takes its tone from the desk: light on a dark desk. Not the sheets below.
@@ -218,7 +221,7 @@ struct GalleryView: View {
                                 Button {
                                     selecting = true
                                 } label: {
-                                    Label("选择", icon: .checkCircle)
+                                    Label("选择", icon: .checkCircleFill)
                                 }
                             }
                             layoutButton
@@ -228,6 +231,7 @@ struct GalleryView: View {
                     } label: {
                         Label("更多", icon: .ellipsis)
                     }
+                    .onDeskBar(desk)
                 }
             }
             NewSheetBarItem()
@@ -421,7 +425,7 @@ struct GalleryView: View {
                     selecting = true
                     selection.insert(work.id)
                 } label: {
-                    Label("选择", icon: .checkCircle)
+                    Label("选择", icon: .checkCircleFill)
                 }
                 if work.folderID != nil {
                     Button {
@@ -946,15 +950,39 @@ struct HomeTabs: View {
     @ObservedObject var frames: ThumbnailFrames
     let onOpen: (Artwork) -> Void
 
+    init(frames: ThumbnailFrames, onOpen: @escaping (Artwork) -> Void) {
+        self.frames = frames
+        self.onOpen = onOpen
+        // The bar's glass turns light or dark by itself with what lies under it, and tells what is
+        // in it which it is. So what is chosen in it is of a colour that listens: a `tint` would be
+        // settled before the glass is, and stay when that turns over.
+        let look = UITabBarAppearance()
+        look.configureWithDefaultBackground()
+        for item in [look.stackedLayoutAppearance, look.inlineLayoutAppearance, look.compactInlineLayoutAppearance] {
+            item.selected.iconColor = .label
+            item.selected.titleTextAttributes = [.foregroundColor: UIColor.label]
+        }
+        UITabBar.appearance().standardAppearance = look
+        UITabBar.appearance().scrollEdgeAppearance = look
+    }
+
     @State private var tab = HomeTab.home
     @State private var newRequest = 0
 
     @Environment(\.displayScale) private var scale
     @CurrentDesk private var desk
+    @Environment(\.colorScheme) private var system
+    @CurrentTray private var tray
+    @State private var width: CGFloat = 0
+    /// Whether the tabs stand on something light: the desk, or on its own page, where there is no
+    /// room beside it, the tray at its foot.
+    private var light: Bool {
+        tab == .desk && !columned && width < DeskStylePage.besideFrom ? !tray.dark : desk.isLight
+    }
+    @StateObject private var asked = NewSheetAsk()
     /// The screen has the system's column down the right, and the tabs stand in it: the button
     /// for a new sheet is then one of the bar's, apart from them, and not a tab among them.
-    @State private var columned = BarGroup<EmptyView>.columned
-    @StateObject private var asked = NewSheetAsk()
+    private var columned: Bool { asked.columned }
     /// How the works are laid out: the home's tab is drawn the same way.
     @AppStorage("galleryWaterfall") private var waterfall = true
 
@@ -976,14 +1004,22 @@ struct HomeTabs: View {
         }
     }
 
+    /// The button for a new sheet stands apart from the tabs. As a search it does on a narrow
+    /// screen, but an iPhone Duo opened out and held upright has it in one bar with them.
+    @available(iOS 18, *)
+    private var newRole: TabRole {
+        if #available(iOS 27, *), Device.isPhone { return .prominent }
+        return .search
+    }
+
     var body: some View {
         tabs
-            // The bar takes its tone from the desk, as the navigation bar does.
-            .environment(\.colorScheme, desk.isLight ? .light : .dark)
-            .tint(desk.textColor)
+            // The bar takes its tone from what it stands on, as the navigation bar does.
+            .environment(\.colorScheme, light ? .light : .dark)
             .environmentObject(asked)
             .onChanged(of: asked.count) { _ in layNew() }
-            .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.trailing > 0 } action: { columned = Device.isPhone && $0 }
+            .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.trailing > 0 } action: { asked.columned = Device.isPhone && $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     @ViewBuilder
@@ -991,15 +1027,15 @@ struct HomeTabs: View {
         if #available(iOS 18, *) {
             TabView(selection: shown) {
                 Tab(value: HomeTab.home) { works } label: { label(.home) }
-                Tab(value: HomeTab.desk) { DeskStylePage() } label: { label(.desk) }
-                Tab(value: HomeTab.settings) { SettingsView(embedded: true) } label: { label(.settings) }
-                if !columned { Tab(value: HomeTab.new, role: .search) { Color.clear } label: { label(.new) } }
+                Tab(value: HomeTab.desk) { deskPage } label: { label(.desk) }
+                Tab(value: HomeTab.settings) { settings } label: { label(.settings) }
+                if !columned { Tab(value: HomeTab.new, role: newRole) { Color.clear } label: { label(.new) } }
             }
         } else {
             TabView(selection: shown) {
                 works.tabItem { label(.home) }.tag(HomeTab.home)
-                DeskStylePage().tabItem { label(.desk) }.tag(HomeTab.desk)
-                SettingsView(embedded: true).tabItem { label(.settings) }.tag(HomeTab.settings)
+                deskPage.tabItem { label(.desk) }.tag(HomeTab.desk)
+                settings.tabItem { label(.settings) }.tag(HomeTab.settings)
                 if !columned { Color.clear.tabItem { label(.new) }.tag(HomeTab.new) }
             }
         }
@@ -1007,6 +1043,17 @@ struct HomeTabs: View {
 
     private var works: some View {
         GalleryView(frames: frames, newRequest: newRequest, onOpen: onOpen)
+            .environment(\.colorScheme, desk.isLight ? .light : .dark)
+    }
+
+    private var settings: some View {
+        SettingsView(embedded: true).environment(\.colorScheme, desk.isLight ? .light : .dark)
+    }
+
+    /// What is chosen here may follow the system, and is shown as it will be: the page is told
+    /// the system's own appearance, not the bar's.
+    private var deskPage: some View {
+        DeskStylePage().environment(\.colorScheme, system)
     }
 
     /// A tab's name and its icon: our own drawing, flat, for the system to tint.
@@ -1017,30 +1064,146 @@ struct HomeTabs: View {
     }
 }
 
+/// The tray with the three dishes in it, full, as they stand on the desk, and as they are
+/// used there: the ink and the water are stirred, and a seal pressed into the paste.
+private struct TrayPreview: View {
+    let vertical: Bool
+    let dish: CGFloat
+    @AppStorage(Dish.Place.ink.key) private var ink = Dish.Place.ink.standard
+    @AppStorage(Dish.Place.water.key) private var water = Dish.Place.water.standard
+    @AppStorage(Dish.Place.paste.key) private var paste = Dish.Place.paste.standard
+    /// A brush and a seal of the tray's own: nothing done here reaches the desk's.
+    @State private var brush = BrushState()
+    @StateObject private var hand = SealHand()
+    /// The ink and the water are fresh each time the page is come back to.
+    @State private var visit = 0
+
+    var body: some View {
+        // Close together, in the middle of the tray.
+        let stack = vertical ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 16))
+        stack {
+            vessel(water: false, ink)
+            vessel(water: true, water)
+            SealDish(hand: hand, dish: Dish.find(paste)).frame(width: dish, height: dish)
+        }
+        .padding(vertical ? .horizontal : .top, 20)
+        .padding(.bottom, vertical ? 0 : 12)
+        .frame(maxWidth: vertical ? nil : .infinity, maxHeight: vertical ? .infinity : nil)
+        .onDisappear {
+            brush = BrushState()
+            visit += 1
+        }
+    }
+
+    private func vessel(water: Bool, _ id: String) -> some View {
+        InkstoneCanvas(brush: brush, ink: InkSettings(), brushKind: BrushKind.presets[1], water: water, dish: Dish.find(id))
+            .id(visit)
+            .dishShade()
+            .frame(width: dish, height: dish)
+    }
+}
+
 /// 书桌：what the desk, the felt and the tray are made of, chosen on the desk itself.
 private struct DeskStylePage: View {
     @CurrentDesk private var desk
+    @EnvironmentObject private var asked: NewSheetAsk
     /// The system's own appearance, which the felt and the tray follow where they are left to.
     @Environment(\.colorScheme) private var system
+    /// The page's own room, clear of the bars, and how far the bars and the screen's edges are in.
+    @State private var room = CGSize.zero
+    @State private var bars = EdgeInsets()
+    @State private var corners: ScreenCorners?
+    @State private var group = DeskGroup.desk
+    /// The page has been scrolled up under the status bar.
+    @State private var under = false
 
+    /// The widest the sheet and the mat get, as on the page of settings.
+    private static let sheet: CGFloat = 700
+    /// Whether the tray has room beside the sheet; where it has not it lies at the foot.
+    static let besideFrom: CGFloat = 800
+    private var beside: Bool { room.width >= Self.besideFrom }
+    private var dish: CGFloat {
+        beside ? min(132, max(72, (room.height + bars.top + bars.bottom - 110) / 3)) : min(room.width > 500 ? 104 : 88, max(56, (room.width - 110) / 3))
+    }
     var body: some View {
         NavigationStack {
             ScrollView {
-                DeskPanel(width: nil)
+                DeskPanel(group: group)
                     // A sheet of paper on the felt, as the page of settings is.
                     .padding(-6)
+                    // The sheet reaches the foot of the screen, however little is on it.
+                    .frame(minHeight: max(0, room.height - 160), alignment: .top)
+                    .padding(.bottom, beside ? 0 : GroupDial.thickness)
                     .modifier(OnDeskSheet())
-                    .frame(maxWidth: 640)
+                    .frame(maxWidth: Self.sheet)
                     .padding(.top, 12)
                     .padding(.bottom, 28)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: beside ? .leading : .center)
+                    .onGeometryChange(for: Bool.self) { $0.frame(in: .global).minY < bars.top - 1 } action: { under = $0 }
             }
             .onDeskSheetRuns()
+            // With no bar for the system to soften what runs under it, the time would be lost
+            // among it: it is softened here, under the status bar alone.
+            .overlay(alignment: .top) {
+                let height = bars.top + 16
+                Rectangle().fill(.regularMaterial)
+                    .mask { LinearGradient(stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+                    .frame(height: height)
+                    .offset(y: -bars.top)
+                    .opacity(under && !asked.columned ? 1 : 0)
+                    .animation(.easeOut(duration: 0.2), value: under)
+                    .allowsHitTesting(false)
+            }
+            // The groups are turned through just above the tray.
+            .overlay {
+                if !beside, room.width > 0 {
+                    GroupDial(group: $group).padding(.bottom, 12)
+                        // It lies over the sheet of paper, on which the system's glass is light
+                        // in the dark too, and wants dark names.
+                        .environment(\.colorScheme, .light)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: group)
+            // What is chosen, laid out as it will be: it stays while the page is scrolled. It lies
+            // against the screen's edges, as on the desk, and runs on under the tabs, which stand
+            // on it; the dishes are clear of them.
+            .safeAreaInset(edge: .leading, spacing: 0) {
+                if beside {
+                    TrayPreview(vertical: true, dish: dish)
+                        .traySurface(reach: EdgeInsets(top: 0, leading: bars.leading, bottom: 0, trailing: 0),
+                                     against: [.top, .leading, .bottom], screen: corners)
+                        // The whole height of the screen, the dishes in the middle of that.
+                        .padding(.top, -bars.top)
+                        .padding(.bottom, -bars.bottom)
+                        .environment(\.colorScheme, system)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !beside, room.width > 0 {
+                    TrayPreview(vertical: false, dish: dish)
+                        .traySurface(reach: EdgeInsets(top: 0, leading: bars.leading, bottom: bars.bottom, trailing: bars.trailing),
+                                     against: [.leading, .bottom, .trailing], screen: corners)
+                        .environment(\.colorScheme, system)
+                }
+            }
+            // With the tray down the left, they are at the right, half way down the screen: in
+            // the system's column where there is one, in line with its buttons.
+            .overlay {
+                if beside {
+                    GroupDial(group: $group, edge: .trailing)
+                        .offset(x: asked.columned ? bars.trailing - 24 : -14, y: (bars.bottom - bars.top) / 2)
+                }
+            }
+            .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { bars = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
+            .background { ScreenCornerReader(corners: $corners).ignoresSafeArea() }
             .background { WoodSurface().ignoresSafeArea() }
             .galleryBarEdge()
-            .navigationTitle("书桌")
-            .toolbarTitleDisplayMode(.inlineLarge)
+            // No title: the tab says which page it is, and the sheet begins at the top. The bar
+            // is there only for the button that stands in the system's column.
+            .toolbarTitleDisplayMode(.inline)
             .toolbar { NewSheetBarItem() }
+            .toolbar(asked.columned ? .automatic : .hidden, for: .navigationBar)
         }
         .environment(\.colorScheme, desk.isLight ? .light : .dark)
         .environment(\.systemScheme, system)

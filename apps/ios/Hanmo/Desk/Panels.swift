@@ -47,6 +47,45 @@ private struct ModeSwatch<Swatch: View>: View {
     }
 }
 
+/// The choices of one material, each a piece of it with its name below. The desk, the felt and
+/// the tray are all chosen so, in pieces of one size.
+private struct SwatchGrid<Item: Identifiable, Swatch: View>: View where Item.ID == String {
+    let title: LocalizedStringKey
+    let items: [Item]
+    @Binding var chosen: String
+    let name: (Item) -> String
+    let follows: (Item) -> Bool
+    @ViewBuilder let swatch: (_ item: Item, _ dark: Bool) -> Swatch
+
+    var body: some View {
+        PanelSection(title: title) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 4), spacing: 12) {
+                ForEach(items) { item in
+                    let selected = item.id == chosen, shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    Button {
+                        chosen = item.id
+                    } label: {
+                        VStack(spacing: 5) {
+                            Color.clear
+                                .aspectRatio(4 / 3, contentMode: .fit)
+                                .overlay { ModeSwatch(follows: follows(item)) { swatch(item, $0) } }
+                                .clipShape(shape)
+                                .overlay(shape.strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1))
+                            Text(verbatim: name(item)).font(.system(size: 11, weight: selected ? .semibold : .regular, design: .serif))
+                                // A long name takes a second line: all of them stay one size.
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+    }
+}
+
 private struct ChoiceChip: View {
     let title: LocalizedStringKey
     let selected: Bool
@@ -830,10 +869,10 @@ struct InkPanel: View {
 // MARK: - 书桌
 
 struct DeskPanel: View {
+    /// The group shown. Which it is, is chosen with a `GroupDial` beside the panel.
+    let group: DeskGroup
     /// In a popover or a sheet, not on a page of its own.
     var inPanel = false
-    /// As wide as a popover; nil where it takes the width it is given.
-    var width: CGFloat? = 380
     @AppStorage("deskMaterial") private var materialID = DeskMaterial.automaticID
     @AppStorage("feltColor") private var feltID = FeltColor.automaticID
     @AppStorage("trayMaterial") private var trayID = TrayMaterial.automaticID
@@ -842,127 +881,73 @@ struct DeskPanel: View {
     @AppStorage(Dish.Place.paste.key) private var pasteDish = Dish.Place.paste.standard
     /// Which of the three dishes is being chosen.
     @State private var place = Dish.Place.ink
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.systemScheme) private var system
-    /// What 自动 comes to for the felt and the tray: they follow the system, not the desk.
-    private var dark: Bool { (system ?? scheme) == .dark }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            PanelSection(title: "桌面") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4), spacing: 10) {
-                    ForEach(DeskMaterial.presets) { material in
-                        let selected = material.id == materialID
-                        Button {
-                            materialID = material.id
-                        } label: {
-                            VStack(spacing: 5) {
-                                ModeSwatch(follows: DeskMaterial.follows(material.id)) { WoodSurface(material: DeskMaterial.find(material.id, dark: $0)) }
-                                    .frame(height: 44)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1))
-                                Text(material.localizedName).font(.system(size: 11, weight: selected ? .semibold : .regular, design: .serif))
-                                    // A long name takes a second line: all of them stay one size.
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-                            }
-                            .contentShape(Rectangle())
+        // One laid over the other while it fades into it.
+        ZStack(alignment: .top) {
+            switch group {
+            case .desk:
+                VStack(alignment: .leading, spacing: 22) {
+                    ForEach(DeskMaterial.Family.allCases, id: \.self) { family in
+                        SwatchGrid(title: family.name, items: DeskMaterial.presets.filter { $0.family == family }, chosen: $materialID,
+                                   name: \.localizedName, follows: { DeskMaterial.follows($0.id) }) { material, dark in
+                            WoodSurface(material: DeskMaterial.find(material.id, dark: dark))
                         }
-                        .buttonStyle(.plain)
                     }
                 }
-            }
-            PanelSection(title: "毛毡") {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], alignment: .leading, spacing: 4) {
-                    ForEach(FeltColor.presets) { preset in
-                        let felt = FeltColor.find(preset.id, dark: dark)
-                        let selected = felt.id == feltID
-                        Button {
-                            feltID = felt.id
-                        } label: {
-                            ModeSwatch(follows: preset.id == FeltColor.automaticID) { FeltFill(color: FeltColor.find(preset.id, dark: $0).rgb) }
-                                .frame(width: 36, height: 36)
-                                .clipShape(RoundedRectangle(cornerRadius: 5))
-                                .shadow(color: .black.opacity(0.35), radius: 1.5, x: 1, y: 2)
-                                .padding(3)
-                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2))
-                                .frame(minWidth: 44, minHeight: 44)
+            case .felt:
+                SwatchGrid(title: "羊毛毡", items: FeltColor.presets, chosen: $feltID,
+                           name: { localized($0.name) }, follows: { $0.id == FeltColor.automaticID }) { felt, dark in
+                    FeltFill(color: FeltColor.find(felt.id, dark: dark).rgb)
+                }
+            case .tray:
+                VStack(alignment: .leading, spacing: 22) {
+                    ForEach([DeskMaterial.Family.metal, .jade, .wood], id: \.self) { family in
+                        SwatchGrid(title: family.name, items: TrayMaterial.presets.filter { $0.wood.family == family }, chosen: $trayID,
+                                   name: { localized($0.name) }, follows: { $0.id == TrayMaterial.automaticID }) { tray, dark in
+                            WoodSurface(material: TrayMaterial.find(tray.id, dark: dark).wood)
+                        }
+                    }
+                }
+            case .dishes:
+                VStack(spacing: 14) {
+                    Picker("盘", selection: $place) {
+                        ForEach(Dish.Place.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    let chosen = dishBinding(place)
+                    // Four across where it is narrow, a popover or a phone: six leave a name no room.
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: inPanel || sizeClass == .compact ? 4 : 6), spacing: 10) {
+                        ForEach(Dish.presets) { dish in
+                            let selected = dish.id == chosen.wrappedValue
+                            Button {
+                                chosen.wrappedValue = dish.id
+                            } label: {
+                                VStack(spacing: 4) {
+                                    DishPicture(dish: dish)
+                                        .shadow(color: .black.opacity(0.3), radius: 1.5, x: 1, y: 2)
+                                        .padding(3)
+                                        .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2))
+                                    // All of one size: a long name goes onto a second line rather than
+                                    // being shrunk to fit beside names that are not.
+                                    Text(localized(dish.name)).font(.system(size: 10, weight: selected ? .semibold : .regular, design: .serif))
+                                        .multilineTextAlignment(.center)
+                                        .lineLimit(2...3)
+                                        .frame(maxWidth: .infinity)
+                                }
                                 .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(verbatim: localized(felt.name)))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-            }
-            PanelSection(title: "托盘") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3), spacing: 12) {
-                    ForEach(TrayMaterial.presets) { preset in
-                        let tray = TrayMaterial.find(preset.id, dark: dark)
-                        let selected = tray.id == trayID
-                        Button {
-                            trayID = tray.id
-                        } label: {
-                            VStack(spacing: 5) {
-                                ModeSwatch(follows: preset.id == TrayMaterial.automaticID) { WoodSurface(material: TrayMaterial.find(preset.id, dark: $0).wood) }
-                                    .frame(height: 44)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.12), lineWidth: selected ? 2.5 : 1))
-                                Text(localized(tray.name)).font(.system(size: 12, weight: selected ? .semibold : .regular, design: .serif))
-                                    // A long name takes a second line: all of them stay one size.
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
                             }
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text(verbatim: localized(dish.name)))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            PanelSection(title: "盘") {
-                Picker("盘", selection: $place) {
-                    ForEach(Dish.Place.allCases) { Text($0.name).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                let chosen = dishBinding(place)
-                // Four across where it is narrow, a popover or a phone: six leave a name no room.
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: inPanel || width != nil || sizeClass == .compact ? 4 : 6), spacing: 10) {
-                    ForEach(Dish.presets) { dish in
-                        let selected = dish.id == chosen.wrappedValue
-                        Button {
-                            chosen.wrappedValue = dish.id
-                        } label: {
-                            VStack(spacing: 4) {
-                                DishPicture(dish: dish)
-                                    .shadow(color: .black.opacity(0.3), radius: 1.5, x: 1, y: 2)
-                                    .padding(3)
-                                    .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2))
-                                // All of one size: a long name goes onto a second line rather than
-                                // being shrunk to fit beside names that are not.
-                                Text(localized(dish.name)).font(.system(size: 10, weight: selected ? .semibold : .regular, design: .serif))
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2...3)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(verbatim: localized(dish.name)))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
             }
         }
         .padding(20)
-        .frame(width: width)
-    }
-
-    /// The panel as a popover or a sheet: there is more of it than a short screen is tall, so
-    /// it scrolls.
-    static var scrolling: some View {
-        ScrollView { DeskPanel(inPanel: true, width: nil) }
-            .panelWidth(380)
     }
 
     private func dishBinding(_ place: Dish.Place) -> Binding<String> {
@@ -971,6 +956,28 @@ struct DeskPanel: View {
         case .water: $waterDish
         case .paste: $pasteDish
         }
+    }
+}
+
+/// The panel as a popover or a sheet, the groups turned through at its foot. A group taller than
+/// it scrolls.
+struct DeskPopover: View {
+    @State private var group = DeskGroup.desk
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        ScrollView {
+            DeskPanel(group: group, inPanel: true)
+                // Clear of a sheet's grabber, and of the dial.
+                .padding(.top, sizeClass == .compact ? 12 : 0)
+                .padding(.bottom, GroupDial.thickness + 14)
+        }
+        .overlay { GroupDial(group: $group).padding(.bottom, 14) }
+        .animation(.easeOut(duration: 0.2), value: group)
+        .panelWidth(380)
+        // As tall for one group as for another.
+        .frame(idealHeight: 470)
+        .panelBackground(scrolls: true)
     }
 }
 

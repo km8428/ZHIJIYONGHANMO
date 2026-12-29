@@ -140,7 +140,7 @@ struct DeskView: View {
                         ShareAnchor(anchor: shareAnchor)
                             .popover(isPresented: panelBinding(.share)) { sharePanel }
                         Color.clear.popover(isPresented: panelBinding(.copybook)) { copybookPanel }
-                        Color.clear.popover(isPresented: panelBinding(.desk)) { DeskPanel.scrolling.panelBackground(scrolls: true, tall: true) }
+                        Color.clear.popover(isPresented: panelBinding(.desk)) { DeskPopover() }
                         Color.clear.popover(isPresented: panelBinding(.effects)) { EffectsPanel(session: session, snow: $artwork.snow, preview: { canvas.setSnow($0) }).panelBackground(scrolls: true) }
                         Color.clear.modifier(clearConfirmation)
                         Color.clear.modifier(resetConfirmation)
@@ -161,6 +161,7 @@ struct DeskView: View {
                     }
                 }
                 .toolbar { toolbar }
+                .toolbarColorScheme(desk.isLight ? .light : .dark, for: .navigationBar)
                 .tint(desk.textColor)
                 .environment(\.colorScheme, desk.isLight ? .light : .dark)
                 // What follows the system (felt and a tray set to 自动) still can.
@@ -622,7 +623,7 @@ struct DeskView: View {
                 content
                     .popover(isPresented: desk.panelBinding(.copybook)) { desk.copybookPanel }
                     .popover(isPresented: desk.panelBinding(.effects)) { EffectsPanel(session: desk.session, snow: desk.$artwork.snow, preview: { desk.canvas.setSnow($0) }).panelBackground(scrolls: true) }
-                    .popover(isPresented: desk.panelBinding(.desk)) { DeskPanel.scrolling.panelBackground(scrolls: true, tall: true) }
+                    .popover(isPresented: desk.panelBinding(.desk)) { DeskPopover() }
                     .modifier(desk.clearConfirmation)
                     .modifier(desk.resetConfirmation)
             } else {
@@ -836,6 +837,7 @@ struct DeskView: View {
             SealDish(hand: sealHand, dish: Dish.find(pasteDish)).frame(width: side, height: side)
         } else {
             InkstoneCanvas(brush: session.brushState, ink: session.ink, brushKind: session.brush, dish: Dish.find(inkDish))
+                .dishShade()
                 .frame(width: side, height: side)
                 .overlay {
                     // 含墨, round the dish, where there is no bar for it.
@@ -872,6 +874,7 @@ struct DeskView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvas.setSealHome($0) }
         } else {
             InkstoneCanvas(brush: session.brushState, ink: session.ink, brushKind: session.brush, water: true, epoch: session.waterEpoch, dish: Dish.find(waterDish))
+                .dishShade()
                 .frame(width: side, height: side)
                 .overlay(alignment: .bottomTrailing) {
                     rimButton(.sync, label: "换一盂清水") { session.changeWater() }
@@ -991,7 +994,10 @@ struct DeskView: View {
                     .frame(maxHeight: .infinity)
                     .overlay(alignment: .top) { paperPile.frame(width: min(left * 0.74, 160), height: 132) }
             }
-            .frame(width: left)
+            .frame(width: 2 * bowl + 10)
+            // As far from the tray's left edge as from its top: what room is over lies between
+            // the dishes and the tools, whose tips would else touch the water bowl.
+            .frame(width: left, alignment: .leading)
             brushDock(count: brushes, named: false, scale: scale, tucked: hidden)
                 .frame(width: tools + hidden, alignment: .trailing)
                 // Out past the screen's edge: the tray's well cuts the handles off at its rim.

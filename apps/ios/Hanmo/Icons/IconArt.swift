@@ -18,7 +18,7 @@ enum Icon: String, CaseIterable {
     case pause, play, forward, toStart
     /// Slow and fast, at the two ends of a speed.
     case tortoise, hare
-    case circle, checkCircle, checkCircleFill, nosign
+    case circle, checkCircleFill, nosign
     // Objects.
     case trash, pencil, brush, tray, playCircle
     case folder, folderPlus, newSheet, duplicate, photo
@@ -276,9 +276,6 @@ enum IconArt {
             p.body(poly([pt(85, 18), pt(36, 50), pt(85, 82)], 7))
         case .circle:
             p.body(ring(50, 50, 35, 9))
-        case .checkCircle:
-            p.body(ring(50, 50, 35, 9))
-            p.body(line([pt(35, 52), pt(46, 63), pt(66, 39)], 9))
         case .checkCircleFill:
             p.body(disc(50, 50, 42))
             p.mark(line([pt(31, 52), pt(45, 66), pt(70, 36)], w))

@@ -1,4 +1,5 @@
 #include <metal_stdlib>
+#include <SwiftUI/SwiftUI_Metal.h>
 using namespace metal;
 
 // SwiftUI colour effects for the desk: walnut boards and the wool felt under the paper.
@@ -197,26 +198,53 @@ static float trayOutline(float2 p, float2 b, float4 r) {
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
 }
 
+// How deep into a tray `p` lies, as `trayOutline` has it, where the well is not as sharp at the
+// corners as the outline may be: `well` is how wide the rim is and the least radius the well is
+// rounded for. Between the two outlines the rim is stretched to fill.
+static float trayDepth(float2 p, float2 b, float4 r, float2 well) {
+    float outer = trayOutline(p, b, r);
+    if (outer >= 0.0) return outer;
+    float inner = trayOutline(p, b - well.x, max(r, well.y) - well.x);
+    if (inner <= 0.0) return inner - well.x;
+    return well.x * outer / (inner - outer);
+}
+
 // 托盘: the light and shade of a tray's rim, and the shadow the tray throws, for a tray of any
 // outline. `rim` is a render of a round tray read off along its radii (design/desk-tools/
 // tray.py): across it is which way the rim faces, down it how far from the tray's outer edge,
-// from `reach.x` outside it to `reach.y` inside. `size` is the tray's, which lies `reach.x` in
+// from `reach.x` outside it to `reach.y` inside. `well` is as `trayDepth` has it. `size` is the tray's, which lies `reach.x` in
 // from the edges of the view this is drawn in.
-[[ stitchable ]] half4 trayRim(float2 pos, half4 color, float2 size, float4 radii, float2 reach, texture2d<half> rim) {
+[[ stitchable ]] half4 trayRim(float2 pos, half4 color, float2 size, float4 radii, float2 reach, float2 well, texture2d<half> rim) {
     constexpr sampler round(s_address::repeat, t_address::clamp_to_edge, filter::linear);
     float2 b = size * 0.5;
     float2 p = pos - reach.x - b;
-    float d = trayOutline(p, b, radii);
+    float d = trayDepth(p, b, radii, well);
     if (d > reach.x || d < -reach.y) return half4(0.0h);
     // Which way the edge nearest to here faces.
     float e = 0.75;
-    float2 n = float2(trayOutline(p + float2(e, 0.0), b, radii) - trayOutline(p - float2(e, 0.0), b, radii),
-                      trayOutline(p + float2(0.0, e), b, radii) - trayOutline(p - float2(0.0, e), b, radii));
+    float2 n = float2(trayDepth(p + float2(e, 0.0), b, radii, well) - trayDepth(p - float2(e, 0.0), b, radii, well),
+                      trayDepth(p + float2(0.0, e), b, radii, well) - trayDepth(p - float2(0.0, e), b, radii, well));
     float turn = atan2(n.y, n.x) / 6.2831853;
     half4 c = rim.sample(round, float2(turn, (reach.x - d) / (reach.x + reach.y)));
     // Dies away into the floor, so nothing shows where the reading ends.
-    float fade = smoothstep(-reach.y, -reach.y + 8.0, d);
-    return c * half(fade) * color.a;
+    c *= half(smoothstep(-reach.y, -reach.y + 8.0, d));
+    // Past where a corner is round, one side's light would meet the next one's along a crease:
+    // there the one goes over into the other, the wider the further in.
+    float2 in_ = b - abs(p);
+    float2 corner = p.x > 0.0 ? radii.yz : radii.xw;
+    float past = min(in_.x, in_.y) - max(p.y > 0.0 ? corner.y : corner.x, well.y);
+    // It begins before the round is quite at its middle, where every way the rim faces would meet.
+    if (past > -14.0) {
+        half4 across = rim.sample(round, float2(p.x > 0.0 ? 0.0 : 0.5, (reach.x + in_.x) / (reach.x + reach.y)))
+                     * half(smoothstep(-reach.y, -reach.y + 8.0, -in_.x));
+        half4 down = rim.sample(round, float2(p.y > 0.0 ? 0.25 : 0.75, (reach.x + in_.y) / (reach.x + reach.y)))
+                   * half(smoothstep(-reach.y, -reach.y + 8.0, -in_.y));
+        half4 both = mix(down, across, half(smoothstep(-12.0, 12.0, in_.y - in_.x)));
+        c = mix(c, both, half(smoothstep(-14.0, 0.0, past)));
+    }
+    // On the tray itself its shade is of the colour this is filled with; off it, a shadow is black.
+    c.rgb += color.rgb * (c.a - c.rgb) * half(smoothstep(0.5, -0.5, d));
+    return c * color.a;
 }
 
 // Where along a rendered side of `side` a point `x` along a side of `length` reads: the corners,
@@ -500,4 +528,190 @@ fragment half4 feltWoolFragment(SurfaceVertex in [[stage_in]], constant SurfaceU
 
 fragment half4 goldInkSwatchFragment(SurfaceVertex in [[stage_in]], constant SurfaceUniforms &u [[buffer(0)]]) {
     return goldMud(in.position.xy / u.scale, half4(1.0h), u.size);
+}
+
+/// What a bead of glass, a capsule of `size` lying `down` from the middle of `bounds`, shows at
+/// `position`. Its middle is flat and shows what is under it; toward its rim it curves, and shows
+/// what lies further in, drawn out, the blue a little further than the red. `ground` is how light
+/// what the layer lies on is: it is what shows where one colour has left the ink and another not.
+[[ stitchable ]] half4 beadLens(float2 position, SwiftUI::Layer layer, float4 bounds, float2 size, float down, float ground) {
+    float2 half_ = size * 0.5;
+    float r = min(half_.x, half_.y);
+    float2 q = position - (bounds.xy + bounds.zw * 0.5 + float2(0, down));
+    float2 n = q - clamp(q, r - half_, half_ - r);
+    float len = length(n);
+    float deep = r - len;
+    if (deep <= 0 || len < 1e-3) return layer.sample(position);
+    n /= len;
+    // Wide at the ends, where the names come in, and narrow along the sides, clear of the one at rest.
+    float along = size.x > size.y ? abs(n.x) : abs(n.y);
+    float band = mix(10.0, 18.0, along * along);
+    if (deep >= band) return layer.sample(position);
+    // Two thirds of the band would draw what is at the rim out without end, and its colours with
+    // it, and more would fold the letters over.
+    float2 bend = n * (band * 0.54) * pow(1 - deep / band, 1.5);
+    half4 green = layer.sample(position - bend);
+    // A tinge of colour, not a rainbow.
+    half4 red = mix(green, layer.sample(position - bend * 0.96), 0.45h);
+    half4 blue = mix(green, layer.sample(position - bend * 1.04), 0.45h);
+    half3 cover = half3(red.a, green.a, blue.a);
+    half a = max3(cover.r, cover.g, cover.b);
+    return half4(half3(red.r, green.g, blue.b) + (a - cover) * half(ground), a);
+}
+
+// A tall casement of four panes, `half_` from its middle to its edges, seen lying aslant in the
+// varnish. `soft` is how far its edges are spread.
+static float casement(float2 p, float2 half_, float soft) {
+    float2 q = float2(p.x + 0.42 * p.y, p.y);
+    float2 in_ = smoothstep(-half_ - soft, -half_ + soft, q) * (1.0 - smoothstep(half_ - soft, half_ + soft, q));
+    float2 bar = smoothstep(-5.0 - soft * 0.5, -5.0 + soft * 0.5, q) * (1.0 - smoothstep(5.0 - soft * 0.5, 5.0 + soft * 0.5, q));
+    return in_.x * in_.y * (1.0 - 0.75 * bar.x) * (1.0 - 0.75 * bar.y);
+}
+
+static float swing(float2 p) { return (snoise(p) - 0.5) * 4.0; }
+
+/// A photograph of a wood laid in tiles `tile` points wide over a top of `size`, in the room's
+/// light, which falls from the upper left and dies away across it. The light brings the wood's
+/// own colours up: white laid over them would grey the dark grain, as a film of dust does.
+struct PhotographedWood {
+    texture2d<float> picture;
+    float2 size;
+    float tile;
+
+    float3 sample(float2 p) const {
+        constexpr sampler tiled(address::repeat, filter::linear, mip_filter::linear);
+        float3 a = picture.sample(tiled, p / tile).rgb;
+        float far = length((p / size - float2(0.15, 0.0)) / 1.15) * 2.0;
+        float b = far < 1.0 ? mix(0.70, 0.52, far) : mix(0.52, 0.34, min(far - 1.0, 1.0));
+        // Soft light, as it is defined for pictures.
+        float3 d = select(sqrt(a), ((16.0 * a - 12.0) * a + 4.0) * a, a <= 0.25);
+        return b <= 0.5 ? a - (1.0 - 2.0 * b) * a * (1.0 - a) : a + (2.0 * b - 1.0) * (d - a);
+    }
+};
+
+/// Gloss varnish over the wood in `layer`: the wood under it is deeper and richer, as when wet,
+/// and the window it lies before is seen in it. The board is never quite flat, so the window's
+/// edges wander; the grain stands a little proud, so they fray along it, and open pores give
+/// nothing back. `side` is what the window is measured by, `gain` how strong it is.
+static float3 varnish(float2 position, PhotographedWood layer, float2 size, float side, float gain) {
+    const float3 weigh = float3(0.2126, 0.7152, 0.0722);
+    float3 here = layer.sample(position);
+    float l = dot(here, weigh);
+    float up = dot(layer.sample(position - float2(0, 0.8)), weigh);
+    float down = dot(layer.sample(position + float2(0, 0.8)), weigh);
+    float left = dot(layer.sample(position - float2(1.2, 0)), weigh);
+    float right = dot(layer.sample(position + float2(1.2, 0)), weigh);
+    float far = 0.5 * (dot(layer.sample(position - float2(0, 4)), weigh) + dot(layer.sample(position + float2(0, 4)), weigh));
+    float around = 0.2 * (up + down + left + right + far) + 0.03;
+    float2 slope = clamp(float2(right - left, down - up) / around * 5.0, -3.0, 3.0);
+    float pore = clamp((around - 0.03 - l) / around * 5.0, 0.0, 2.2);
+
+    float2 p = position;
+    float brushed = swing(p / float2(150, 4) + 31.0);
+    float2 board = float2(swing(p / float2(300, 85)), swing(p / float2(300, 85) + 57.0));
+    float2 peel = float2(swing(p / float2(22, 12) + 11.0), swing(p / float2(22, 12) + 83.0));
+    float2 smooth_ = p + board * float2(7, 9) + peel * float2(1.6, 2.2);
+    float2 rough = smooth_ + slope * float2(1.2, 3.0) + float2(brushed * 2.5, 0);
+
+    float2 middle = float2(0.42 * size.x, 0.40 * side);
+    float2 half_ = float2(0.36, 0.42) * side;
+    float2 away = (p - float2(0.40 * size.x, 0.16 * side)) / (float2(0.55, 0.5) * side);
+    float fall = exp(-dot(away, away));
+    float glare = 0.6 * casement(rough - middle, half_, 14.0) * (0.25 + 0.75 * fall)
+                + 0.4 * casement(smooth_ - middle, half_, 80.0) * (0.3 + 0.7 * fall)
+                + 0.1 * fall;
+    glare *= (1.0 - 0.22 * pore) * (1.0 + 0.06 * brushed);
+
+    float3 wood = clamp(l + (here - l) * 1.12, 0.0, 1.0);
+    wood = pow(wood, 1.1);
+    float3 seen = wood + clamp(gain * glare, 0.0, 1.0) * float3(1.0, 0.95, 0.87) * (1.0 - wood);
+    // The light fades so slowly that it would show in steps.
+    seen += (shash(p * 3.0) - 0.5) / 255.0;
+    return seen;
+}
+
+struct WoodUniforms {
+    float2 size;
+    float scale;
+    float tile;
+    float side;
+    float gain;
+};
+
+fragment half4 varnishedWoodFragment(SurfaceVertex in [[stage_in]], constant WoodUniforms &u [[buffer(0)]],
+                                     texture2d<float> picture [[texture(0)]]) {
+    PhotographedWood wood = { picture, u.size, u.tile };
+    return half4(half3(varnish(in.position.xy / u.scale, wood, u.size, u.side, u.gain)), 1.0h);
+}
+
+/// 金属: blasted aluminium, anodised in the colour `base`. It has no figure: what makes it metal
+/// is that it gives the room back, spread so wide by the blasting that a window is no more than a
+/// broad bank of light, and the dark side of the room a broad shade. Its grain is as fine as the
+/// screen can show, and a grain here and there turns to the light and glints.
+fragment half4 blastedMetalFragment(SurfaceVertex in [[stage_in]], constant SurfaceUniforms &u [[buffer(0)]]) {
+    float2 p = in.position.xy / u.scale;
+    float side = u.p.x;
+    float2 at = p / u.size;
+    float2 middle = float2(0.36 * u.size.x, 0.34 * side);
+    float2 away = p - middle;
+    // Leaning as the window's light does on varnish, with nothing left of its shape.
+    away = float2(away.x + 0.42 * away.y, away.y) / (float2(0.40, 0.46) * side);
+    float bank = exp(-dot(away, away));
+    // A second, dimmer light from the far side of the room.
+    float2 beyond = (at - float2(0.80, 0.90)) / float2(0.80, 0.17);
+    float back = exp(-dot(beyond, beyond));
+    float shade = smoothstep(0.05, 0.80, 0.3 * at.x + 0.7 * at.y);
+    float lit = 0.98 + u.p.y * bank + 0.55 * u.p.y * back - 0.20 * shade;
+
+    float2 dot_ = floor(in.position.xy);
+    float grain = shash(dot_) + shash(dot_ + 71.0) - 1.0;
+    float glint = smoothstep(0.985, 1.0, shash(dot_ + 193.0));
+    float3 c = u.light.rgb * (lit + 0.055 * grain * (0.7 + 0.5 * bank) + glint * (0.03 + 0.10 * bank));
+    // The light is a little warm, the shade a little cold.
+    c *= mix(float3(0.985, 0.995, 1.012), float3(1.008, 1.0, 0.988), saturate(bank + 0.4 * back));
+    // What comes back from the very surface has not been through the dye: the light is paler.
+    c = mix(c, float3(dot(c, float3(0.2126, 0.7152, 0.0722))), 0.38 * saturate(bank + 0.5 * back));
+    // The brightest of it nears white and does not reach it.
+    c = select(c, 0.84 + 0.11 * (1.0 - exp(-(c - 0.84) / 0.11)), c > 0.84);
+    return half4(half3(saturate(c)), 1.0h);
+}
+
+struct JadeUniforms {
+    float2 size;
+    float scale;
+    /// How wide one tile of the stone's picture lies, and how wide the picture of the light.
+    float tile;
+    float side;
+    float gain;
+};
+
+/// 玉: jade, polished. `stone` is a photograph of it and `gloss` a render of what its polish gives
+/// back of a window (design/desk-jade). It is not opaque: light goes in, is scattered and comes
+/// out again, so its figure hangs at more than one depth, and where it is in the shade it does
+/// not turn grey but deeper in its own colour.
+fragment half4 polishedJadeFragment(SurfaceVertex in [[stage_in]], constant JadeUniforms &u [[buffer(0)]],
+                                    texture2d<float> stone [[texture(0)]], texture2d<float> gloss [[texture(1)]]) {
+    constexpr sampler tiled(s_address::repeat, t_address::repeat, filter::linear, mip_filter::linear);
+    constexpr sampler once(s_address::clamp_to_edge, t_address::clamp_to_edge, filter::linear);
+    float2 p = in.position.xy / u.scale;
+    float2 at = p / u.size;
+
+    // What lies near the surface, and through it, blurred and a little aside, what lies deeper.
+    float2 q = p / u.tile;
+    float3 c = stone.sample(tiled, q).rgb;
+    float3 under = stone.sample(tiled, q + float2(0.018, 0.026), bias(4.5)).rgb;
+    c = mix(c, under, 0.20);
+
+    // The room's light goes in from the upper left, and has less far to come out again there.
+    float far = smoothstep(0.0, 1.15, length((at - float2(0.10, 0.0)) / float2(1.15, 1.05)));
+    c = pow(c, float3(mix(0.90, 1.32, far))) * mix(1.02, 0.95, far);
+
+    // The polish. Round the window the stone itself is lit up from within, in its own colour.
+    float light = gloss.sample(once, p / u.side).r;
+    light = saturate((light - 0.24) / 0.76);
+    float glow = smoothstep(0.0, 0.55, light);
+    c = mix(c, sqrt(saturate(c)) * float3(1.02, 1.0, 0.95), 0.30 * glow);
+    c += u.gain * light * light * float3(1.0, 0.99, 0.955) * (1.0 - c);
+    c += (shash(in.position.xy) - 0.5) / 220.0;
+    return half4(half3(saturate(c)), 1.0h);
 }

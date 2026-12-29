@@ -35,7 +35,7 @@ struct SurfaceTile: View {
     let width: CGFloat
     @Environment(\.swatch) private var swatch
     /// How much of the surface the small picture is of, in points (`SWATCH` in make.py).
-    private static let corner = CGSize(width: 112, height: 48)
+    private static let corner = CGSize(width: 136, height: 102)
 
     var body: some View {
         if swatch, let small = UIImage(named: name + "-swatch") {
@@ -58,6 +58,7 @@ struct WoodSurface: View {
     @CurrentDesk private var current
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.swatch) private var swatch
     var material: DeskMaterial?
     /// How light the painted surface's picture is over all (`MATTE` in
     /// design/desk-surfaces/make.py prints it), and how wide one tile of it lies, in points.
@@ -69,30 +70,24 @@ struct WoodSurface: View {
     /// What a picture of the desk top is of.
     private struct Request: Equatable {
         var material: DeskMaterial
+        var swatch: Bool
         var size: CGSize
         var scale: CGFloat
         /// Nothing can be drawn from the background: asked again once the app is back.
         var background: Bool
 
         func matches(_ other: Request) -> Bool {
-            material == other.material && size == other.size && scale == other.scale
+            material == other.material && swatch == other.swatch && size == other.size && scale == other.scale
         }
     }
     @State private var drawn: (request: Request, picture: UIImage)?
-    /// A picture has been asked for before: the size or material is changing now.
-    @State private var asked = false
+    /// The size a picture was last asked for in: another one now is a size on its way to a third.
+    @State private var asked: CGSize?
 
     var body: some View {
         let m = material ?? current
         GeometryReader { geo in
-            if let name = m.picture, UIImage(named: name) != nil {
-                // A photograph of the wood, as large on every screen: its grain is as wide on a
-                // phone as on a tablet.
-                SurfaceTile(name: name, width: DeskMaterial.pictureTile)
-                    // The room's light: it falls from the upper left and dies away across the top.
-                    .overlay(LinearGradient(colors: [.white.opacity(0.07), .clear, .black.opacity(0.16)],
-                                            startPoint: .topLeading, endPoint: .bottomTrailing))
-            } else if m.kind == 5, UIImage(named: "Desk-linen") != nil {
+            if m.kind == 5, UIImage(named: "Desk-linen") != nil {
                 // Linen is a melange: pale yarns and dyed ones woven in at random. Its picture
                 // says which yarn is where; the dyed one is the cloth's colour, deepened, the
                 // pale one that colour bleached most of the way to white.
@@ -118,21 +113,39 @@ struct WoodSurface: View {
                     .overlay(LinearGradient(colors: [.white.opacity(0.05), .clear, .black.opacity(0.07)],
                                             startPoint: .topLeading, endPoint: .bottomTrailing))
             } else {
-                let request = Request(material: m, size: geo.size, scale: displayScale, background: scenePhase == .background)
+                let request = Request(material: m, swatch: swatch, size: geo.size, scale: displayScale, background: scenePhase == .background)
                 surface(request)
                     .task(id: request) { await draw(request) }
             }
         }
     }
 
-    /// The still picture once there is one of this size; until then the live shader, which looks
-    /// the same and costs the main thread nothing while a window is being resized.
+    /// The still picture once there is one of this size. Until then the last one of the same
+    /// material, stretched; or what the picture is made from, without its light.
     @ViewBuilder
     private func surface(_ r: Request) -> some View {
         let m = r.material
         if let picture = picture(for: r) {
             Image(uiImage: picture).resizable()
-        } else if #available(iOS 17, *), Compat.shaderEffects {
+        } else if let name = m.picture {
+            // As large on every screen: the grain of a wood is as wide on a phone as on a tablet.
+            let tile = SurfaceTile(name: name, width: m.tile)
+            if m.kind == 7 {
+                // The stone, and only a breath of the light.
+                tile.overlay(LinearGradient(colors: [.white.opacity(0.28), .clear, .black.opacity(0.06)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing))
+            } else {
+                // In the varnish's light, which falls from the upper left and dies away across the
+                // top, without the window.
+                tile.overlay {
+                    EllipticalGradient(colors: [Color(white: 0.7), Color(white: 0.52), Color(white: 0.34)],
+                                       center: UnitPoint(x: 0.15, y: 0), startRadiusFraction: 0, endRadiusFraction: 1.15)
+                        .blendMode(.softLight)
+                }
+                .compositingGroup()
+            }
+        } else if m.kind < 6, #available(iOS 17, *), Compat.shaderEffects {
+            // The live shader looks the same, and costs the main thread nothing.
             Rectangle()
                 .fill(m.dark.color)
                 .colorEffect(ShaderLibrary.deskSurface(.float2(r.size), .float(m.kind), .color(m.dark.color), .color(m.light.color),
@@ -144,22 +157,24 @@ struct WoodSurface: View {
 
     private func picture(for r: Request) -> UIImage? {
         if let drawn, drawn.request.matches(r) { return drawn.picture }
-        if let kept = SurfacePicture.keptDesk(r.material, size: r.size, scale: r.scale) { return kept }
+        if let kept = SurfacePicture.desk(r.material, swatch: r.swatch, kept: true, size: r.size, scale: r.scale) { return kept }
         // Without shader effects there is nothing to show meanwhile: drawn here and now.
-        return Compat.shaderEffects ? nil : SurfacePicture.desk(r.material, size: r.size, scale: r.scale)
+        if !Compat.shaderEffects { return SurfacePicture.desk(r.material, swatch: r.swatch, size: r.size, scale: r.scale) }
+        if r.material.kind >= 6 || r.material.picture != nil, let drawn, drawn.request.material == r.material { return drawn.picture }
+        return nil
     }
 
     /// Draws the picture off the main thread, once the size has stopped changing.
     private func draw(_ r: Request) async {
         guard !r.background, r.size.width > 0, r.size.height > 0 else { return }
         if let drawn, drawn.request.matches(r) { return }
-        if asked, SurfacePicture.keptDesk(r.material, size: r.size, scale: r.scale) == nil {
+        if let asked, asked != r.size, SurfacePicture.desk(r.material, swatch: r.swatch, kept: true, size: r.size, scale: r.scale) == nil {
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
         }
-        asked = true
+        asked = r.size
         let picture = await Task.detached(priority: .userInitiated) {
-            SurfacePicture.desk(r.material, size: r.size, scale: r.scale)
+            SurfacePicture.desk(r.material, swatch: r.swatch, size: r.size, scale: r.scale)
         }.value
         guard !Task.isCancelled, let picture else { return }
         drawn = (r, picture)
@@ -232,8 +247,10 @@ struct FeltMat: View {
 /// top, where its edge shows: the page keeps the width it had.
 struct OnDeskSheet: ViewModifier {
     @Environment(\.horizontalSizeClass) private var width
-    /// How far past the page's end the sheet runs: more than any screen is tall.
-    private static let run: CGFloat = 1600
+    /// How far past the page's end the sheet runs: enough for a short page to reach the foot of
+    /// the tallest screen, and a long one pulled up past its end. No more than that: the mat is
+    /// one layer, and one over some 2700 points tall (8192 pixels) is not drawn at all.
+    private static let run: CGFloat = 700
 
     func body(content: Content) -> some View {
         let paper = PaperKind.presets[0], narrow = width == .compact

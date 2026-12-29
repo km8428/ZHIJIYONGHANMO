@@ -65,7 +65,7 @@ INNER = 40
 TURNS = 720     # readings round the rim
 
 
-def build(outline=None, well_outline=None, half=None, chamfer=0):
+def build(outline=None, well_outline=None, half=None, chamfer=0, jade=False):
     # The lights and the sky the brushes are rendered under.
     with bpy.data.libraries.load(str(HERE / "brushes.blend")) as (src, dst):
         dst.scenes = ["dakai"]
@@ -85,6 +85,15 @@ def build(outline=None, well_outline=None, half=None, chamfer=0):
     shader.inputs["Base Color"].default_value = (0.5, 0.5, 0.5, 1)
     # Oiled, not lacquered: it takes the light softly along the rim, and does not mirror the lamps.
     shader.inputs["Roughness"].default_value = 0.65
+    ground = grey.copy()
+    if jade:
+        # Polished, and light goes into it: it comes out again round the edges, where the stone
+        # is thin, and fills what would be in the shade.
+        shader.inputs["Roughness"].default_value = 0.16
+        shader.inputs["Subsurface Weight"].default_value = 1
+        shader.inputs["Subsurface Radius"].default_value = (1, 1, 1)
+        shader.inputs["Subsurface Scale"].default_value = 7
+        shader.inputs["IOR"].default_value = 1.61
 
     tray = prism("Tray", outline or rounded(SIDE, RADIUS), 0, HEIGHT)
     well = prism("Well", well_outline or rounded(SIDE - 2 * RIM, RADIUS - RIM), FLOOR, HEIGHT + 10)
@@ -107,8 +116,8 @@ def build(outline=None, well_outline=None, half=None, chamfer=0):
     cut.solver = "EXACT"
     # The rim is rounded over, and the well meets its wall in a small cove.
     bevel = tray.modifiers.new("Round", "BEVEL")
-    bevel.width = 1.2 if chamfer else 2.2
-    bevel.segments = 6
+    bevel.width = 3.4 if jade else 1.2 if chamfer else 2.2
+    bevel.segments = 12 if jade else 6
     bevel.limit_method = "ANGLE"
     bevel.angle_limit = 0.5 if chamfer else 0.9
     well.hide_render = True
@@ -120,7 +129,7 @@ def build(outline=None, well_outline=None, half=None, chamfer=0):
     smooth.keep_sharp = True
 
     desk = prism("Desk", [(-900, -900), (900, -900), (900, 900), (-900, 900)], -1, 0)
-    desk.data.materials.append(grey)
+    desk.data.materials.append(ground)
     desk.is_shadow_catcher = True
 
     camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
@@ -171,7 +180,7 @@ def save(data, asset):
         '  "info": {\n    "author": "xcode",\n    "version": 1\n  }\n}\n' % (asset, SCALE))
 
 
-def shade(scene, desk, name):
+def shade(scene, desk, name, give=0.55):
     """The tray's light and shade as black and white with alpha, straight, and its outline."""
     scratch = Path(bpy.app.tempdir)
     # The tray by itself is its outline; with the desk, the shadow it throws on it as well.
@@ -187,8 +196,8 @@ def shade(scene, desk, name):
     h, w, _ = alone.shape
     flat = float(np.median(grey[h // 2 - 20 : h // 2 + 20, w // 2 - 20 : w // 2 + 20]))
     dark = np.clip(1 - grey / flat, 0, 1)
-    # The tray gives back less of the light than the grey it was rendered in.
-    light = 0.55 * np.clip((grey - flat) / (1 - flat), 0, 1)
+    # The tray gives back less of the light than the grey it was rendered in: `give` of it.
+    light = np.clip(give * (grey - flat) / (1 - flat), 0, 1)
     lit = light > dark
     on_tray = np.concatenate([np.repeat(lit.astype(np.float32), 3, axis=2), np.where(lit, light, dark)], axis=2)
     # Off the tray, what is left of the picture with the desk is the shadow on it.
@@ -207,13 +216,18 @@ def main():
     picture, inside = shade(scene, desk, "tray")
     save(picture, "Tray-shade")
 
+    rim("Tray-rim")
+    rim("Tray-rim-jade", jade=True)
+
+
+def rim(asset, jade=False):
     # The rim's light by itself, for a tray of any outline: a round tray is rendered, whose rim
     # faces every way, and read off along its radii. Across the picture is which way the rim
     # faces (0 to the right, a quarter down the screen, and so on round); down it is how far
     # from the rim's outer edge, from MARGIN outside it at the top to INNER inside it.
     half = ROUND + MARGIN
-    scene, tray, desk = build(circle(ROUND), circle(ROUND - RIM), half, chamfer=4.6)
-    picture, _ = shade(scene, desk, "round")
+    scene, tray, desk = build(circle(ROUND), circle(ROUND - RIM), half, chamfer=4.6, jade=jade)
+    picture, _ = shade(scene, desk, "round", 1.5 if jade else 0.55)
     # Premultiplied, so that it can be read between pixels.
     picture[..., :3] *= picture[..., 3:4]
     rows = (MARGIN + INNER) * SCALE
@@ -236,9 +250,16 @@ def main():
     on = (away < 0)[:, None]
     signed = np.where(read[..., 0] > 0.5, read[..., 3], -read[..., 3])
     signed = np.where(on, signed - signed[-1:, :], signed)
+    # One lamp's shadow ends hard across the side that faces down, which showed as a nick in every
+    # lower corner. Round the rim its light only ever turns slowly: it is evened out along it.
+    away_by = (np.arange(TURNS) + TURNS // 2) % TURNS - TURNS // 2
+    weight = np.exp(-0.5 * (away_by / (TURNS / 30)) ** 2)
+    signed = np.fft.irfft(np.fft.rfft(signed, axis=1) * np.fft.rfft(weight / weight.sum()), n=TURNS, axis=1)
     read = np.dstack([np.repeat((signed > 0).astype(np.float32)[..., None], 3, axis=2), np.abs(signed)[..., None]])
     # Rows are saved from the bottom up.
-    save(read[::-1], "Tray-rim")
-    print("rim", read.shape, float(read[-3:, :, 3].max()))
+    save(read[::-1], asset)
+    print(asset, read.shape, float(read[-3:, :, 3].max()))
 
-main()
+
+if __name__ == "__main__":
+    main()
