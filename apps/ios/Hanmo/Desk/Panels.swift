@@ -914,8 +914,9 @@ private struct ActiveGroupLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let childProposal = ProposedViewSize(width: bounds.width, height: nil)
         for subview in subviews {
-            let size = subview.sizeThatFits(childProposal)
-            subview.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(size))
+            // Of its own height, not told one: given a height, its stacks would share that out
+            // among the sections, and the swatches of the long ones be shrunk to fit.
+            subview.place(at: bounds.origin, anchor: .topLeading, proposal: childProposal)
         }
     }
 }

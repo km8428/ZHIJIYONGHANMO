@@ -43,8 +43,9 @@ enum SurfacePicture {
         DishPicture.prewarmSwatches(scale: scale)
     }
 
-    static func swatch(_ m: DeskMaterial, scale: CGFloat) -> UIImage? {
-        desk(m, swatch: true, size: swatchSize, scale: scale)
+    /// `kept`: only if it has been drawn already.
+    static func swatch(_ m: DeskMaterial, kept: Bool = false, scale: CGFloat) -> UIImage? {
+        desk(m, swatch: true, kept: kept, size: swatchSize, scale: scale)
     }
 
     /// A desk's or a tray's top in `m`, whichever way that is drawn; nil where it is not, but a

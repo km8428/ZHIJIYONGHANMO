@@ -162,10 +162,8 @@ struct WoodSurface: View {
                 }
                 .compositingGroup()
             }
-        } else if let picture = SurfacePicture.swatch(m, scale: displayScale) {
-            Image(uiImage: picture).resizable()
         } else {
-            Rectangle().fill(m.light.color)
+            DrawnSwatch(material: m)
         }
     }
 
@@ -227,6 +225,53 @@ struct WoodSurface: View {
         }.value
         guard !Task.isCancelled, let picture else { return }
         drawn = (r, picture)
+    }
+}
+
+/// A swatch of a material that has no photograph: its picture, kept or drawn off the main thread,
+/// and its plain colour until there is one.
+private struct DrawnSwatch: View {
+    let material: DeskMaterial
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct Request: Equatable {
+        var material: DeskMaterial
+        var scale: CGFloat
+        /// Nothing can be drawn from the background: asked again once the app is back.
+        var background: Bool
+    }
+    /// Held here too: the cache may be emptied while the swatch is on screen.
+    @State private var drawn: (material: DeskMaterial, scale: CGFloat, picture: UIImage)?
+
+    var body: some View {
+        let request = Request(material: material, scale: displayScale, background: scenePhase == .background)
+        Group {
+            if let picture = picture(for: request) {
+                Image(uiImage: picture).resizable()
+            } else {
+                Rectangle().fill(material.light.color)
+            }
+        }
+        .task(id: request) { await draw(request) }
+    }
+
+    private func picture(for r: Request) -> UIImage? {
+        if let drawn, drawn.material == r.material, drawn.scale == r.scale { return drawn.picture }
+        return SurfacePicture.swatch(r.material, kept: true, scale: r.scale)
+    }
+
+    private func draw(_ r: Request) async {
+        if let picture = picture(for: r) {
+            if drawn?.picture !== picture { drawn = (r.material, r.scale, picture) }
+            return
+        }
+        guard !r.background else { return }
+        let picture = await Task.detached(priority: .userInitiated) {
+            SurfacePicture.swatch(r.material, scale: r.scale)
+        }.value
+        guard !Task.isCancelled, let picture else { return }
+        drawn = (r.material, r.scale, picture)
     }
 }
 
