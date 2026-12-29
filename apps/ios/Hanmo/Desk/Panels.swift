@@ -826,6 +826,11 @@ struct DeskPanel: View {
     @AppStorage("deskMaterial") private var materialID = DeskMaterial.automaticID
     @AppStorage("feltColor") private var feltID = FeltColor.automaticID
     @AppStorage("trayMaterial") private var trayID = TrayMaterial.automaticID
+    @AppStorage(Dish.Place.ink.key) private var inkDish = Dish.standard.id
+    @AppStorage(Dish.Place.water.key) private var waterDish = Dish.standard.id
+    @AppStorage(Dish.Place.paste.key) private var pasteDish = Dish.standard.id
+    /// Which of the three dishes is being chosen.
+    @State private var place = Dish.Place.ink
     @Environment(\.colorScheme) private var scheme
     @Environment(\.systemScheme) private var system
     /// What 自动 comes to for the felt and the tray: they follow the system, not the desk.
@@ -901,8 +906,46 @@ struct DeskPanel: View {
                     }
                 }
             }
+            PanelSection(title: "盘") {
+                Picker("盘", selection: $place) {
+                    ForEach(Dish.Place.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                let chosen = dishBinding(place)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: 6), spacing: 10) {
+                    ForEach(Dish.presets) { dish in
+                        let selected = dish.id == chosen.wrappedValue
+                        Button {
+                            chosen.wrappedValue = dish.id
+                        } label: {
+                            VStack(spacing: 4) {
+                                DishPicture(dish: dish)
+                                    .shadow(color: .black.opacity(0.3), radius: 1.5, x: 1, y: 2)
+                                    .padding(3)
+                                    .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0), lineWidth: 2))
+                                Text(localized(dish.name)).font(.system(size: 10, weight: selected ? .semibold : .regular, design: .serif))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(verbatim: localized(dish.name)))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+            }
         }
         .padding(20)
         .frame(width: 380)
+    }
+
+    private func dishBinding(_ place: Dish.Place) -> Binding<String> {
+        switch place {
+        case .ink: $inkDish
+        case .water: $waterDish
+        case .paste: $pasteDish
+        }
     }
 }
