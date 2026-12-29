@@ -133,3 +133,14 @@ Web 版把同一套模型、笔触引擎和着色器移植到 TypeScript 与 GLS
 ## 致谢
 
 示例作品里汉字的笔画中线来自 [Make Me a Hanzi](https://github.com/skishore/makemeahanzi)（Arphic Public License），日文的来自 [KanjiVG](https://kanjivg.tagaini.net)（© Ulrich Apel，CC BY-SA 3.0），俳句那件示例作品同样以 CC BY-SA 3.0 提供。
+
+## 许可
+
+Copyright © 2026 Cats Juice。本项目公开源码，但不是开源软件，代码与自有素材按 [PolyForm Strict License 1.0.0](LICENSE) 提供：
+
+- 可以阅读源码，也可以出于个人学习、研究等非商业目的运行。
+- 不可以商用，不可以再分发（包括上架应用商店、部署成公开网站），也不可以修改或制作衍生作品。
+- 商业授权或其他用途，请先取得作者的书面许可。
+- 想贡献代码，可以为提交 PR 而 fork 和修改。提交 PR 即表示同意 [贡献条款](CONTRIBUTING.md)，其中包括允许作者将贡献用于商业销售。
+
+以上只是概要，以 [LICENSE](LICENSE) 原文为准。“翰墨”“Hanmo”的名称和图标不在授权范围内。第三方素材按各自的协议提供，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
