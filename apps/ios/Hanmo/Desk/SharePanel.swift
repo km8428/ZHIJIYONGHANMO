@@ -1,6 +1,7 @@
 import AVFoundation
 import Accelerate
 import ImageIO
+import LinkPresentation
 import Photos
 import SwiftUI
 import UIKit
@@ -43,14 +44,9 @@ struct SharePanel: View {
     @Environment(\.systemScheme) private var system
     @AppStorage("shareFormat") private var stored = ClipFormat.image
     @AppStorage("shareSeconds") private var seconds = 3.0
-    @AppStorage("shareGifSide") private var gifSide = 720
-    @AppStorage("shareGifFPS") private var gifFPS = 15
-    @AppStorage("shareVideoSide") private var videoSide = 1080
-    @AppStorage("shareVideoFPS") private var videoFPS = 30
-    @State private var detailed = false
+    private var quality = ClipQuality()
     /// How far along a clip is, while one is being made.
     @State private var progress: Double?
-    @State private var saved = false
     @State private var preview: UIImage?
     /// What the preview is a picture of, by itself, and the preview's size in the scene.
     @State private var bare: UIImage?
@@ -90,42 +86,10 @@ struct SharePanel: View {
     private var alive: Bool { (moving || snowing) && !hidePaper }
     private var format: ClipFormat { alive ? stored : .image }
 
-    /// 画质: three sizes of clip, each a longer side in pixels and so many frames a second.
-    private static let gifPresets = [(480, 12), (720, 15), (1080, 20)], videoPresets = [(720, 24), (1080, 30), (1440, 30)]
-    private static let gifSides = [360, 480, 720, 1080], gifRates = [8, 10, 12, 15, 20, 25]
-    private static let videoSides = [720, 1080, 1440, 2160], videoRates = [24, 30, 60]
-    /// A Live Photo's clip is what the camera's is.
-    private static let live = (side: 1080, fps: 30)
-    /// The most pixels a GIF is given, all its frames together: every one of them is kept until
-    /// the last is in, and a long, large one would take more memory than there is to have.
-    private static let gifBudget = 72_000_000.0
-
-    /// How many frames a clip has, and the longer side it comes out at: for a GIF, no more
-    /// than its frames together have the room for. `shape` is its shorter side to its longer.
-    private func measure(shape: Double) -> (count: Int, side: Int, fps: Int) {
-        let live = format == .live
-        let fps = live ? Self.live.fps : rate.wrappedValue
-        let count = max(2, Int((seconds * Double(fps)).rounded()))
-        var side = live ? Self.live.side : side.wrappedValue
-        if format == .gif { side = min(side, Int((Self.gifBudget / (Double(count) * max(0.05, shape))).squareRoot())) }
-        return (count, side, fps)
-    }
+    private func measure(shape: Double) -> (count: Int, side: Int, fps: Int) { quality.measure(format, seconds: seconds, shape: shape) }
     /// The shape of the picture as the preview has it.
     private var shape: Double {
         preview.map { Double(min($0.size.width, $0.size.height) / max($0.size.width, $0.size.height, 1)) } ?? 1
-    }
-
-    private var side: Binding<Int> { format == .gif ? $gifSide : $videoSide }
-    private var rate: Binding<Int> { format == .gif ? $gifFPS : $videoFPS }
-    /// Which of the three it is set to, -1 when to none of them.
-    private var preset: Binding<Int> {
-        let presets = format == .gif ? Self.gifPresets : Self.videoPresets
-        return Binding(get: { presets.firstIndex { $0.0 == side.wrappedValue && $0.1 == rate.wrappedValue } ?? -1 },
-                       set: { i in
-                           guard presets.indices.contains(i) else { return }
-                           side.wrappedValue = presets[i].0
-                           rate.wrappedValue = presets[i].1
-                       })
     }
 
     /// The shape chosen for the picture, where felt or desk round the sheet can fill it.
@@ -164,8 +128,8 @@ struct SharePanel: View {
 
     var body: some View {
         SharePage(preview: preview, clear: hidePaper, working: working, progress: progress,
-                  cancel: job.map { job in { job.cancel() } }, note: saved ? "已存到相册。" : nil, failed: failed,
-                  action: format == .live ? "存到相册" : "分享", change: change, motion: motion, ratio: felt || onDesk ? shaped : nil, anchor: anchor, share: share) {
+                  cancel: job.map { job in { job.cancel() } }, failed: failed,
+                  change: change, motion: motion, ratio: felt || onDesk ? shaped : nil, anchor: anchor, share: share) {
             ShareCard {
                 SquareRow {
                     ShareSwitch("网格线", icon: .guideCell, on: shows($hideGuides, there: hasGuides))
@@ -218,7 +182,6 @@ struct SharePanel: View {
         .animation(.easeOut(duration: 0.2), value: felt || onDesk)
         .animation(.easeOut(duration: 0.2), value: tray == nil)
         .animation(.easeOut(duration: 0.2), value: format)
-        .animation(.easeOut(duration: 0.2), value: detailed)
     }
 
     /// Something moves: a picture of it, or a clip, and of what size.
@@ -234,56 +197,19 @@ struct SharePanel: View {
                             low: .minus, high: .plus, step: 0.5)
             }
             if format == .gif || format == .video {
-                HStack {
-                    Text("画质").font(.system(size: 13))
-                    Spacer()
-                    // What it comes out at: a long GIF may be smaller than was asked for.
-                    Text(verbatim: "\(measure(shape: shape).side)p · \(rate.wrappedValue)fps")
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Picker("画质", selection: preset) {
-                    Text("小").tag(0)
-                    Text("标准").tag(1)
-                    Text("高清").tag(2)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                DisclosureGroup("详细设置", isExpanded: $detailed) {
-                    VStack(spacing: 0) {
-                        choice("分辨率", side, format == .gif ? Self.gifSides : Self.videoSides) { "\($0)p" }
-                        choice("帧率", rate, format == .gif ? Self.gifRates : Self.videoRates) { "\($0) fps" }
-                    }
-                    .padding(.top, 4)
-                }
-                .font(.system(size: 13))
-                .tint(.primary)
+                ClipQualityRows(format: format, side: measure(shape: shape).side)
             }
         }
     }
-
-    private func choice(_ title: LocalizedStringKey, _ value: Binding<Int>, _ among: [Int], _ name: @escaping (Int) -> String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Picker(title, selection: value) {
-                ForEach(among, id: \.self) { Text(verbatim: name($0)).tag($0) }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-        }
-    }
-
-    private enum Made { case file(URL), saved, failed }
 
     /// A few seconds of it, in `format`: drawn frame by frame and written out as it goes, into
     /// `folder`, which is this clip's alone.
-    private func clip(in folder: URL) async -> Made {
+    private func clip(in folder: URL) async -> ClipMade {
         let format = format, seconds = seconds
         let ratio = proportion
         // What does not move, drawn once: the snow and the light go over it frame by frame.
         guard let sheet = canvas.picture(guides: guides, paper: true, copybook: copybook, effects: effects,
-                                         maxSide: format == .live ? Self.live.side : side.wrappedValue) else { return .failed }
+                                         maxSide: quality.side(format)) else { return .failed }
         let still = scene(sheet, light: false)
         let pixels = CGSize(width: still.size.width * still.scale, height: still.size.height * still.scale)
         guard pixels.width > 0, pixels.height > 0 else { return .failed }
@@ -332,7 +258,7 @@ struct SharePanel: View {
             }
             guard await writer.finish(frames: count), !Task.isCancelled else { return .failed }
             progress = nil
-            return await LivePhoto.save(still: picture, clip: writer.url) ? .saved : .failed
+            return await LivePhoto.whole(still: picture, clip: writer.url).map { .live($0) } ?? .failed
         case .image:
             return .failed
         }
@@ -348,7 +274,7 @@ struct SharePanel: View {
     private var motion: ClipMotion? {
         guard let placed else { return nil }
         return ClipMotion(light: shadow, snow: lively && snowing ? snowSize : nil, seconds: seconds,
-                          fps: format == .live ? Self.live.fps : rate.wrappedValue,
+                          fps: quality.fps(format),
                           sheet: placed.size, canvas: placed.canvas, alone: !felt && !onDesk, frozen: !lively)
     }
 
@@ -372,11 +298,7 @@ struct SharePanel: View {
     }
 
     private func end(_ layout: ExportScene.Layout) -> ShapeChange.Side? {
-        guard let ground = ExportScene.ground(layout, felt: felt, desk: onDesk ? desk : nil, scheme: system ?? shown) else { return nil }
-        let tray = layout.tray.flatMap { side, size in
-            things.flatMap { ExportScene.tray(side, size, $0, scheme: system ?? shown) }.map { ShapeChange.Tray(picture: $0, side: side, size: size, margin: layout.margin) }
-        }
-        return .init(ground: ground, canvas: layout.canvas, middle: layout.middle, tray: tray)
+        ExportScene.side(layout, desk: onDesk ? desk : nil, things: things, scheme: system ?? shown)
     }
 
     /// The same picture in another shape, or with the tray elsewhere: it goes over to it from the one it has.
@@ -400,7 +322,6 @@ struct SharePanel: View {
 
     private func share() {
         failed = false
-        saved = false
         working = true
         if format != .image {
             job = Task {
@@ -416,15 +337,16 @@ struct SharePanel: View {
                 case .file(let url) where !stopped:
                     anchor.present(url)
                     return
-                case .saved where !stopped:
-                    saved = true
+                case .live(let photo) where !stopped:
+                    anchor.present([photo])
+                    return
                 case .failed where !stopped:
                     failed = true
                     ReviewPrompt.trouble()
                 default:
                     break
                 }
-                // Nothing is left that reads from it: the library has its own copy.
+                // Nothing is left that reads from it.
                 try? FileManager.default.removeItem(at: folder)
             }
             return
@@ -455,6 +377,102 @@ struct SharePanel: View {
                 failed = true
                 ReviewPrompt.trouble()
             }
+        }
+    }
+}
+
+/// 画质: how large a clip is and how many frames it has, each kind of clip its own.
+struct ClipQuality: DynamicProperty {
+    @AppStorage("shareGifSide") fileprivate var gifSide = 720
+    @AppStorage("shareGifFPS") fileprivate var gifFPS = 15
+    @AppStorage("shareVideoSide") fileprivate var videoSide = 1080
+    @AppStorage("shareVideoFPS") fileprivate var videoFPS = 30
+
+    /// Three sizes of clip, each a longer side in pixels and so many frames a second.
+    fileprivate static let gifPresets = [(480, 12), (720, 15), (1080, 20)], videoPresets = [(720, 24), (1080, 30), (1440, 30)]
+    fileprivate static let gifSides = [360, 480, 720, 1080], gifRates = [8, 10, 12, 15, 20, 25]
+    fileprivate static let videoSides = [720, 1080, 1440, 2160], videoRates = [24, 30, 60]
+    /// A Live Photo's clip is what the camera's is.
+    private static let live = (side: 1080, fps: 30)
+    /// The most pixels a GIF is given, all its frames together: every one of them is kept until
+    /// the last is in, and a long, large one would take more memory than there is to have.
+    private static let gifBudget = 72_000_000.0
+
+    /// The longer side it is set to, in pixels, and the frames a second.
+    func side(_ format: ClipFormat) -> Int { format == .live ? Self.live.side : format == .gif ? gifSide : videoSide }
+    func fps(_ format: ClipFormat) -> Int { format == .live ? Self.live.fps : format == .gif ? gifFPS : videoFPS }
+
+    /// How many frames a clip has, and the longer side it comes out at: for a GIF, no more
+    /// than its frames together have the room for. `shape` is its shorter side to its longer.
+    func measure(_ format: ClipFormat, seconds: Double, shape: Double) -> (count: Int, side: Int, fps: Int) {
+        let fps = fps(format), count = max(2, Int((seconds * Double(fps)).rounded()))
+        var side = side(format)
+        if format == .gif { side = min(side, Int((Self.gifBudget / (Double(count) * max(0.05, shape))).squareRoot())) }
+        return (count, side, fps)
+    }
+}
+
+/// 画质 of a GIF or a video: one of three, or each thing by itself.
+struct ClipQualityRows: View {
+    let format: ClipFormat
+    /// What it comes out at: a long GIF may be smaller than was asked for.
+    let side: Int
+    private var quality = ClipQuality()
+    @State private var detailed = false
+
+    init(format: ClipFormat, side: Int) {
+        self.format = format
+        self.side = side
+    }
+
+    private var sides: Binding<Int> { format == .gif ? quality.$gifSide : quality.$videoSide }
+    private var rates: Binding<Int> { format == .gif ? quality.$gifFPS : quality.$videoFPS }
+    /// Which of the three it is set to, -1 when to none of them.
+    private var preset: Binding<Int> {
+        let presets = format == .gif ? ClipQuality.gifPresets : ClipQuality.videoPresets
+        return Binding(get: { presets.firstIndex { $0.0 == sides.wrappedValue && $0.1 == rates.wrappedValue } ?? -1 },
+                       set: { i in
+                           guard presets.indices.contains(i) else { return }
+                           sides.wrappedValue = presets[i].0
+                           rates.wrappedValue = presets[i].1
+                       })
+    }
+
+    var body: some View {
+        HStack {
+            Text("画质").font(.system(size: 13))
+            Spacer()
+            Text(verbatim: "\(side)p · \(rates.wrappedValue)fps")
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        Picker("画质", selection: preset) {
+            Text("小").tag(0)
+            Text("标准").tag(1)
+            Text("高清").tag(2)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        DisclosureGroup("详细设置", isExpanded: $detailed.animation(.easeOut(duration: 0.2))) {
+            VStack(spacing: 0) {
+                choice("分辨率", sides, format == .gif ? ClipQuality.gifSides : ClipQuality.videoSides) { "\($0)p" }
+                choice("帧率", rates, format == .gif ? ClipQuality.gifRates : ClipQuality.videoRates) { "\($0) fps" }
+            }
+            .padding(.top, 4)
+        }
+        .font(.system(size: 13))
+        .tint(.primary)
+    }
+
+    private func choice(_ title: LocalizedStringKey, _ value: Binding<Int>, _ among: [Int], _ name: @escaping (Int) -> String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Picker(title, selection: value) {
+                ForEach(among, id: \.self) { Text(verbatim: name($0)).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
         }
     }
 }
@@ -561,6 +579,11 @@ struct ExportScene: View {
             }
             return at
         }
+        /// Where the sheet lies in the picture: its corner and its size, 0…1.
+        var place: SIMD4<Float> {
+            SIMD4(Float((middle.x - size.width / 2) / canvas.width), Float((middle.y - size.height / 2) / canvas.height),
+                  Float(size.width / canvas.width), Float(size.height / canvas.height))
+        }
     }
 
     static func margin(desk: Bool) -> CGFloat { desk ? deskPad : feltPad }
@@ -622,6 +645,60 @@ struct ExportScene: View {
         let renderer = ImageRenderer(content: ExportSheet(picture: picture, size: size, edge: edge, laid: true).padding(ExportSheet.apron))
         renderer.scale = 1.5
         return renderer.uiImage
+    }
+
+    /// All that lies round the sheet, the tray too, unlit and without it, `scale` pixels to a point.
+    @MainActor
+    static func empty(_ layout: Layout, desk: DeskMaterial?, things: TrayThings?, scale: CGFloat, scheme: ColorScheme) -> UIImage? {
+        guard layout.felt || desk != nil else { return nil }
+        if let desk { ready(desk, layout.canvas, scale) }
+        if let tray = layout.tray { readyTray(tray.size, scale, scheme) }
+        let renderer = ImageRenderer(content: ExportScene(sheet: nil, layout: layout, desk: desk, things: things).environment(\.colorScheme, scheme))
+        renderer.scale = scale
+        renderer.isOpaque = true
+        return renderer.uiImage
+    }
+
+    /// The sheet's edge and its shadow, round a white sheet and a black one: what any other comes
+    /// out as lies between the two.
+    struct EdgePair {
+        let white: UIImage, black: UIImage
+        let size: CGSize
+
+        func textures(_ device: MTLDevice) -> ReplayScene.Edge? {
+            guard let white = ReplayScene.texture(white, device: device), let black = ReplayScene.texture(black, device: device) else { return nil }
+            return .init(white: white, black: black, apron: SIMD2(Float(ExportSheet.apron / size.width), Float(ExportSheet.apron / size.height)))
+        }
+    }
+
+    /// `blank` is the bare sheet, for the shape it has.
+    @MainActor
+    static func edges(_ blank: UIImage, _ size: CGSize, edge: ExportSheet.Edge, scale: CGFloat) -> EdgePair? {
+        func drawn(_ colour: UIColor) -> UIImage? {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let all = CGRect(x: 0, y: 0, width: blank.size.width * blank.scale, height: blank.size.height * blank.scale)
+            let sheet = UIGraphicsImageRenderer(size: all.size, format: format).image { context in
+                blank.draw(in: all)
+                colour.setFill()
+                context.fill(all, blendMode: .sourceIn)
+            }
+            let renderer = ImageRenderer(content: ExportSheet(picture: sheet, size: size, edge: edge, laid: true).padding(ExportSheet.apron))
+            renderer.scale = scale
+            return renderer.uiImage
+        }
+        guard let white = drawn(.white), let black = drawn(.black) else { return nil }
+        return EdgePair(white: white, black: black, size: size)
+    }
+
+    /// One end of a change of shape: what is round the sheet, and the tray, each by itself.
+    @MainActor
+    static func side(_ layout: Layout, desk: DeskMaterial?, things: TrayThings?, scheme: ColorScheme) -> ShapeChange.Side? {
+        guard let ground = ground(layout, felt: layout.felt, desk: desk, scheme: scheme) else { return nil }
+        let tray = layout.tray.flatMap { side, size in
+            things.flatMap { ExportScene.tray(side, size, $0, scheme: scheme) }.map { ShapeChange.Tray(picture: $0, side: side, size: size, margin: layout.margin) }
+        }
+        return .init(ground: ground, canvas: layout.canvas, middle: layout.middle, tray: tray)
     }
 
     /// How far the shade round a tray reaches.
@@ -864,7 +941,8 @@ final class MovieWriter {
     private let width: Int, height: Int
     let url: URL
 
-    init?(url: URL, width: Int, height: Int, fps: Int, live: String? = nil) {
+    /// `still` is which frame a Live Photo's still is.
+    init?(url: URL, width: Int, height: Int, fps: Int, live: String? = nil, still at: Int = 0) {
         // Even sizes, which the encoder wants.
         self.width = max(2, width / 2 * 2)
         self.height = max(2, height / 2 * 2)
@@ -880,6 +958,7 @@ final class MovieWriter {
         adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: self.width, kCVPixelBufferHeightKey as String: self.height,
+            kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
         ])
         guard writer.canAdd(input) else { return nil }
         writer.add(input)
@@ -906,13 +985,13 @@ final class MovieWriter {
         guard writer.startWriting() else { return nil }
         writer.startSession(atSourceTime: .zero)
         if let still {
-            // The still is the clip's first frame.
             let item = AVMutableMetadataItem()
             item.keySpace = .quickTimeMetadata
             item.key = "com.apple.quicktime.still-image-time" as NSString
             item.value = 0 as NSNumber
             item.dataType = "com.apple.metadata.datatype.int8"
-            still.append(AVTimedMetadataGroup(items: [item], timeRange: CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 600))))
+            still.append(AVTimedMetadataGroup(items: [item], timeRange: CMTimeRange(start: CMTime(value: CMTimeValue(at), timescale: CMTimeScale(fps)),
+                                                                                      duration: CMTime(value: 1, timescale: 600))))
         }
     }
 
@@ -921,22 +1000,60 @@ final class MovieWriter {
         if writer.status == .writing { writer.cancelWriting() }
     }
 
-    func add(_ frame: CGImage, at index: Int) async -> Bool {
+    /// Room for another frame, once the writer has it.
+    private func room() async -> CVPixelBuffer? {
         var waited = 0
         while !input.isReadyForMoreMediaData {
-            guard waited < 2000, writer.status == .writing, !Task.isCancelled else { return false }
+            guard waited < 2000, writer.status == .writing, !Task.isCancelled else { return nil }
             try? await Task.sleep(for: .milliseconds(5))
             waited += 1
         }
-        guard let pool = adaptor.pixelBufferPool else { return false }
+        guard let pool = adaptor.pixelBufferPool else { return nil }
         var made: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
-        guard let buffer = made else { return false }
+        return made
+    }
+
+    /// A frame for the GPU to draw straight into.
+    struct Frame {
+        fileprivate let buffer: CVPixelBuffer
+        fileprivate let held: CVMetalTexture
+        let texture: MTLTexture
+
+        /// What is drawn in it.
+        var image: CGImage? {
+            CVPixelBufferLockBaseAddress(buffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            return MovieWriter.context(buffer)?.makeImage()
+        }
+    }
+    private var textures: CVMetalTextureCache?
+
+    func frame(_ device: MTLDevice) async -> Frame? {
+        if textures == nil { CVMetalTextureCacheCreate(nil, nil, device, [kCVMetalTextureUsage as String: MTLTextureUsage([.renderTarget, .shaderRead]).rawValue] as CFDictionary, &textures) }
+        guard let textures, let buffer = await room() else { return nil }
+        var made: CVMetalTexture?
+        CVMetalTextureCacheCreateTextureFromImage(nil, textures, buffer, [kCVMetalTextureUsage as String: MTLTextureUsage([.renderTarget, .shaderRead]).rawValue] as CFDictionary,
+                                                  .bgra8Unorm, width, height, 0, &made)
+        guard let made, let texture = CVMetalTextureGetTexture(made) else { return nil }
+        return Frame(buffer: buffer, held: made, texture: texture)
+    }
+
+    func add(_ frame: Frame, at index: Int) -> Bool {
+        adaptor.append(frame.buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: CMTimeScale(fps)))
+    }
+
+    private static func context(_ buffer: CVPixelBuffer) -> CGContext? {
+        CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer), bitsPerComponent: 8,
+                  bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
+    }
+
+    func add(_ frame: CGImage, at index: Int) async -> Bool {
+        guard let buffer = await room() else { return false }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue) else { return false }
+        guard let context = Self.context(buffer) else { return false }
         context.draw(frame, in: CGRect(x: 0, y: 0, width: width, height: height))
         return adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: CMTimeScale(fps)))
     }
@@ -950,8 +1067,11 @@ final class MovieWriter {
     }
 }
 
-/// A Live Photo is a still and a clip that carry one name: the two are put in the photo library
-/// together, which is the only place that keeps them as one.
+/// What a clip came to be: a file to hand on, or a Live Photo, which is two that go as one.
+enum ClipMade { case file(URL), live(LivePhoto.Item), failed }
+
+/// A Live Photo is a still and a clip that carry one name: put together from their two files, it
+/// can be shared, sent and saved as one.
 enum LivePhoto {
     static func still(_ frame: CGImage, name: String, to url: URL) -> Bool {
         guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return false }
@@ -961,16 +1081,38 @@ enum LivePhoto {
         return CGImageDestinationFinalize(destination)
     }
 
-    static func save(still: URL, clip: URL) async -> Bool {
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else { return false }
-        return await withCheckedContinuation { done in
-            PHPhotoLibrary.shared().performChanges {
-                let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, fileURL: still, options: nil)
-                request.addResource(with: .pairedVideo, fileURL: clip, options: nil)
-            } completionHandler: { saved, _ in done.resume(returning: saved) }
+    /// It, for the share sheet, which does not know by itself what to show of one at its top.
+    final class Item: NSObject, UIActivityItemSource {
+        private let photo: PHLivePhoto, still: URL
+
+        init(_ photo: PHLivePhoto, still: URL) {
+            self.photo = photo
+            self.still = still
         }
+
+        func activityViewControllerPlaceholderItem(_ sheet: UIActivityViewController) -> Any { photo }
+        func activityViewController(_ sheet: UIActivityViewController, itemForActivityType type: UIActivity.ActivityType?) -> Any? { photo }
+        func activityViewControllerLinkMetadata(_ sheet: UIActivityViewController) -> LPLinkMetadata? {
+            let about = LPLinkMetadata()
+            about.title = still.deletingPathExtension().lastPathComponent
+            about.imageProvider = NSItemProvider(contentsOf: still)
+            about.iconProvider = NSItemProvider(contentsOf: still)
+            return about
+        }
+    }
+
+    /// The two as one. The files are to stay where they are for as long as it is used.
+    static func whole(still: URL, clip: URL) async -> Item? {
+        let photo: PHLivePhoto? = await withCheckedContinuation { done in
+            var told = false
+            PHLivePhoto.request(withResourceFileURLs: [still, clip], placeholderImage: nil, targetSize: .zero, contentMode: .aspectFit) { photo, info in
+                // It comes in a rough form first, and then as it is.
+                guard !told, info[PHLivePhotoInfoIsDegradedKey] as? Bool != true else { return }
+                told = true
+                done.resume(returning: info[PHLivePhotoInfoErrorKey] == nil ? photo : nil)
+            }
+        }
+        return photo.map { Item($0, still: still) }
     }
 }
 
@@ -1012,8 +1154,8 @@ struct ShareAnchor: UIViewRepresentable {
         /// Brings up the system share sheet for `url`, once whatever is on top has gone away.
         func present(_ url: URL, attempt: Int = 0) { present([url], attempt: attempt) }
 
-        /// The share sheet for several files at once.
-        func present(_ urls: [URL], attempt: Int = 0) {
+        /// The share sheet for several files at once, or for a Live Photo.
+        func present(_ items: [Any], attempt: Int = 0) {
             if attempt == 0 { source = nil }
             let view = shownView
             guard let window = view?.window ?? Self.keyWindow else { return }
@@ -1032,12 +1174,12 @@ struct ShareAnchor: UIViewRepresentable {
                     source = (popover.sourceItem, popover.sourceView, popover.sourceRect)
                 }
                 if attempt < 30 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { self.present(urls, attempt: attempt + 1) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { self.present(items, attempt: attempt + 1) }
                     return
                 }
             }
 
-            let sheet = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+            let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
             // Saved, sent or copied, not just closed: one of the good moments a rating is asked after.
             sheet.completionWithItemsHandler = { _, completed, _, _ in
                 if completed { Task { @MainActor in ReviewPrompt.shared() } }
@@ -1059,6 +1201,8 @@ struct ShareAnchor: UIViewRepresentable {
                     popover.sourceRect = CGRect(x: window.bounds.maxX - 60, y: window.safeAreaInsets.top, width: 1, height: 1)
                 }
             }
+            // It is made, and here to be taken: felt as well as seen.
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             top.present(sheet, animated: true)
         }
 

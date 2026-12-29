@@ -315,8 +315,9 @@ final class PaperRenderer {
     private var undoStack: [UndoEntry] = []
     private var redoStack: [UndoEntry] = []
     private var undoBytes = 0
-    private let maxUndoSteps = 200
-    private let undoBudget = 480 << 20
+    /// How much of the history is kept: so many steps, and so many bytes of what they put back.
+    var maxUndoSteps = 200
+    var undoBudget = 480 << 20
     /// The sheet as it was when the step in progress began.
     private var base: (wet: MTLTexture, dry: MTLTexture)?
     // Tiles that may differ from the previous stroke-start snapshot.
@@ -840,6 +841,14 @@ final class PaperRenderer {
         guard let copy = makeTexture(.rgba16Float, w, h, storage: .private) else { return nil }
         copyBox(blit, from: tex, at: (box.x0, box.y0), size: (w, h), to: copy, at: (0, 0))
         return copy
+    }
+
+    /// Throws the whole history away. The sheet stays as it is.
+    func forgetHistory() {
+        closeStep()
+        undoStack.removeAll()
+        redoStack.removeAll()
+        undoBytes = 0
     }
 
     private func clearRedo() {

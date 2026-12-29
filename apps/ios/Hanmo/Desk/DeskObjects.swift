@@ -547,8 +547,8 @@ struct DeskLight: View {
 
     /// What the light multiplies the desk by where it falls, and what the shade takes from the
     /// sky: the one as warm as the sun is, half way from white, the other its opposite.
-    private var tints: (lit: Color, shade: Color) {
-        let c = Self.colour(kelvin: warmth), white = Self.colour(kelvin: 6600)
+    static func tints(kelvin: Double) -> (lit: SIMD3<Double>, shade: SIMD3<Double>) {
+        let c = colour(kelvin: kelvin), white = colour(kelvin: 6600)
         func part(_ v: Double, _ w: Double) -> Double { min(1, 1 + 0.5 * (v / w - 1)) }
         let lit = (part(c.r, white.r), part(c.g, white.g), part(c.b, white.b))
         let top = max(lit.0, lit.1, lit.2)
@@ -556,12 +556,31 @@ struct DeskLight: View {
         // The shade is lit by the sky, bluer the warmer the sun.
         let sky = (1 / sun.0, 1 / sun.1, 1 / sun.2), most = max(sky.0, sky.1, sky.2)
         func half(_ v: Double) -> Double { 1 + 0.5 * (v / most - 1) }
-        return (Color(red: sun.0, green: sun.1, blue: sun.2), Color(red: half(sky.0), green: half(sky.1), blue: half(sky.2)))
+        return (SIMD3(sun.0, sun.1, sun.2), SIMD3(half(sky.0), half(sky.1), half(sky.2)))
+    }
+
+    /// The light as it is set now, for what draws it without this view.
+    struct Setting {
+        let kind: String
+        let warmth, angle, speed, wind, size, slant, power: Double
+
+        init() {
+            func value(_ key: String, _ standard: Double) -> Double { UserDefaults.standard.object(forKey: key) as? Double ?? standard }
+            kind = UserDefaults.standard.string(forKey: "deskLight") ?? ""
+            warmth = value(Keys.warmth, DeskLight.daylight)
+            angle = value(Keys.angle, 0)
+            speed = value(Keys.speed, 0.3)
+            wind = value(Keys.wind, 0.35)
+            size = value(Keys.size, 1)
+            slant = value(Keys.slant, 0)
+            power = value(Keys.power, 0.5)
+        }
     }
 
     @available(iOS 17, *)
     private func lit(_ picture: UIImage, window: Bool, drift: Double, flutter: Double, wind: Double, loop: Double = 0) -> some View {
-        let tints = tints
+        let tints = Self.tints(kelvin: warmth)
+        func colour(_ c: SIMD3<Double>) -> Color { Color(red: c.x, green: c.y, blue: c.z) }
         return GeometryReader { geo in
             // Twice over: the shade laid on the desk, then the sun's own light lifted off it.
             ForEach([false, true], id: \.self) { lift in
@@ -572,7 +591,7 @@ struct DeskLight: View {
                         .float4(angle * .pi / 180, drift, flutter, wind),
                         .float4(size, window ? slant : 0, window ? 1 : 0, lift ? -1 - power : power),
                         .float(loop),
-                        .color(tints.lit), .color(tints.shade), .image(Image(uiImage: picture))))
+                        .color(colour(tints.lit)), .color(colour(tints.shade)), .image(Image(uiImage: picture))))
                     .blendMode(lift ? .colorDodge : .multiply)
             }
         }

@@ -12,15 +12,15 @@ struct SharePage<Controls: View>: View {
     var progress: Double?
     /// Gives up what is being made, where it can be.
     var cancel: (() -> Void)?
-    /// What came of it last.
-    var note: LocalizedStringKey?
     var failed = false
-    /// What the button does, said aloud.
-    var action: LocalizedStringKey = "分享"
     /// The picture on its way from one shape to another.
     var change: ShapeChange?
     /// What goes on in the picture, where it is to be shared as a clip.
     var motion: ClipMotion?
+    /// The sheet as it is written again, over a picture without it.
+    var live: LiveSheet?
+    /// The bar under the picture that plays it.
+    var transport: ReplayBar?
     /// The picture's shape, turned through under it, where it can be given one.
     var ratio: Binding<ShareRatio>?
     let anchor: ShareAnchor.Box
@@ -52,7 +52,7 @@ struct SharePage<Controls: View>: View {
                     BarGroup(placement: .topBarTrailing, tint: .primary, single: true) {
                         // An icon whatever goes on: the Duo's column takes nothing else, and puts
                         // a button that turns into a spinner at the foot of the page.
-                        Button(action: share) { Label(action, icon: .share) }
+                        Button(action: share) { Label("分享", icon: .share) }
                             .disabled(working || preview == nil)
                     }
                 }
@@ -98,7 +98,7 @@ struct SharePage<Controls: View>: View {
     private var picture: some View {
         ZStack {
             if let preview {
-                PictureScene(preview: preview, clear: clear, change: change, motion: motion, paused: working)
+                PictureScene(preview: preview, clear: clear, change: change, motion: motion, live: live, paused: working)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("预览")
                     .accessibilityAddTraits(.isImage)
@@ -107,7 +107,10 @@ struct SharePage<Controls: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) { status.padding(.bottom, 12) }
         // Clear of the picture; held down, its menu comes up over it.
-        .padding(.bottom, ratio == nil ? 0 : DialSize.thickness + 16)
+        .padding(.bottom, (ratio == nil ? 0 : DialSize.thickness + 16) + (transport == nil ? 0 : ReplayBar.height + 10))
+        .overlay(alignment: .bottom) {
+            if let transport { transport.padding(.bottom, ratio == nil ? 0 : DialSize.thickness + 12) }
+        }
         .overlay {
             if let ratio { GroupDial(group: ratio, label: "比例", fitted: true).transition(.opacity) }
         }
@@ -134,8 +137,6 @@ struct SharePage<Controls: View>: View {
             .modifier(StatusCapsule())
         } else if failed {
             Text("图片生成失败，请再试一次。").foregroundStyle(.red).modifier(StatusCapsule())
-        } else if let note {
-            Text(note).modifier(StatusCapsule())
         }
     }
 
@@ -165,6 +166,8 @@ struct ClipMotion: Equatable {
     var alone: Bool
     /// It stands still, as in a picture.
     var frozen = false
+    /// It goes on as on the desk, and does not come round at the end of a clip.
+    var endless = false
 }
 
 /// The picture's corners, and the shadow under it.
@@ -200,7 +203,11 @@ private struct LightPane: View {
 
     var body: some View {
         if let motion, motion.light {
-            ClipClock(motion: motion, began: began, paused: paused) { DeskLight(at: ($0, motion.seconds)) }
+            if motion.endless {
+                DeskLight(paused: paused)
+            } else {
+                ClipClock(motion: motion, began: began, paused: paused) { DeskLight(at: ($0, motion.seconds)) }
+            }
         }
     }
 }
@@ -220,6 +227,14 @@ private struct SnowPane: View {
             }
         }
     }
+}
+
+/// The sheet of a playback, for the picture to be laid out about.
+struct LiveSheet {
+    let player: ReplayPlayer
+    let layout: ExportScene.Layout
+    /// How far past the sheet its edge and shadow go, in the scene's points.
+    let apron: CGFloat
 }
 
 /// The picture as it goes from one shape to another: what is round the sheet grows or draws in,
@@ -290,6 +305,7 @@ private struct PictureScene: View {
     let clear: Bool
     let change: ShapeChange?
     let motion: ClipMotion?
+    let live: LiveSheet?
     let paused: Bool
 
     /// As large as fits, in the middle.
@@ -305,7 +321,7 @@ private struct PictureScene: View {
                 let part = change?.part(at: time.date) ?? 1
                 let rect = Self.fitted(change?.size(part: part) ?? preview.size, in: room.size)
                 let end = change.map { Self.fitted($0.to.canvas, in: room.size).size } ?? rect.size
-                PictureBoard(preview: preview, clear: clear, change: change, part: part, rect: rect, end: end, motion: motion, paused: paused)
+                PictureBoard(preview: preview, clear: clear, change: change, part: part, rect: rect, end: end, motion: motion, live: live, paused: paused)
                     .background(alignment: .topLeading) {
                         if clear, change == nil {
                             Checkerboard()
@@ -336,6 +352,7 @@ private struct PictureBoard: UIViewRepresentable {
     /// How large the picture is once it has the shape it is on its way to.
     let end: CGSize
     let motion: ClipMotion?
+    let live: LiveSheet?
     let paused: Bool
 
     func makeUIView(context: Context) -> Board { Board() }
@@ -422,13 +439,13 @@ private struct PictureBoard: UIViewRepresentable {
                 snow.rootView = SnowPane(motion: now.motion, size: now.end, began: began, paused: now.paused)
                 snow.view.isHidden = now.motion?.snow == nil
             }
-            let side = max(1, bounds.width, bounds.height), long = max(rect.width, rect.height)
-            light.view.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            light.view.center = CGPoint(x: room.midX, y: room.midY)
-            light.view.transform = CGAffineTransform(scaleX: long / side, y: long / side)
+            layLight(over: room)
             snow.view.bounds = CGRect(origin: .zero, size: now.end)
             snow.view.center = .zero
             snow.view.transform = CGAffineTransform(scaleX: rect.width / max(1, now.end.width), y: rect.height / max(1, now.end.height))
+
+            if let live = now.live { lay(live, now) }
+            sheet.isHidden = now.live != nil
 
             guard let change = now.change else {
                 if going != nil {
@@ -449,6 +466,39 @@ private struct PictureBoard: UIViewRepresentable {
             pieces.isHidden = false
             pieces.frame = room
             lay(change, part: now.part, across: rect.width)
+        }
+
+        /// The light is made as large as the board, which may only be known once it is laid out:
+        /// `show` can come before that, and not again after.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layLight(over: frame_.bounds)
+        }
+
+        private func layLight(over room: CGRect) {
+            let side = max(1, bounds.width, bounds.height), long = max(room.width, room.height)
+            light.view.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            light.view.center = CGPoint(x: room.midX, y: room.midY)
+            light.view.transform = CGAffineTransform(scaleX: long / side, y: long / side)
+        }
+
+        /// The sheet that is being written on, and the snow, over what does not move and under the light.
+        private func lay(_ live: LiveSheet, _ now: PictureBoard) {
+            let player = live.player, layout = live.layout
+            if player.sheet.superview !== frame_ {
+                // Told by the views they lie under: at the foot of them all they would be under the
+                // layers of the picture too.
+                frame_.insertSubview(player.sheet, belowSubview: snow.view)
+                frame_.insertSubview(player.snow, belowSubview: snow.view)
+            }
+            let size = now.change?.size(part: now.part) ?? layout.canvas, middle = now.change?.middle(part: now.part) ?? layout.middle
+            let k = now.rect.width / max(1, size.width)
+            player.sheet.frame = CGRect(x: (middle.x - layout.size.width / 2) * k, y: (middle.y - layout.size.height / 2) * k,
+                                        width: layout.size.width * k, height: layout.size.height * k).insetBy(dx: -live.apron * k, dy: -live.apron * k)
+            player.snow.frame = CGRect(origin: .zero, size: now.rect.size)
+            let own = now.end.width / max(1, layout.canvas.width) * traitCollection.displayScale
+            player.fit(sheet: CGSize(width: layout.size.width * own, height: layout.size.height * own),
+                       picture: CGSize(width: layout.canvas.width * own, height: layout.canvas.height * own), place: layout.place)
         }
 
         private func build(_ change: ShapeChange) {

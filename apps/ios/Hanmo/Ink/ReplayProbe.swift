@@ -92,7 +92,7 @@ final class ReplayProbe {
 
     /// Encodes, after the frame's composite into `cache`, copies of what is shown and of the
     /// whole sheet drawn afresh.
-    func capture(cb: MTLCommandBuffer, renderer: PaperRenderer, cache: MTLTexture, rect: SIMD4<Float>) {
+    func capture(cb: MTLCommandBuffer, renderer: PaperRenderer, cache: MTLTexture, rect: SIMD4<Float>, guides: Bool, copybook: Bool) {
         if slots.first.map({ $0.shown.width != cache.width || $0.shown.height != cache.height }) ?? true {
             // Let the comparisons in flight finish before the textures change size.
             work.sync {}
@@ -124,7 +124,7 @@ final class ReplayProbe {
         pass.colorAttachments[0].texture = slot.truth
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        renderer.encodeComposite(into: cb, pass: pass, rect: rect, shadow: true)
+        renderer.encodeComposite(into: cb, pass: pass, rect: rect, shadow: false, guides: guides, copybook: copybook)
     }
 
     /// Call before committing the frame's command buffer.

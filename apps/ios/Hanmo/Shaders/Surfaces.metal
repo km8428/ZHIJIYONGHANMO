@@ -364,7 +364,8 @@ static float swayed(float rate, float t, float loop) {
     return 6.2831853 * max(1.0, round(rate * loop / 6.2831853)) * t;
 }
 
-[[ stitchable ]] half4 deskLight(float2 pos, half4 color, float2 size, float4 move, float4 shape, float loop, half4 lit, half4 shade, texture2d<half> light) {
+// How bright the light's picture is at `pos`.
+static float lightThere(float2 pos, float2 size, float4 move, float4 shape, float loop, texture2d<half> light) {
     constexpr sampler wall(address::clamp_to_edge, filter::linear);
     constexpr sampler leaves(address::mirrored_repeat, filter::linear);
     float2 p = (pos - size * 0.5) / max(size.x, size.y);
@@ -382,26 +383,85 @@ static float swayed(float rate, float t, float loop) {
     p += wind * gust * 0.0085 * float2(sin(p.y * 23.0 + swayed(0.9, t, loop)) + 0.5 * sin(p.x * 47.0 + swayed(1.7, t, loop)),
                                        sin(p.x * 19.0 - swayed(0.7, t, loop)) + 0.5 * sin(p.y * 41.0 - swayed(1.4, t, loop)));
     float2 uv = p + 0.5;
-    float g;
     if (shape.z > 0.5) {
         float2 past = max(-uv, uv - 1.0);
-        g = mix(float(light.sample(wall, uv).r), 0.62, smoothstep(-0.05, 0.0, max(past.x, past.y)));
-    } else {
-        g = float(light.sample(leaves, uv).r);
+        return mix(float(light.sample(wall, uv).r), 0.62, smoothstep(-0.05, 0.0, max(past.x, past.y)));
     }
+    return float(light.sample(leaves, uv).r);
+}
+
+// What the shade laid on the desk multiplies it by, and how much brighter the sun on it is than
+// the desk, for a light so bright (`g`) and so strong (`power`, 0…1).
+static float3 lightShade(float g, float power, float3 lit, float3 shade) {
+    float deep = max(1.0 - (1.0 - g) * (0.45 + 1.1 * power), 0.12);
+    return deep * mix(shade, lit, smoothstep(0.4, 1.0, g));
+}
+static float3 lightGain(float g, float power, float3 lit) {
+    float sunlit = clamp((g - 0.62) / 0.38, 0.0, 1.0);
+    return 1.0 + 1.1 * power * sunlit * sunlit * lit;
+}
+
+[[ stitchable ]] half4 deskLight(float2 pos, half4 color, float2 size, float4 move, float4 shape, float loop, half4 lit, half4 shade, texture2d<half> light) {
+    float g = lightThere(pos, size, move, shape, loop, light);
     // How strong the light is: shape.w is 0…1 for the pass that lays the shade (multiplied on
     // the desk), and -(1 + that) for the pass that lifts what the sun is on (dodged on it,
     // which is the desk times more than one: a shade can only ever take light away).
     bool lift = shape.w < 0.0;
     float power = lift ? -shape.w - 1.0 : shape.w;
-    float sunlit = clamp((g - 0.62) / 0.38, 0.0, 1.0);
-    if (lift) {
-        float3 gain = 1.0 + 1.1 * power * sunlit * sunlit * float3(lit.rgb);
-        return half4(half3(1.0 - 1.0 / gain), 1.0h) * color.a;
-    }
-    float deep = max(1.0 - (1.0 - g) * (0.45 + 1.1 * power), 0.12);
-    float3 tint = mix(float3(shade.rgb), float3(lit.rgb), smoothstep(0.4, 1.0, g));
-    return half4(half3(deep * tint), 1.0h) * color.a;
+    if (lift) return half4(half3(1.0 - 1.0 / lightGain(g, power, float3(lit.rgb))), 1.0h) * color.a;
+    return half4(half3(lightShade(g, power, float3(lit.rgb), float3(shade.rgb))), 1.0h) * color.a;
+}
+
+// 回放: a picture made up on the GPU a frame at a time, from pieces drawn beforehand.
+
+struct ReplayV {
+    float4 pos [[position]];
+    float2 uv;
+};
+
+// A rectangle of the target: `at` is its origin and size, 0…1 from the top left.
+vertex ReplayV replay_vert(uint vid [[vertex_id]], constant float4 &at [[buffer(0)]]) {
+    float2 uv = float2(vid & 1, vid >> 1);
+    float2 p = at.xy + uv * at.zw;
+    ReplayV o;
+    o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+    o.uv = uv;
+    return o;
+}
+
+constexpr sampler replaySampler(address::clamp_to_edge, filter::linear);
+
+fragment float4 replay_plain_frag(ReplayV in [[stage_in]], texture2d<float> picture [[texture(0)]]) {
+    return picture.sample(replaySampler, in.uv);
+}
+
+// The sheet with its edge and its shadow. Whatever is laid over a sheet, a colour of it comes out
+// somewhere between what black does and what white does: the two are drawn once, and the sheet as
+// it is now is put between them. `inner` is where the sheet lies in it (origin, size), and
+// `inner.z` below 0 stands for a sheet that is not all there (a 斗方).
+fragment float4 replay_sheet_frag(ReplayV in [[stage_in]], texture2d<float> sheet [[texture(0)]],
+                                  texture2d<float> white [[texture(1)]], texture2d<float> black [[texture(2)]],
+                                  constant float4 &inner [[buffer(0)]]) {
+    float4 s = sheet.sample(replaySampler, (in.uv - inner.xy) / float2(abs(inner.z), inner.w));
+    float3 ink = inner.z < 0.0 ? s.rgb / max(s.a, 0.004) : s.rgb;
+    float4 w = white.sample(replaySampler, in.uv), k = black.sample(replaySampler, in.uv);
+    return float4(k.rgb + (w.rgb - k.rgb) * ink, k.a);
+}
+
+struct ReplayLight {
+    float4 size;    // the picture's width and height; how strong the light is
+    float4 move;
+    float4 shape;
+    float4 lit;
+    float4 shade;
+};
+
+// 光影 across the whole picture, as `deskLight` lays it: the shade first, then the sun.
+fragment float4 replay_light_frag(ReplayV in [[stage_in]], texture2d<float> picture [[texture(0)]],
+                                  texture2d<half> light [[texture(1)]], constant ReplayLight &u [[buffer(0)]]) {
+    float g = lightThere(in.uv * u.size.xy, u.size.xy, u.move, u.shape, 0.0, light);
+    float3 c = picture.sample(replaySampler, in.uv).rgb * lightShade(g, u.size.z, u.lit.rgb, u.shade.rgb);
+    return float4(min(c * lightGain(g, u.size.z, u.lit.rgb), 1.0), 1.0);
 }
 
 [[ stitchable ]] half4 feltWool(float2 pos, half4 color, float2 size, half4 felt) {
