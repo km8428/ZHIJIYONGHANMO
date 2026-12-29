@@ -389,3 +389,48 @@ struct TrayWell: Shape {
         return TrayShape(radii: radii, inset: inset).path(in: whole)
     }
 }
+
+/// A group of a navigation bar's buttons. Where the system has glass, the glass is our own, with
+/// some grey in it: the system's is all but white, and the lit lip of an icon carved in it is
+/// lost on white. Elsewhere, the system's own group.
+struct BarGroup<Content: View>: ToolbarContent {
+    let placement: ToolbarItemPlacement
+    /// The colour of the lettering on the desk: the glass is greyed with a little of it.
+    let tint: Color
+    @ViewBuilder var content: Content
+
+    /// Whether the glass is ours. The system does not fold a bar of ours that is too long into a
+    /// menu, so what would not fit has to be put under one by whoever fills it.
+    static var own: Bool {
+        if Perf.noGlass { return false }
+        if #available(iOS 26, *) { return true }
+        return false
+    }
+
+    var body: some ToolbarContent {
+        if #available(iOS 26, *), !Perf.noGlass {
+            ToolbarItem(placement: placement) {
+                HStack(spacing: 4) { content }
+                    .labelStyle(BarLabelStyle())
+                    .menuStyle(.button)
+                    .buttonStyle(BarButtonStyle())
+                    .padding(.horizontal, 6)
+                    .frame(height: 44)
+                    .glassEffect(.regular.tint(tint.opacity(0.05)).interactive(), in: Capsule())
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItemGroup(placement: placement) { content }
+        }
+    }
+}
+
+/// A button of the bar where the bar's glass is our own: as wide as the system makes its own.
+private struct BarButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(width: 40, height: 44)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}

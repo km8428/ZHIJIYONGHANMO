@@ -110,6 +110,10 @@ struct DeskView: View {
     /// The inside of an iPhone Duo held upright: the sheet above, and below it one big dock with
     /// every button the bar would hold.
     private var tall: Bool { Device.isPhone && !compact && deskSize.height > deskSize.width }
+    /// What the bar's own buttons are carved into: the tray, or the desk.
+    private var barGround: IconGround {
+        (tall ? !tray.dark : desk.isLight) ? .light : .dark
+    }
     /// The hinge part way open.
     @State private var hingeBent = false
     /// The Duo upright and bent at the hinge, which runs across the middle of the screen: the
@@ -147,7 +151,7 @@ struct DeskView: View {
                     if store.isSample(artwork), !titleless {
                         RenameButton()
                         Button(role: .destructive) { confirmingReset = true } label: {
-                            Label("恢复范例", systemImage: "arrow.counterclockwise")
+                            Label("恢复范例", icon: .restore)
                         }
                     }
                 }
@@ -368,15 +372,15 @@ struct DeskView: View {
     /// Back to the gallery, undo and redo.
     @ViewBuilder
     private func backButtons(width: CGFloat) -> some View {
-        tallButton("返回作品集", "chevron.left", width: width) {
+        tallButton("返回作品集", .chevronLeft, width: width) {
             save()
             onClose()
         }
-        tallButton("撤销", "arrow.uturn.backward", enabled: canvas.canUndo, width: width) {
+        tallButton("撤销", .undo, enabled: canvas.canUndo, width: width) {
             canvas.undo()
             markDirty()
         }
-        tallButton("重做", "arrow.uturn.forward", enabled: canvas.canRedo, width: width) {
+        tallButton("重做", .redo, enabled: canvas.canRedo, width: width) {
             canvas.redo()
             markDirty()
         }
@@ -386,14 +390,12 @@ struct DeskView: View {
     /// layout shows them at a time.
     @ViewBuilder
     private func otherButtons(width: CGFloat) -> some View {
-        tallButton("分享或保存图片", "square.and.arrow.up", width: width) { panel = .share }
+        tallButton("分享或保存图片", .share, width: width) { panel = .share }
             .background { ShareAnchor(anchor: shareAnchor) }
             .popover(isPresented: panelBinding(.share)) { sharePanel }
         // The rest under one button, in one list, as on every other layout.
         moreMenu {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle((tall ? tray.lettering.color : desk.textColor).opacity(0.9))
+            IconView(.ellipsis, size: 25, carved: barGround)
                 .frame(width: width, height: 44)
                 .contentShape(Rectangle())
                 .accessibilityLabel("更多")
@@ -402,11 +404,9 @@ struct DeskView: View {
         .modifier(MorePanels(hung: true, desk: self))
     }
 
-    private func tallButton(_ label: LocalizedStringKey, _ symbol: String, enabled: Bool = true, width: CGFloat = 46, action: @escaping () -> Void) -> some View {
+    private func tallButton(_ label: LocalizedStringKey, _ symbol: Icon, enabled: Bool = true, width: CGFloat = 46, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle((tall ? tray.lettering.color : desk.textColor).opacity(enabled ? 0.9 : 0.28))
+            IconView(symbol, size: 25, carved: barGround)
                 .frame(width: width, height: 44)
                 .contentShape(Rectangle())
         }
@@ -500,13 +500,13 @@ struct DeskView: View {
     /// question before a new sheet are hung on the desk, as the buttons may sit in a menu.
     @ViewBuilder
     private var narrowButtons: some View {
-        Button { confirmingClear = true } label: { menuLabel("换一张新纸", "doc.badge.plus") }
+        Button { confirmingClear = true } label: { menuLabel("换一张新纸", .newSheet) }
         if store.isSample(artwork) {
-            Button { confirmingReset = true } label: { menuLabel("恢复范例", "arrow.counterclockwise") }
+            Button { confirmingReset = true } label: { menuLabel("恢复范例", .restore) }
         }
-        Button { panel = .copybook } label: { menuLabel("字帖", "photo") }
-        Button { panel = .effects } label: { menuLabel("特效", "sparkles") }
-        Button { panel = .desk } label: { menuLabel("桌面", "square.stack.3d.down.right") }
+        Button { panel = .copybook } label: { menuLabel("字帖", .photo) }
+        Button { panel = .effects } label: { menuLabel("特效", .sparkles) }
+        Button { panel = .desk } label: { menuLabel("桌面", .desk) }
     }
 
     private var replayButton: some View {
@@ -514,7 +514,7 @@ struct DeskView: View {
             save()
             replay = canvas.recording
         } label: {
-            menuLabel("书写回放", "play.circle")
+            menuLabel("书写回放", .playCircle)
         }
         .disabled(!canvas.canReplay)
     }
@@ -524,32 +524,32 @@ struct DeskView: View {
         // On the Duo held upright the buttons are on the dock instead; only the title stays. Beside
         // the column down the right the desk draws them itself, and there is no bar.
         if !tall {
-            leadingItems
-            ToolbarItemGroup(placement: .topBarTrailing) { trailingButtons }
+            BarGroup(placement: .topBarLeading, tint: desk.textColor) { leadingButtons }
+            BarGroup(placement: .topBarTrailing, tint: desk.textColor) { trailingButtons }
         }
     }
 
-    @ToolbarContentBuilder
-    private var leadingItems: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarLeading) {
+    @ViewBuilder
+    private var leadingButtons: some View {
+        Group {
             Button {
                 save()
                 onClose()
             } label: {
-                Label("返回作品集", systemImage: "chevron.left")
+                Label("返回作品集", icon: .chevronLeft)
             }
             Button {
                 canvas.undo()
                 markDirty()
             } label: {
-                Label("撤销", systemImage: "arrow.uturn.backward")
+                Label("撤销", icon: .undo)
             }
             .disabled(!canvas.canUndo)
             Button {
                 canvas.redo()
                 markDirty()
             } label: {
-                Label("重做", systemImage: "arrow.uturn.forward")
+                Label("重做", icon: .redo)
             }
             .disabled(!canvas.canRedo)
         }
@@ -559,14 +559,14 @@ struct DeskView: View {
     private var trailingButtons: some View {
         Group {
             Button { panel = .share } label: {
-                Label("分享或保存图片", systemImage: "square.and.arrow.up")
+                Label("分享或保存图片", icon: .share)
             }
             .background { if !compact { ShareAnchor(anchor: shareAnchor) } }
             .popover(isPresented: panelBinding(.share, shown: !compact)) { sharePanel }
             // Everything else under one button of our own, in one flat list, on every device.
             // Left to the system, what does not fit a narrow bar goes into its overflow menu,
             // and a menu of ours put there with the rest is a menu to open inside the menu.
-            moreMenu { Label("更多", systemImage: "ellipsis") }
+            moreMenu { Label("更多", icon: .ellipsis) }
                 // On a narrow screen the panels come up from the bottom, hung on the desk.
                 .modifier(MorePanels(hung: !compact, desk: self))
         }
@@ -575,7 +575,7 @@ struct DeskView: View {
     /// A title for the menu, on one line. The system's menu folds a title too long for it onto
     /// as many lines as it takes and heeds no line limit, so one that would not fit is cut short
     /// here, with an ellipsis, before the menu has it.
-    private func menuLabel(_ name: String, _ symbol: String) -> Label<Text, Image> {
+    private func menuLabel(_ name: String, _ symbol: Icon) -> Label<Text, CarvedIcon> {
         let font = UIFont.preferredFont(forTextStyle: .body)
         // What a menu's row has for its title beside a symbol, at the text size it is drawn in.
         let room = 150 * font.pointSize / 17
@@ -585,7 +585,7 @@ struct DeskView: View {
             while title.count > 1, !fits(title + "…") { title.removeLast() }
             title = title.trimmingCharacters(in: .whitespaces) + "…"
         }
-        return Label { Text(verbatim: title) } icon: { Image(systemName: symbol) }
+        return Label(verbatim: title, icon: symbol)
     }
 
     /// The menu the rest of the bar's buttons are under.
@@ -596,11 +596,15 @@ struct DeskView: View {
                     newTitle = artwork.title
                     renaming = true
                 } label: {
-                    menuLabel("重命名", "pencil")
+                    menuLabel("重命名", .pencil)
                 }
+                .menuRows()
             }
-            replayButton
-            narrowButtons
+            Group {
+                replayButton
+                narrowButtons
+            }
+            .menuRows()
         } label: {
             label()
         }
@@ -794,32 +798,19 @@ struct DeskView: View {
         canvas.setPlacingCopybook(true)
     }
 
-    /// A small button sitting on the rim of a bowl: a brass stud on a wooden tray, glass on metal.
-    private func rimButton(_ symbol: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+    /// A small button sitting on the rim of a bowl: a bead of glass on any tray, with what it does
+    /// carved in it.
+    private func rimButton(_ symbol: Icon, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            if tray.metal {
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary.opacity(0.9))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-                    .deskGlass(in: Circle())
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Gilt.onBrass)
-                    .shadow(color: .white.opacity(0.45), radius: 0, y: 1)
-                    .frame(width: 34, height: 34)
-                    .background {
-                        Circle().fill(Gilt.brass)
-                            .overlay(Circle().strokeBorder(Gilt.onBrass.opacity(0.7), lineWidth: 0.5))
-                            .shadow(color: .black.opacity(0.6), radius: 2.5, x: 2, y: 4)
-                    }
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
+            IconView(symbol, size: 18)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+                .deskGlass(in: Circle())
         }
         .buttonStyle(.plain)
+        // Glass takes its tone from the colour scheme, and the carving its ground: dark on a
+        // dark tray.
+        .environment(\.colorScheme, tray.dark ? .dark : .light)
         .accessibilityLabel(label)
     }
 
@@ -838,7 +829,7 @@ struct DeskView: View {
                     if ring { LoadRing(meter: session.meter, color: inkColor).padding(2) }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    rimButton("paintpalette", label: "墨：颜色、浓淡、风干速度") { panel = .ink }
+                    rimButton(.inkDrop, label: "墨：颜色、浓淡、风干速度") { panel = .ink }
                         .popover(isPresented: panelBinding(.ink), arrowEdge: arrowEdge) { InkPanel(session: session).panelBackground() }
                         .offset(x: rim, y: 4)
                 }
@@ -868,7 +859,7 @@ struct DeskView: View {
             InkstoneCanvas(brush: session.brushState, ink: session.ink, brushKind: session.brush, water: true, epoch: session.waterEpoch)
                 .frame(width: side, height: side)
                 .overlay(alignment: .bottomTrailing) {
-                    rimButton("arrow.triangle.2.circlepath", label: "换一盂清水") { session.changeWater() }
+                    rimButton(.sync, label: "换一盂清水") { session.changeWater() }
                         .offset(x: rim, y: 4)
                 }
         }

@@ -266,13 +266,12 @@ struct SealPanel: View {
                                     // The hand does not go on holding a seal that is gone.
                                     if hand.seal == seal { hand.seal = Seal.builtIn[0] }
                                     shelf.remove(seal)
-                                } label: { Label("删除这方印", systemImage: "trash") }
+                                } label: { Label("删除这方印", icon: .trash) }
                             }
                         }
                 }
                 Button(action: onMake) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .medium))
+                    IconView(.plus, size: 23)
                         .foregroundStyle(.secondary)
                         .frame(width: 58, height: 58)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))

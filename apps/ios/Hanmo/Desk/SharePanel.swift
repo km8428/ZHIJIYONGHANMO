@@ -195,7 +195,7 @@ struct SharePanel: View {
                     .labelsHidden()
                     if format != .image {
                         PanelSlider(title: "时长", value: $seconds, range: 2...5, reading: String(format: "%.1fs", seconds),
-                                    low: "minus", high: "plus", step: 0.5)
+                                    low: .minus, high: .plus, step: 0.5)
                     }
                     if format == .gif || format == .video {
                         HStack {
