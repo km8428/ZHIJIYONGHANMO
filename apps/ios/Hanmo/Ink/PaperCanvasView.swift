@@ -528,7 +528,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
 
     func setPlacingCopybook(_ on: Bool) {
         guard placing != on else { return }
-        if on, let touch = drawingTouch { touchesCancelled([touch], with: nil) }
+        if on { takeBack() }
         placing = on
         holdTouch = nil
         turning?.isEnabled = on
@@ -643,6 +643,8 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
     }
 
     func undo() {
+        takeBack()
+        flushStamps()
         if let tag = renderer?.undo(now: CACurrentMediaTime()) { recorder.undid(tag) }
         snow?.inkChanged()
         syncController()
@@ -650,6 +652,8 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
     }
 
     func redo() {
+        takeBack()
+        flushStamps()
         if let tag = renderer?.redo(now: CACurrentMediaTime()) { recorder.redid(tag) }
         snow?.inkChanged()
         syncController()
@@ -662,6 +666,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
 
     func clearSheet() {
         guard player == nil else { return }
+        flushStamps()
         renderer?.beginUndoStep(wholeSheet: true, tag: recorder.clear())
         renderer?.clear()
         snow?.inkChanged()
@@ -1008,6 +1013,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         let pigment = hand.paste.pigment, gold = hand.paste.isGold
         let op = InkRecording.Seal(x: at.x, y: at.y, width: size.x, height: size.y, rotation: 0, duration: job.stamping.time,
                                    pigment: [pigment.x, pigment.y, pigment.z], print: png, gold: gold ? true : nil)
+        flushStamps()
         renderer.beginUndoStep(tag: recorder.sealed([op]))
         if let box = renderer.printSeal(cover: print.cover, width: print.width, height: print.height,
                                         center: at, size: size, pigment: pigment, gold: gold) {
@@ -1050,20 +1056,23 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
     }
 
     private func rub(_ touch: UITouch) {
+        rub(at: sheetPoint(touch.preciseLocation(in: self)), time: touch.timestamp)
+    }
+
+    private func rub(at p: SIMD2<Float>, time: TimeInterval) {
         guard let rubber, let renderer else { return }
-        let p = sheetPoint(touch.preciseLocation(in: self))
         switch rubber {
         case .free(let diameter):
             let radius = Float(diameter) / 2 * engine.pxPerCM
             if let box = renderer.erase(from: rubbedAt ?? p, to: p, radius: radius) { rubbedBoxes.append(box) }
-            recorder.erased(at: p, time: touch.timestamp)
+            recorder.erased(at: p, time: time)
             rubbedAt = p
         case .cell:
             guard let cell = renderer.guideCell(at: p) else { return }
             if let last = rubbedCell, last == cell { return }
             rubbedCell = cell
             if let box = renderer.erase(box: cell) { rubbedBoxes.append(box) }
-            recorder.erased(cell: cell, time: touch.timestamp)
+            recorder.erased(cell: cell, time: time)
         }
     }
 
@@ -1210,13 +1219,18 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
     }
 
     @objc private func handleUndoTap() {
-        guard player == nil, !placing, renderer?.canUndo == true else { return }
+        guard player == nil, !placing else { return }
+        // What the first finger may have begun to write goes first: it is no step of its own.
+        takeBack()
+        guard renderer?.canUndo == true else { return }
         undo()
         controller?.onStrokeEnd?()
     }
 
     @objc private func handleRedoTap() {
-        guard player == nil, !placing, renderer?.canRedo == true else { return }
+        guard player == nil, !placing else { return }
+        takeBack()
+        guard renderer?.canRedo == true else { return }
         redo()
         controller?.onStrokeEnd?()
     }
@@ -1332,7 +1346,12 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         // Another finger joined a finger stroke: that is a pinch starting, not a dry brush.
-        if let drawingTouch, drawingTouch.type != .pencil { dropPendingDry() }
+        if let drawingTouch, drawingTouch.type != .pencil {
+            dropPendingDry()
+            // Hardly begun, it was the first of several fingers all along.
+            if strokeReach < Self.fingerSlop, (touches.first?.timestamp ?? 0) - strokeBegan < 0.3 { takeBack() }
+        }
+        dropWaiting()
         guard player == nil, drawingTouch == nil, let renderer, renderer.width > 0 else { return }
         if sealHand != nil {
             // A second finger means a pinch or a slide: the seal is let go of, and nothing printed.
@@ -1358,14 +1377,65 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         if touch.type == .pencil { pencilSeen = true }
         // Fingers only write when they are alone on the sheet; two fingers zoom.
         if touch.type != .pencil, (event?.allTouches?.count ?? 1) > 1 { return }
+        let first = sample(touch)
+        if touch.type == .pencil {
+            startWriting(touch, samples: [first])
+        } else {
+            wait(for: touch, first: first)
+        }
+    }
+
+    // MARK: A finger's first moment
+
+    /// A finger on the sheet that may yet be the first of several, and what it has done so far.
+    /// Nothing is written, and the history not touched, until it proves to be alone.
+    private var waiting: (touch: UITouch, at: CGPoint, samples: [BrushSample], timer: DispatchWorkItem)?
+    /// How long a finger is waited on: a little over what the fingers of a tap may land apart.
+    private static let fingerWait: TimeInterval = 0.1
+    /// A finger that has gone this far, in points, is writing.
+    private static let fingerSlop: CGFloat = 6
+    /// When and where the stroke in progress began, how far from there it has been, and how much
+    /// ink the brush held.
+    private var strokeBegan: TimeInterval = 0
+    private var strokeFrom: CGPoint = .zero
+    private var strokeReach: CGFloat = 0
+    private var strokeLoad: Float = 0
+
+    private func wait(for touch: UITouch, first: BrushSample) {
+        let timer = DispatchWorkItem { [weak self] in self?.endWait() }
+        waiting = (touch, touch.location(in: self), [first], timer)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fingerWait, execute: timer)
+    }
+
+    private func dropWaiting() {
+        waiting?.timer.cancel()
+        waiting = nil
+    }
+
+    /// The finger is writing: it starts from where it landed, with all it has done since.
+    private func endWait() {
+        guard let held = waiting else { return }
+        dropWaiting()
+        // Something else has the sheet by now.
+        guard player == nil, drawingTouch == nil, sealHand == nil, !isPlacing else { return }
+        startWriting(held.touch, samples: held.samples, from: held.at)
+    }
+
+    private func startWriting(_ touch: UITouch, samples: [BrushSample], from start: CGPoint? = nil) {
+        guard let renderer, let first = samples.first else { return }
+        flushStamps()
         drawingTouch = touch
+        strokeBegan = first.time
+        strokeFrom = start ?? touch.location(in: self)
+        strokeReach = 0
+        strokeLoad = engine.brush.load
         renderer.hover.w = 0
         if let rubber {
             let radius: Float = if case .free(let diameter) = rubber { Float(diameter) / 2 * engine.pxPerCM } else { 0 }
-            renderer.beginUndoStep(tag: recorder.beginErase(radius: radius, time: touch.timestamp))
+            renderer.beginUndoStep(tag: recorder.beginErase(radius: radius, time: first.time))
             rubbedAt = nil
             rubbedCell = nil
-            rub(touch)
+            for s in samples { rub(at: s.position, time: s.time) }
             showCursor(at: touch.location(in: self))
             wake(full: false)
             return
@@ -1373,7 +1443,6 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         // A dry brush leaves no mark, so there is nothing to undo.
         strokeHasSnapshot = engine.brush.load > 0.003
         if !strokeHasSnapshot { reportDry(for: touch) }
-        let first = sample(touch)
         let seed = Float.random(in: 0...1)
         if strokeHasSnapshot {
             renderer.beginUndoStep(tag: recorder.beginStroke(brush: engine.brush, paper: engine.paper,
@@ -1381,7 +1450,56 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         }
         renderer.beginStroke()
         engine.begin(first, seed: seed)
+        if touch.type != .pencil {
+            // The frames that went by while it was waited on: the brush has stood there since.
+            var clock = first.time
+            func tick(to time: TimeInterval) {
+                while time - clock > 1.0 / 60.0 {
+                    clock += 1.0 / 60.0
+                    engine.tick(dt: 1.0 / 60.0, now: clock)
+                }
+            }
+            for s in samples.dropFirst() {
+                tick(to: s.time)
+                engine.move(s)
+                if strokeHasSnapshot { recorder.add(s) }
+            }
+            tick(to: ProcessInfo.processInfo.systemUptime)
+        }
         wake(full: false)
+    }
+
+    /// Takes back what is being written or rubbed out, as if it had never begun.
+    private func takeBack() {
+        dropWaiting()
+        guard drawingTouch != nil else { return }
+        drawingTouch = nil
+        dropPendingDry()
+        if rubber != nil {
+            showCursor(at: nil)
+            recorder.abandon()
+            renderer?.abandonStep(now: CACurrentMediaTime())
+        } else {
+            engine.cancel()
+            engine.brush.load = strokeLoad
+            recorder.abandon()
+            if strokeHasSnapshot { renderer?.abandonStep(now: CACurrentMediaTime()) }
+        }
+        snow?.inkChanged()
+        syncController()
+        wake()
+    }
+
+    /// Lays down what the brush has left since the last frame, now. Before the history moves on it
+    /// has to be on the sheet: drawn after, it would belong to no step, and never come off again.
+    private func flushStamps() {
+        guard engine.hasPendingStamps, let renderer, renderer.width > 0, let cb = renderer.queue.makeCommandBuffer() else { return }
+        engine.withPendingStamps { pending in
+            renderer.encodeStamps(contact: pending.contact, seep: pending.seep, bounds: (min: pending.min, max: pending.max),
+                                  into: cb, now: CACurrentMediaTime())
+            rubbedBoxes.append((Int(pending.min.x) - 24, Int(pending.min.y) - 24, Int(pending.max.x) + 24, Int(pending.max.y) + 24))
+        }
+        cb.commit()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1398,7 +1516,15 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             wake(full: false)
             return
         }
+        if let held = waiting, touches.contains(held.touch) {
+            waiting?.samples += (event?.coalescedTouches(for: held.touch) ?? [held.touch]).map { sample($0) }
+            let p = held.touch.location(in: self)
+            if hypot(p.x - held.at.x, p.y - held.at.y) > Self.fingerSlop { endWait() }
+            return
+        }
         guard let touch = drawingTouch, touches.contains(touch) else { return }
+        let point = touch.location(in: self)
+        strokeReach = max(strokeReach, hypot(point.x - strokeFrom.x, point.y - strokeFrom.y))
         let began = CACurrentMediaTime()
         defer { Perf.time("touch", since: began) }
         if rubber != nil {
@@ -1465,6 +1591,8 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             endSeal()
             return
         }
+        // Lifted alone: a dot.
+        if let held = waiting, touches.contains(held.touch) { endWait() }
         guard let touch = drawingTouch, touches.contains(touch) else { return }
         if rubber != nil {
             rub(touch)
@@ -1498,26 +1626,9 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             placeSeal()
             return
         }
-        guard let touch = drawingTouch, touches.contains(touch) else { return }
-        if rubber != nil {
-            drawingTouch = nil
-            showCursor(at: nil)
-            recorder.abandon()
-            renderer?.abandonStep(now: CACurrentMediaTime())
-            snow?.inkChanged()
-            syncController()
-            wake()
-            return
-        }
+        if let held = waiting, touches.contains(held.touch) { dropWaiting() }
         // A second finger arrived (pinch) or the palm was rejected: take the stroke back.
-        dropPendingDry()
-        engine.cancel()
-        recorder.abandon()
-        drawingTouch = nil
-        if strokeHasSnapshot { renderer?.abandonStep(now: CACurrentMediaTime()) }
-        snow?.inkChanged()
-        syncController()
-        wake()
+        if let touch = drawingTouch, touches.contains(touch) { takeBack() }
     }
 
     // MARK: Rendering
