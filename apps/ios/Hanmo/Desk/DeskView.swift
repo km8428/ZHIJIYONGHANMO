@@ -1625,7 +1625,7 @@ private struct BarTone: UIViewRepresentable {
             dress()
         }
 
-        private func dress() {
+        private func dress(retry: Bool = true) {
             guard window != nil else { return }
             var responder: UIResponder? = self
             while let r = responder {
@@ -1634,6 +1634,9 @@ private struct BarTone: UIViewRepresentable {
                     return
                 }
                 responder = r.next
+            }
+            if retry {
+                DispatchQueue.main.async { [weak self] in self?.dress(retry: false) }
             }
         }
     }

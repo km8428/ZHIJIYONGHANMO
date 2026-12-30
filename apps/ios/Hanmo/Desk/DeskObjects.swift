@@ -80,7 +80,7 @@ struct SurfaceTile: View {
     /// `picture` over and over, each `width` points wide. Not an `ImagePaint`: iOS 17 lays that
     /// down once and draws its edges out over the rest.
     static func tiled(_ picture: CGImage, width: CGFloat) -> some View {
-        Image(decorative: picture, scale: CGFloat(picture.width) / width).resizable(resizingMode: .tile)
+        Image(decorative: picture, scale: CGFloat(picture.width) / max(1, width)).resizable(resizingMode: .tile)
     }
 }
 
