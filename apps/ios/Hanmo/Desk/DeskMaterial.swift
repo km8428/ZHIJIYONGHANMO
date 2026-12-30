@@ -179,6 +179,13 @@ struct FeltColor: Identifiable, Hashable {
     var name: String
     var rgb: RGB
 
+    /// Pale felt needs dark lettering.
+    var isLight: Bool { (rgb.r + rgb.g + rgb.b) / 3 > 0.5 }
+    /// Colour for lettering that sits straight on the felt: the desk's two.
+    var textColor: Color {
+        isLight ? Color(red: 0.1, green: 0.1, blue: 0.11) : Color(red: 0.93, green: 0.93, blue: 0.92)
+    }
+
     /// Follows the system appearance: light grey by day, dark grey by night.
     static let automaticID = "auto"
     private static let light = RGB(0.76, 0.76, 0.75), dark = RGB(0.2, 0.2, 0.21)
@@ -200,6 +207,16 @@ struct FeltColor: Identifiable, Hashable {
         if id == automaticID, dark { return FeltColor(id: automaticID, name: "自动", rgb: Self.dark) }
         return presets.first { $0.id == id } ?? presets[0]
     }
+}
+
+/// The felt the user has chosen, resolved for the system's appearance.
+@propertyWrapper
+struct CurrentFelt: DynamicProperty {
+    @AppStorage("feltColor") private var id = FeltColor.automaticID
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.systemScheme) private var system
+
+    var wrappedValue: FeltColor { FeltColor.find(id, dark: (system ?? scheme) == .dark) }
 }
 
 /// 盘: what a dish on the tray is made of. The inkstone, the water bowl and the dish of seal

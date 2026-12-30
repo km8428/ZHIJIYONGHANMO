@@ -20,19 +20,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// A line under the bar's title, where the system has one (iOS 26 and later).
-struct Subtitle: ViewModifier {
-    var text: Text?
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26, *), let text {
-            content.navigationSubtitle(text)
-        } else {
-            content
-        }
-    }
-}
-
 /// A panel, which is a popover on the iPad, comes up from the bottom on an iPhone: this makes
 /// that sheet as tall as the panel, or lets one that scrolls be pulled up.
 private struct PhonePanel: ViewModifier {
