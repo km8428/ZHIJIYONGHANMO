@@ -91,7 +91,6 @@ struct SheetEditor: View {
     @State private var renaming: SheetPreset?
     @State private var renamed = ""
     @State private var sizeAxis: SizeAxis = .width
-    @State private var deckHeight: CGFloat = 280
     @State private var mobileTab: MobileTab = {
         #if DEBUG
         if let raw = UserDefaults.standard.string(forKey: "shotSheetTab"),
@@ -102,7 +101,6 @@ struct SheetEditor: View {
         return .paper
     }()
     @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var tabNS
 
     var body: some View {
         GeometryReader { geo in
@@ -113,17 +111,10 @@ struct SheetEditor: View {
                     inspector.frame(width: 384)
                 }
             } else {
-                ZStack(alignment: .bottom) {
-                    SheetPreview(spec: $spec, ratio: ratio, bottomInset: deckHeight + 16, bleedBottom: true)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    mobileDeck(availableHeight: geo.size.height)
-                        .frame(maxWidth: 520)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                            if abs(h - deckHeight) > 1 { deckHeight = h }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 4)
+                EditorDeck(tabs: MobileTab.allCases, tab: $mobileTab, title: \.title) { inset in
+                    SheetPreview(spec: $spec, ratio: ratio, inset: inset)
+                } tray: { tab in
+                    mobileTray(tab, decorHeight: MobileDecorTray.height(in: geo.size))
                 }
             }
         }
@@ -169,73 +160,15 @@ struct SheetEditor: View {
 
     // MARK: - Mobile Control Deck (Procreate Studio HUD × Hanmo Materiality)
 
-    private func mobileDeck(availableHeight: CGFloat) -> some View {
-        let deckShape = RoundedRectangle(cornerRadius: 34, style: .continuous)
-        let decorHeight = min(256, max(120, availableHeight * 0.36))
-        return VStack(spacing: 0) {
-            mobileTabBar
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 16)
-
-            Group {
-                switch mobileTab {
-                case .presets:
-                    mobilePresetsTray
-                case .paper:
-                    mobilePaperTray
-                case .size:
-                    mobileSizeTray
-                case .guide:
-                    mobileGuideContent
-                case .decor:
-                    ScrollView {
-                        DecorSection(decor: $spec.decor, paperID: spec.paperID, sample: spec, startsOpen: true, bare: true)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 2)
-                            .padding(.bottom, 16)
-                    }
-                    .frame(height: decorHeight)
-                }
-            }
-            .padding(.bottom, 20)
-            .frame(maxWidth: .infinity, alignment: .top)
+    @ViewBuilder
+    private func mobileTray(_ tab: MobileTab, decorHeight: CGFloat) -> some View {
+        switch tab {
+        case .presets: mobilePresetsTray
+        case .paper: MobilePaperTray(paperID: $spec.paperID)
+        case .size: mobileSizeTray
+        case .guide: mobileGuideContent
+        case .decor: MobileDecorTray(decor: $spec.decor, paperID: spec.paperID, sample: spec, height: decorHeight)
         }
-        .modifier(MobileDeckSurface(shape: deckShape, colorScheme: colorScheme))
-    }
-
-    private var mobileTabBar: some View {
-        HStack(spacing: 2) {
-            ForEach(MobileTab.allCases) { tab in
-                let active = mobileTab == tab
-                Button {
-                    withAnimation(.snappy(duration: 0.22)) {
-                        mobileTab = tab
-                    }
-                } label: {
-                    Text(tab.title)
-                        .font(.system(size: 14, weight: active ? .semibold : .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .foregroundStyle(active ? Color.primary : Color.secondary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background {
-                            if active {
-                                Capsule()
-                                    .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color(.systemBackground))
-                                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 3, y: 1)
-                                    .matchedGeometryEffect(id: "mobileSheetTab", in: tabNS)
-                            }
-                        }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.075)))
     }
 
     private func applyPreset(_ preset: SheetPreset) {
@@ -293,36 +226,6 @@ struct SheetEditor: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 2)
-        }
-    }
-
-    private var mobilePaperTray: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-                ForEach(PaperKind.presets) { kind in
-                    MobilePaperCard(kind: kind, selected: kind.id == spec.paperID) {
-                        withAnimation(.snappy(duration: 0.2)) { spec.paperID = kind.id }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(spec.paper.localizedName)
-                        .font(.system(size: 13.5, weight: .semibold, design: .serif))
-                        .foregroundStyle(.primary)
-                    Text(spec.paper.localizedDetail)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                HStack(spacing: 20) {
-                    PaperTraitBar(label: "洇墨", value: spec.paper.absorbency)
-                    PaperTraitBar(label: "纸涩", value: spec.paper.friction)
-                }
-            }
-            .padding(.horizontal, 16)
         }
     }
 
@@ -407,25 +310,25 @@ struct SheetEditor: View {
 
     private func sizeAxisWell(title: LocalizedStringKey, value: Double, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            // The name over the number: side by side they only fit where the name is one character.
+            VStack(alignment: .leading, spacing: 0) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .medium, design: .serif))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .font(.system(size: 11, weight: .medium, design: .serif))
                     .foregroundStyle(active ? Color.primary : Color.secondary)
-                Spacer(minLength: 2)
-                Text(cm(value))
-                    .font(.system(size: 20, weight: .semibold).monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundStyle(.primary)
-                    .contentTransition(.numericText())
-                Text("cm")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(cm(value))
+                        .font(.system(size: 19, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .contentTransition(.numericText())
+                    Text("cm")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
             }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 48)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -459,14 +362,7 @@ struct SheetEditor: View {
 
         return VStack(spacing: 14) {
             // All 6 guide styles visible at once — generous tap height matching Hanmo SwatchGrid.
-            HStack(spacing: 8) {
-                ForEach(GuideStyle.allCases) { style in
-                    MobileGuideSwatch(style: style, selected: spec.guide.style == style) {
-                        withAnimation(.snappy(duration: 0.2)) { spec.guide.style = style }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
+            MobileGuideRow(style: $spec.guide.style)
 
             if spec.guide.style != .none {
                 // Quiet status + comfortable inline 正方格 / 行数随纸张 toggles.
@@ -551,7 +447,7 @@ struct SheetEditor: View {
                             title: "格间距",
                             value: $spec.guide.gap,
                             range: GuideConfig.gapRange,
-                            reading: "\(cm(spec.guide.gap)) cm",
+                            reading: String(localized: "\(cm(spec.guide.gap)) 厘米"),
                             step: 0.5
                         )
                     }
@@ -749,8 +645,7 @@ extension SheetPreset {
 private struct SheetPreview: View {
     @Binding var spec: SheetSpec
     let ratio: Double?
-    var bottomInset: CGFloat = 0
-    var bleedBottom: Bool = false
+    var inset = EdgeInsets()
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
     @State private var shown: SheetSpec?
@@ -764,23 +659,23 @@ private struct SheetPreview: View {
 
     var body: some View {
         GeometryReader { geo in
-            let stageHeight = max(80, geo.size.height - bottomInset)
-            let pad: CGFloat = min(geo.size.width < 500 ? 40 : 60, max(12, stageHeight * 0.2))
             let safeW = max(0.1, spec.widthCM), safeH = max(0.1, spec.heightCM)
-            let fit: CGFloat = min((geo.size.width - 2 * pad) / CGFloat(safeW), (stageHeight - 2 * pad) / CGFloat(safeH))
+            let stageWidth = max(120, geo.size.width - inset.trailing)
+            let stageHeight = max(80, geo.size.height - inset.bottom)
+            let pad: CGFloat = min(stageWidth < 500 ? 40 : 60, max(12, stageHeight * 0.2))
+            let fit: CGFloat = min((stageWidth - 2 * pad) / CGFloat(safeW), (stageHeight - 2 * pad) / CGFloat(safeH))
             let scale = max(0.1, drag?.scale ?? fit)
             let size = CGSize(width: safeW * scale, height: safeH * scale)
-            let center = CGPoint(x: geo.size.width / 2, y: stageHeight / 2)
+            let center = CGPoint(x: stageWidth / 2, y: stageHeight / 2)
             let frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
             // Keep render resolution stable across transient deck height changes on tab switches,
             // and quantized in 160px steps so dragging does not resize Metal textures every point.
-            let refHeight = bleedBottom ? max(120, geo.size.height - 260) : stageHeight
-            let refFit: CGFloat = min((geo.size.width - 2 * pad) / CGFloat(safeW), (refHeight - 2 * pad) / CGFloat(safeH))
+            let refHeight = inset.bottom > 0 ? max(120, geo.size.height - 260) : stageHeight
+            let refFit: CGFloat = min((stageWidth - 2 * pad) / CGFloat(safeW), (refHeight - 2 * pad) / CGFloat(safeH))
             let refScale = max(0.1, drag?.scale ?? refFit)
             let side = min(1600, max(320, Int((max(safeW, safeH) * refScale * displayScale / 160).rounded(.up)) * 160))
             ZStack {
                 WoodSurface()
-                    .ignoresSafeArea(edges: bleedBottom ? .bottom : [])
                 Group {
                     if let image {
                         Image(uiImage: image).resizable().interpolation(.high)
@@ -1315,6 +1210,32 @@ struct CoupletEditor: View {
     /// On the desk the sheets are already written on: only the paper and guides can change.
     var sizeFixed = false
 
+    private enum MobileTab: String, CaseIterable, Identifiable {
+        case size, paper, guide, decor
+        var id: String { rawValue }
+        var title: LocalizedStringKey {
+            switch self {
+            case .size: "尺寸"
+            case .paper: "纸质"
+            case .guide: "格子"
+            case .decor: "装饰"
+            }
+        }
+    }
+
+    @State private var mobileTab: MobileTab
+
+    init(spec: Binding<CoupletSpec>, sizeFixed: Bool = false) {
+        _spec = spec
+        self.sizeFixed = sizeFixed
+        var tab: MobileTab = sizeFixed ? .paper : .size
+        #if DEBUG
+        if let raw = UserDefaults.standard.string(forKey: "shotCoupletTab"), let asked = MobileTab(rawValue: raw),
+           !(sizeFixed && asked == .size) { tab = asked }
+        #endif
+        _mobileTab = State(initialValue: tab)
+    }
+
     var body: some View {
         GeometryReader { geo in
             if geo.size.width >= 700 {
@@ -1324,15 +1245,105 @@ struct CoupletEditor: View {
                     inspector.frame(width: 384)
                 }
             } else {
-                VStack(spacing: 0) {
-                    CoupletPreview(spec: spec)
-                        .frame(height: min(380, max(240, geo.size.height * 0.42)))
-                    Divider()
-                    inspector
+                EditorDeck(tabs: MobileTab.allCases.filter { !sizeFixed || $0 != .size }, tab: $mobileTab, title: \.title) { inset in
+                    CoupletPreview(spec: spec, inset: inset)
+                } tray: { tab in
+                    // An iPhone Duo closed is short: the tray closes up to leave the couplet some height.
+                    mobileTray(tab, tight: geo.size.height < 520 && geo.size.width < 600,
+                               decorHeight: MobileDecorTray.height(in: geo.size))
                 }
             }
         }
     }
+
+    // MARK: The phone's deck
+
+    @ViewBuilder
+    private func mobileTray(_ tab: MobileTab, tight: Bool, decorHeight: CGFloat) -> some View {
+        switch tab {
+        case .size: mobileSizeTray(tight: tight)
+        case .paper: MobilePaperTray(paperID: $spec.paperID)
+        case .guide: MobileGuideRow(style: $spec.style)
+        case .decor: MobileDecorTray(decor: $spec.decor, paperID: spec.paperID, sample: spec.sheet(.upper), diamond: spec.single,
+                                      height: decorHeight)
+        }
+    }
+
+    /// Where a line of so many characters is on the slider: 单字 is first, before the shortest line.
+    private static func index(chars: Int) -> Int { chars - CoupletSpec.charsRange.lowerBound + 1 }
+
+    private var charsIndex: Binding<Int> {
+        Binding {
+            spec.single ? 0 : Self.index(chars: spec.chars)
+        } set: { index in
+            // The tray changes with 单字, so that is not left to jump.
+            withAnimation((index == 0) == spec.single ? nil : .snappy(duration: 0.22)) {
+                if index == 0 {
+                    if !spec.single { spec.squareCM = 50 }
+                } else {
+                    spec.squareCM = nil
+                    spec.chars = index - 1 + CoupletSpec.charsRange.lowerBound
+                }
+            }
+        }
+    }
+
+    private func mobileSizeTray(tight: Bool) -> some View {
+        let spacing: CGFloat = tight ? 10 : 16
+        return VStack(spacing: spacing) {
+            AnchorSlider(title: "每联", reading: spec.single ? "单字" : "\(spec.chars) 言", index: charsIndex,
+                         last: CoupletSpec.charsRange.count,
+                         anchors: [(0, 1)] + [5, 7, 9, 11].map { (Self.index(chars: $0), $0) },
+                         labelled: !tight)
+                .padding(.horizontal, 16)
+            if let side = spec.squareCM {
+                chipRow(showing: side) {
+                    ForEach(CoupletSpec.squareSizes, id: \.self) { size in
+                        MobileChip(title: "\(cm(size)) cm", selected: side == size) {
+                            withAnimation(.snappy(duration: 0.22)) { spec.squareCM = size }
+                        }
+                    }
+                }
+                Text("斗方斜放成菱形，字正写在中间。")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+            } else {
+                MobileSegments(name: "读向", options: [(true, "右起（传统）"), (false, "左起")], selection: $spec.rightToLeft)
+                    .accessibilityHint(spec.rightToLeft ? "上联贴在门的右边，横批从右往左读。" : "上联贴在门的左边，横批从左往右读。")
+                    .padding(.horizontal, 16)
+                VStack(spacing: spacing) {
+                    PanelSlider(title: "横批", value: whole($spec.bannerChars), range: span(CoupletSpec.bannerRange),
+                                reading: "\(spec.bannerChars)", step: 1)
+                    HStack(spacing: 18) {
+                        PanelSlider(title: "字格", value: $spec.cellCM, range: CoupletSpec.cellRange,
+                                    reading: String(localized: "\(cm(spec.cellCM)) 厘米"), step: 1)
+                        PanelSlider(title: "字距", value: $spec.gapCM, range: CoupletSpec.gapRange,
+                                    reading: String(localized: "\(cm(spec.gapCM)) 厘米"), step: 0.5)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    /// Starts with the chosen chip in sight, where the words are too long for all to be.
+    private func chipRow<ID: Hashable, Chips: View>(showing chosen: ID, @ViewBuilder _ chips: () -> Chips) -> some View {
+        let row = HStack(spacing: 10) { chips() }.padding(.horizontal, 16)
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) { row }
+                .onAppear { proxy.scrollTo(chosen, anchor: .center) }
+        }
+    }
+
+    private func whole(_ value: Binding<Int>) -> Binding<Double> {
+        Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) })
+    }
+
+    private func span(_ range: ClosedRange<Int>) -> ClosedRange<Double> { Double(range.lowerBound)...Double(range.upperBound) }
+
+    // MARK: The wide layout's column
 
     private var sizes: String {
         if let side = spec.squareCM { return String(localized: "斗方 \(cm(side))×\(cm(side)) cm") }
@@ -1487,6 +1498,8 @@ extension SheetPictures {
 /// The three blank sheets hung round a door on the desk.
 private struct CoupletPreview: View {
     let spec: CoupletSpec
+    /// What the deck covers, at the foot or the side: the sheets hang in what is left.
+    var inset = EdgeInsets()
     @Environment(\.displayScale) private var displayScale
     @State private var banner: UIImage?
     @State private var line: UIImage?
@@ -1505,7 +1518,8 @@ private struct CoupletPreview: View {
         GeometryReader { geo in
             let sheet = spec.sheet(.upper)
             // The diamond's diagonal is the sheet's side times √2; it is shown that wide.
-            let box = max(40, min(geo.size.width, geo.size.height) - 2 * 56)
+            let stage = stage(geo)
+            let box = max(40, min(stage.width, stage.height) - 2 * (stage.height < 240 ? 36 : 56))
             let side = min(1400, max(240, Int((box * displayScale / 160).rounded(.up)) * 160))
             ZStack {
                 WoodSurface()
@@ -1518,10 +1532,10 @@ private struct CoupletPreview: View {
                 }
                 .frame(width: box, height: box)
                 .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                .position(x: stage.width / 2, y: stage.height / 2)
                 Measure(text: String(localized: "斗方  \(cm(sheet.widthCM)) × \(cm(sheet.heightCM)) cm"))
                     .fixedSize()
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2 + box / 2 + 18)
+                    .position(x: stage.width / 2, y: stage.height / 2 + box / 2 + 18)
             }
             .clipped()
             .task(id: Key(spec: spec, side: side)) {
@@ -1536,9 +1550,11 @@ private struct CoupletPreview: View {
     private var hung: some View {
         GeometryReader { geo in
             let hanging = CoupletHanging(spec)
-            let pad: CGFloat = 44
-            let scale = max(0.05, min((geo.size.width - 2 * pad) / hanging.size.width, (geo.size.height - 2 * pad) / hanging.size.height))
-            let origin = CGPoint(x: (geo.size.width - hanging.size.width * scale) / 2, y: (geo.size.height - hanging.size.height * scale) / 2)
+            let stage = stage(geo)
+            // Room for the names above and below, and no more where there is little.
+            let pad: CGFloat = stage.height < 240 ? 32 : 44
+            let scale = max(0.05, min((stage.width - 2 * pad) / hanging.size.width, (stage.height - 2 * pad) / hanging.size.height))
+            let origin = CGPoint(x: (stage.width - hanging.size.width * scale) / 2, y: (stage.height - hanging.size.height * scale) / 2)
             let side = min(1400, max(240, Int((max(spec.sheet(.upper).heightCM, spec.sheet(.banner).widthCM) * scale * displayScale / 160).rounded(.up)) * 160))
             ZStack(alignment: .topLeading) {
                 WoodSurface()
@@ -1576,6 +1592,10 @@ private struct CoupletPreview: View {
             .accessibilityLabel("对联预览")
             .accessibilityValue(sizes(spec))
         }
+    }
+
+    private func stage(_ geo: GeometryProxy) -> CGSize {
+        CGSize(width: max(120, geo.size.width - inset.trailing), height: max(120, geo.size.height - inset.bottom))
     }
 
     private func sizes(_ spec: CoupletSpec) -> String {
@@ -1860,8 +1880,10 @@ private struct MobileDeckSurface<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         if !Perf.noGlass, #available(iOS 26, *) {
+            // Behind what is on it, not around it: glass takes the greys it holds for its own and
+            // washes them out, and the sliders' tracks go with them.
             content
-                .glassEffect(.regular, in: shape)
+                .background { Color.clear.glassEffect(.regular, in: shape) }
         } else {
             content
                 .background(
@@ -2105,18 +2127,36 @@ private struct MobileSizeChip: View {
     let action: () -> Void
 
     private var iconSize: CGSize {
-        let maxSide: CGFloat = 14
+        // 小品 is drawn smaller, or it would be the same square as 斗方.
+        let maxSide: CGFloat = max(size.widthCM, size.heightCM) < 40 ? 11 : 14
         let k = maxSide / CGFloat(max(size.widthCM, size.heightCM))
         return CGSize(width: max(6, CGFloat(size.widthCM) * k), height: max(6, CGFloat(size.heightCM) * k))
     }
 
+    /// Wide enough for the curve to show inside the line too, and less on a narrow strip.
+    private var iconRadius: CGFloat { min(3.5, min(iconSize.width, iconSize.height) * 0.3) }
+
+    var body: some View {
+        MobileChip(title: LocalizedStringKey(size.name), selected: selected, action: action) {
+            RoundedRectangle(cornerRadius: iconRadius, style: .continuous)
+                .strokeBorder(selected ? Color(.systemBackground).opacity(0.85) : Color.primary.opacity(0.45), lineWidth: 1.2)
+                .frame(width: iconSize.width, height: iconSize.height)
+        }
+    }
+}
+
+/// A pill to choose by, on the deck.
+private struct MobileChip<Icon: View>: View {
+    let title: LocalizedStringKey
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder var icon: Icon
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .strokeBorder(selected ? Color(.systemBackground).opacity(0.85) : Color.primary.opacity(0.45), lineWidth: 1.2)
-                    .frame(width: iconSize.width, height: iconSize.height)
-                Text(LocalizedStringKey(size.name))
+                icon
+                Text(title)
                     .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
             }
@@ -2128,6 +2168,12 @@ private struct MobileSizeChip: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+extension MobileChip where Icon == EmptyView {
+    init(title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) {
+        self.init(title: title, selected: selected, action: action, icon: { EmptyView() })
     }
 }
 
@@ -2164,5 +2210,355 @@ private struct MobileGuideSwatch: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The deck's tabs in one row: each as wide as its word and an equal share of the room left over,
+/// so a long word takes from the short ones instead of breaking. Where the words together are
+/// wider than the row, all give way in proportion.
+private struct TabRow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let natural = sizes.map(\.width).reduce(0, +) + gaps(subviews.count)
+        return CGSize(width: proposal.width ?? natural, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let natural = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let total = natural.reduce(0, +)
+        let room = max(0, bounds.width - gaps(subviews.count))
+        guard total > 0 else { return }
+        var x = bounds.minX
+        for (view, width) in zip(subviews, natural) {
+            let given = room >= total ? width + (room - total) / CGFloat(subviews.count) : width * room / total
+            view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: given, height: bounds.height))
+            x += given + spacing
+        }
+    }
+
+    private func gaps(_ count: Int) -> CGFloat { spacing * CGFloat(max(0, count - 1)) }
+}
+
+// MARK: - The phone's deck, for a sheet and a couplet alike
+
+/// Whether the deck stands beside the sheet, not under it.
+private func deckBeside(_ size: CGSize) -> Bool { size.width >= 600 && size.width > size.height }
+
+/// The preview over the whole screen, and floating at its foot a glass deck of tabs as tall as
+/// what the chosen one holds. Where the screen is wider than tall (an iPhone Duo open) the deck
+/// floats at the side instead, or there would be no height left for the preview.
+private struct EditorDeck<Tab: Hashable & Identifiable, Preview: View, Tray: View>: View {
+    let tabs: [Tab]
+    @Binding var tab: Tab
+    let title: (Tab) -> LocalizedStringKey
+    /// Given how much of it the deck covers.
+    @ViewBuilder var preview: (EdgeInsets) -> Preview
+    @ViewBuilder var tray: (Tab) -> Tray
+
+    private static var sideWidth: CGFloat { 360 }
+    @State private var height: CGFloat = 280
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var thumb
+
+    var body: some View {
+        GeometryReader { geo in
+            let beside = deckBeside(geo.size)
+            let foot = geo.safeAreaInsets.bottom
+            ZStack(alignment: beside ? .trailing : .bottom) {
+                // It runs on under the home indicator, so that is covered too.
+                preview(beside ? EdgeInsets(top: 0, leading: 0, bottom: foot, trailing: Self.sideWidth + 12)
+                               : EdgeInsets(top: 0, leading: 0, bottom: height + 4 + foot, trailing: 0))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea(edges: .bottom)
+                deck
+                    .frame(maxWidth: beside ? Self.sideWidth : 520)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                        if abs(h - height) > 1 { height = h }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // A folded Duo keeps its status in a column down the side, but only the top of it: what
+            // is above here stands clear of that, and the desk and the deck have the whole width.
+            .ignoresSafeArea(.container, edges: beside ? [] : .horizontal)
+        }
+        // The keyboard is for the title above: the deck stays where it is under it.
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+
+    private var deck: some View {
+        let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+        return VStack(spacing: 0) {
+            tabBar
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+            Group { tray(tab) }
+                .padding(.bottom, 20)
+                .frame(maxWidth: .infinity, alignment: .top)
+        }
+        // Rows that scroll sideways run on past the deck where it lies over the safe area.
+        .clipShape(shape)
+        .modifier(MobileDeckSurface(shape: shape, colorScheme: colorScheme))
+    }
+
+    private var tabBar: some View {
+        TabRow(spacing: 2) {
+            ForEach(tabs) { item in
+                let active = tab == item
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) { tab = item }
+                } label: {
+                    Text(title(item))
+                        .font(.system(size: 14, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 5)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 38)
+                        .background {
+                            if active { DeckThumb(shape: Capsule()).matchedGeometryEffect(id: "tab", in: thumb) }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.075)))
+    }
+}
+
+/// What slides under the chosen one of a row.
+private struct DeckThumb<S: Shape>: View {
+    let shape: S
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        shape
+            .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color(.systemBackground))
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 3, y: 1)
+    }
+}
+
+/// One of a few, side by side across the deck; as round as the deck's other fields.
+private struct MobileSegments<Value: Hashable>: View {
+    let name: LocalizedStringKey
+    let options: [(value: Value, title: LocalizedStringKey)]
+    @Binding var selection: Value
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var thumb
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options, id: \.value) { option in
+                let active = selection == option.value
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) { selection = option.value }
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 13.5, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background {
+                            if active {
+                                DeckThumb(shape: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                    .matchedGeometryEffect(id: "segment", in: thumb)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .frame(height: 44)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.075)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
+    }
+}
+
+/// A slider over a row of places, some of them marked: the knob is drawn to those from either
+/// side, and still rests on any between. As the panels' own slider otherwise.
+private struct AnchorSlider: View {
+    let title: LocalizedStringKey
+    let reading: LocalizedStringKey
+    @Binding var index: Int
+    /// The last place; the first is 0.
+    let last: Int
+    let anchors: [(index: Int, label: Int)]
+    /// With the marks' names under the track; else only the marks.
+    var labelled = true
+
+    private static let knob: CGFloat = 26
+    private static let end = knob / 2 + 2
+    /// How far off, in places, a mark takes the knob. Over half, and it reaches past its own place.
+    private static let pull = 0.7
+    @State private var held: Double?
+    @GestureState private var dragging = false
+
+    private func set(_ place: Double) {
+        let near = anchors.map(\.index).min { abs(Double($0) - place) < abs(Double($1) - place) }
+        let to = near.flatMap { abs(Double($0) - place) < Self.pull ? $0 : nil } ?? Int(place.rounded())
+        let new = min(last, max(0, to))
+        if new != index { index = new }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.system(size: 13))
+                Spacer()
+                Text(reading).font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+            }
+            GeometryReader { geo in
+                let gap = max(1, geo.size.width - 2 * Self.end) / CGFloat(max(1, last))
+                let x = Self.end + gap * CGFloat(index)
+                ZStack(alignment: .topLeading) {
+                    track(gap: gap, x: x)
+                    if labelled { labels(gap: gap) }
+                }
+            }
+            .frame(height: 2 * Self.end + (labelled ? 18 : 0))
+            .environment(\.layoutDirection, .leftToRight)
+        }
+        .onChanged(of: dragging) { on in if !on { held = nil } }
+        // One short tap a place, firmer on a mark.
+        .sensoryFeedback(trigger: index) { _, now in
+            anchors.contains { $0.index == now } ? .impact(weight: .medium) : .selection
+        }
+        .accessibilityElement()
+        .accessibilityLabel(title)
+        .accessibilityValue(Text(reading))
+        .accessibilityAdjustableAction { way in index = min(last, max(0, index + (way == .increment ? 1 : -1))) }
+    }
+
+    private func track(gap: CGFloat, x: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(.primary.opacity(0.1))
+            Capsule().fill(.primary.opacity(0.55)).frame(width: x + Self.end)
+            ForEach(anchors, id: \.index) { anchor in
+                Circle()
+                    .fill(anchor.index < index ? Color(.systemBackground).opacity(0.75) : Color.primary.opacity(0.38))
+                    .frame(width: 6, height: 6)
+                    .offset(x: Self.end + gap * CGFloat(anchor.index) - 3)
+            }
+            Circle()
+                .fill(.white)
+                .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+                .overlay { Circle().strokeBorder(.black.opacity(0.12), lineWidth: 0.5) }
+                .frame(width: Self.knob, height: Self.knob)
+                .padding(.horizontal, 10)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($dragging) { _, on, _ in on = true }
+                    .onChanged { drag in
+                        let began = held ?? Double(index)
+                        held = began
+                        set(began + drag.translation.width / gap)
+                    })
+                .offset(x: x - Self.knob / 2 - 10)
+                .animation(.snappy(duration: 0.16), value: index)
+        }
+        .frame(height: 2 * Self.end)
+        .contentShape(Rectangle())
+        .onTapGesture { at in set((at.x - Self.end) / gap) }
+    }
+
+    private func labels(gap: CGFloat) -> some View {
+        ForEach(anchors, id: \.index) { anchor in
+            let chosen = anchor.index == index
+            let width = gap * 2
+            Text(verbatim: "\(anchor.label)")
+                .font(.system(size: 11.5, weight: chosen ? .semibold : .regular).monospacedDigit())
+                .foregroundStyle(chosen ? Color.primary : Color.secondary)
+                .frame(width: width, height: 18)
+                .contentShape(Rectangle())
+                .onTapGesture { if index != anchor.index { index = anchor.index } }
+                .offset(x: Self.end + gap * CGFloat(anchor.index) - width / 2, y: 2 * Self.end + 2)
+        }
+    }
+}
+
+/// The papers in a grid, and what the chosen one is like.
+private struct MobilePaperTray: View {
+    @Binding var paperID: String
+
+    var body: some View {
+        let paper = PaperKind.find(paperID)
+        VStack(alignment: .leading, spacing: 16) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                ForEach(PaperKind.presets) { kind in
+                    MobilePaperCard(kind: kind, selected: kind.id == paperID) {
+                        withAnimation(.snappy(duration: 0.2)) { paperID = kind.id }
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(paper.localizedName)
+                        .font(.system(size: 13.5, weight: .semibold, design: .serif))
+                        .foregroundStyle(.primary)
+                    Text(paper.localizedDetail)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 20) {
+                    PaperTraitBar(label: "洇墨", value: paper.absorbency)
+                    PaperTraitBar(label: "纸涩", value: paper.friction)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+}
+
+/// All the guides at once.
+private struct MobileGuideRow: View {
+    @Binding var style: GuideStyle
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(GuideStyle.allCases) { item in
+                MobileGuideSwatch(style: item, selected: style == item) {
+                    withAnimation(.snappy(duration: 0.2)) { style = item }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+}
+
+private struct MobileDecorTray: View {
+    @Binding var decor: Decor?
+    let paperID: String
+    let sample: SheetSpec
+    var diamond = false
+    let height: CGFloat
+
+    /// Beside the sheet there is room for it; under the sheet it leaves some for that.
+    static func height(in size: CGSize) -> CGFloat {
+        deckBeside(size) ? 256 : min(256, max(120, size.height * 0.36))
+    }
+
+    var body: some View {
+        ScrollView {
+            DecorSection(decor: $decor, paperID: paperID, sample: sample, diamond: diamond, startsOpen: true, bare: true)
+                .padding(.horizontal, 16)
+                .padding(.top, 2)
+                .padding(.bottom, 16)
+        }
+        .frame(height: height)
     }
 }

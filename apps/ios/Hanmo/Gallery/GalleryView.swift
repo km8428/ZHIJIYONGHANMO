@@ -648,17 +648,12 @@ struct NewWorkSheet: View {
                         .font(.system(size: 17, design: .serif))
                         .padding(.horizontal, 12)
                         .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
-                    Picker("纸", selection: $couplet) {
-                        Text("单张").tag(false)
-                        Text("对联").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+                    CoupletSwitch(couplet: $couplet)
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 10)
-                Divider()
+                Divider().ignoresSafeArea(.container, edges: .horizontal)
                 if couplet {
                     CoupletEditor(spec: $coupletSpec)
                 } else {
@@ -710,6 +705,54 @@ struct NewWorkSheet: View {
             work = store.create(title: name.isEmpty ? String(localized: "未命名 \(store.works.count + 1)") : name, spec: spec)
         }
         onCreate(work)
+    }
+}
+
+/// 单张 or 对联, as tall and as round as the title's field beside it, which the system's segmented
+/// picker cannot be made.
+private struct CoupletSwitch: View {
+    @Binding var couplet: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var thumb
+
+    private static let radius: CGFloat = 10
+    private static let inset: CGFloat = 3
+
+    var body: some View {
+        HStack(spacing: 0) {
+            segment("单张", false)
+            segment("对联", true)
+        }
+        .padding(Self.inset)
+        .frame(height: 44)
+        .background(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .fixedSize(horizontal: true, vertical: false)
+        .animation(.snappy(duration: 0.22), value: couplet)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("纸")
+    }
+
+    private func segment(_ title: LocalizedStringKey, _ value: Bool) -> some View {
+        let active = couplet == value
+        return Button { couplet = value } label: {
+            Text(title)
+                .font(.system(size: 14, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? Color.primary : Color.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(maxHeight: .infinity)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: Self.radius - Self.inset, style: .continuous)
+                            .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color(.systemBackground))
+                            .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 3, y: 1)
+                            .matchedGeometryEffect(id: "thumb", in: thumb)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
