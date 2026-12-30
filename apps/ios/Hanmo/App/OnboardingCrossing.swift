@@ -52,13 +52,17 @@ final class CrossingStage: UIView, ObservableObject {
     private static let fades = 0.22
 
     var ready: Bool {
-        guard look != nil, from.panel.width > 1, to.tools.width > 1 else { return false }
+        guard look != nil, from.panel.width > 1, from.panel.height > 1, to.tools.width > 1, to.tools.height > 1 else { return false }
         return Self.whole(from) && Self.whole(to)
     }
 
     private static func whole(_ places: DeskPlaces) -> Bool {
-        guard places.felt.width > 1, places.sheet.width > 1, places.tray.width > 1 else { return false }
-        return places.dishes[.ink] != nil && places.dishes[.water] != nil
+        guard places.felt.width > 1, places.felt.height > 1,
+              places.sheet.width > 1, places.sheet.height > 1,
+              places.tray.width > 1, places.tray.height > 1,
+              let ink = places.dishes[.ink], ink.width > 1, ink.height > 1,
+              let water = places.dishes[.water], water.width > 1, water.height > 1 else { return false }
+        return true
     }
 
     // MARK: The pictures
@@ -83,7 +87,7 @@ final class CrossingStage: UIView, ObservableObject {
         var look: Look
     }
     private var kit: (key: Key, kit: Kit)?
-    private var asked: DispatchWorkItem?
+    private var asked: Task<Void, Never>?
 
     private var scale: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
 
@@ -105,13 +109,24 @@ final class CrossingStage: UIView, ObservableObject {
     /// that nothing is left to draw when it is time to go.
     private func drawSoon() {
         asked?.cancel()
-        let work = DispatchWorkItem { [weak self] in _ = self?.pictures() }
-        asked = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        asked = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.35))
+            guard let self, !Task.isCancelled, !self.flying, self.ready, let look = self.look else { return }
+            let sizes = [self.from.tray.size, self.to.tray.size]
+            let scale = self.scale
+            let wood = look.tray.wood
+            await Task.detached(priority: .userInitiated) {
+                for size in sizes {
+                    _ = SurfacePicture.desk(wood, size: size, scale: scale)
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+            _ = self.pictures()
+        }
     }
 
     private func pictures() -> Kit? {
-        guard !flying, ready, let look, let bowl = to.dishes[.ink]?.width else { return nil }
+        guard !flying, ready, let look, let bowl = to.dishes[.ink]?.width, bowl > 1 else { return nil }
         let key = Key(felts: [from.felt.size, to.felt.size], sheets: [from.sheet.size, to.sheet.size],
                       trays: [from.tray.size, to.tray.size], bowl: bowl, tools: to.tools.size, look: look)
         if let kit, kit.key == key { return kit.kit }
@@ -185,7 +200,7 @@ final class CrossingStage: UIView, ObservableObject {
 
     private(set) var flying = false
     private var flight = 0
-    private var wood: UIView?
+    private var wood: UIViewController?
     /// Set off together: what is asked of Core Animation, once everything is in its first place.
     private var moves: [() -> Void] = []
     /// The same the other way, for going back: everything it carried is kept, out of sight, where
@@ -208,7 +223,7 @@ final class CrossingStage: UIView, ObservableObject {
     func cover() -> Bool {
         guard !flying, let window, let look, let kit = pictures(), kit.mask.count == 2, kit.shade.count == 2,
               kit.tray.count == 2, kit.paper.count == 2, kit.fill != nil else { return false }
-        clear()
+        resetLayers()
         flying = true
         flight += 1
         CATransaction.begin()
@@ -225,7 +240,8 @@ final class CrossingStage: UIView, ObservableObject {
         let words = seen(from.words.insetBy(dx: -8, dy: -4)), choices = seen(from.panel)
         let paste = from.dishes[.paste].flatMap { seen($0.insetBy(dx: $0.width * 0.025, dy: $0.width * 0.025)) }
         let bowls = [Dish.Place.ink, .water].compactMap { place -> (UIView, CGRect, CGRect)? in
-            guard let was = from.dishes[place], let will = to.dishes[place], let dish = Self.dish(at: will, in: window)?.snapshotView(afterScreenUpdates: false) else { return nil }
+            guard let was = from.dishes[place], let will = to.dishes[place], will.width > 1,
+                  let dish = (Self.dish(at: will, in: window) ?? Self.dish(at: was, in: window))?.snapshotView(afterScreenUpdates: false) else { return nil }
             return (dish, was, will)
         }
 
@@ -235,7 +251,7 @@ final class CrossingStage: UIView, ObservableObject {
         host.view.overrideUserInterfaceStyle = look.dark ? .dark : .light
         addSubview(host.view)
         host.view.layoutIfNeeded()
-        wood = host.view
+        wood = host
         fade(host.view.layer, to: 0, after: 0.3, over: 0.35)
 
         if let words {
@@ -320,7 +336,7 @@ final class CrossingStage: UIView, ObservableObject {
         UIView.animate(withDuration: 0.14, delay: 0, options: .curveEaseOut) { self.alpha = 1 } completion: { _ in
             guard self.flight == mine, self.flying else { return }
             covered()
-            self.run(self.backs, there: there) { self.clear() }
+            self.run(self.backs, there: there) { self.resetLayers() }
         }
         return true
     }
@@ -346,12 +362,20 @@ final class CrossingStage: UIView, ObservableObject {
         }
     }
 
-    /// Taken away at once: the window has changed under it.
+    /// Taken away at once: the window has changed under it, or the crossing is no longer needed.
     func clear() {
+        asked?.cancel()
+        asked = nil
+        kit = nil
+        resetLayers()
+    }
+
+    private func resetLayers() {
         flying = false
         kept = false
         moves = []
         backs = []
+        wood?.view.removeFromSuperview()
         wood = nil
         sheetThere = []
         layer.removeAllAnimations()

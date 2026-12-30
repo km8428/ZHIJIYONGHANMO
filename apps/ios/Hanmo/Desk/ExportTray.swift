@@ -54,13 +54,13 @@ struct TrayThings {
 
     /// What the welcome's sheet was written with, whatever the desk's own ink and brush are set to.
     @MainActor
-    init(trial state: BrushState, paper: PaperKind) {
+    init(trial state: BrushState, ink: InkSettings, paper: PaperKind) {
         func dish(_ place: Dish.Place) -> Dish { Dish.find(UserDefaults.standard.string(forKey: place.key) ?? place.standard) }
-        ink = InkstoneView.still(brush: state, dish: dish(.ink), pixels: 720)
+        self.ink = InkstoneView.still(brush: state, dish: dish(.ink), pixels: 720)
         water = InkstoneView.still(brush: state, water: true, dish: dish(.water), pixels: 720)
         brush = state.kind
         load = 0
-        color = .black
+        color = ink.color.rgb.color
         self.paper = paper
     }
 }

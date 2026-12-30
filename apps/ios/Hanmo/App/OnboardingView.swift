@@ -75,6 +75,7 @@ struct OnboardingView: View {
     @State private var bent = false
     /// The size the page was last laid out at, for those who ask later.
     @State private var laid = Laid()
+    @State private var fitting: Task<Void, Never>?
     private final class Laid { var size = CGSize.zero }
     @EnvironmentObject private var pro: ProStore
     @EnvironmentObject private var store: ArtworkStore
@@ -167,20 +168,24 @@ struct OnboardingView: View {
                 }
                 stage.clear()
             }
-            .onChanged(of: size) { _ in
+            .onChanged(of: size) { now in
                 safe = Self.safeArea()
                 if stage.flying {
                     if returning { returned() } else { landed = true }
                 }
                 // What it keeps for going back lies where things were before the change.
                 stage.clear()
-                // Unfolded or turned, the window has its new safe area only once it has settled.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { safe = Self.safeArea() }
-            }
-            .onChanged(of: size) { now in
                 laid.size = now
-                for wait in [0, 0.1, 0.3, 0.6] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { Self.fit(laid.size) }
+                fitting?.cancel()
+                fitting = Task {
+                    Self.fit(laid.size)
+                    for delay in [0.1, 0.2, 0.3] {
+                        try? await Task.sleep(for: .seconds(delay))
+                        guard !Task.isCancelled, !leaving else { return }
+                        Self.fit(laid.size)
+                    }
+                    // Unfolded or turned, the window has its new safe area only once it has settled.
+                    safe = Self.safeArea()
                 }
             }
         }
@@ -209,6 +214,12 @@ struct OnboardingView: View {
         // The swatches of the page that follows are drawn while this one is looked at, and not
         // while the word is being written.
         .onChanged(of: shown) { if $0 { DeskWarmup.start(shouldPoolVessels: { false }) } }
+        .onDisappear {
+            fitting?.cancel()
+            fitting = nil
+            stage.clear()
+            stage.tools = nil
+        }
         .onAppear {
             safe = Self.safeArea()
             onBare(true)
@@ -230,6 +241,7 @@ struct OnboardingView: View {
         // go straight to its places on it.
         if page == .trial || page == .replay || under {
             OnboardingTrial(safe: safe, stage: stage, up: page == .trial, landed: landed, next: watch)
+                .environment(\.vesselPaused, page != .trial)
                 .allowsHitTesting(landed && page == .trial && written == nil)
                 // Kept, with what is written on it, for as long as one goes back and forth.
                 .opacity(page == .word || page == .replay ? 0 : 1)
@@ -240,6 +252,7 @@ struct OnboardingView: View {
         // Kept under the sheet's page too, as it was left, to be gone back to.
         if page == .desk || page == .trial || page == .replay {
             OnboardingDesk(safe: safe, stage: stage, next: write)
+                .environment(\.vesselPaused, page != .desk)
                 .opacity(page == .desk && !returning ? 1 : 0)
                 .allowsHitTesting(page == .desk && !setting)
                 .accessibilityHidden(page != .desk)
@@ -292,7 +305,7 @@ struct OnboardingView: View {
         if let written, let recording = written.export.recording, page == .trial || page == .replay {
             let step = ShareStep(marks: Self.marks(safe) + 22, up: page == .replay && peel == nil, ready: turnToReplay, next: offer)
             PlaybackView(artwork: written.artwork, recording: recording, step: step) {
-                TrayThings(trial: OnboardingTrial.fresh(written.ink), paper: written.artwork.paper)
+                TrayThings(trial: OnboardingTrial.fresh(written.ink), ink: written.ink, paper: written.artwork.paper)
             }
             .opacity(page == .replay ? 1 : 0)
             .allowsHitTesting(page == .replay)
@@ -410,10 +423,14 @@ struct OnboardingView: View {
         let wait = under ? 0 : 0.5
         under = true
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard page == .desk, !leaving, setting else { return }
             guard stage.cover() else { return fadeOver() }
             stage.fly { landed = true }
             // The pages change places under it once it is on its way.
-            DispatchQueue.main.async { page = .trial }
+            DispatchQueue.main.async {
+                guard page == .desk, !leaving else { return }
+                page = .trial
+            }
         }
     }
 
@@ -425,6 +442,7 @@ struct OnboardingView: View {
         under = true
         landed = true
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard page == .desk, !leaving else { return }
             withAnimation(.easeInOut(duration: 0.3)) { page = .trial }
         }
     }
@@ -485,6 +503,7 @@ struct OnboardingView: View {
         written?.keep(in: store)
         under = false
         stage.clear()
+        stage.tools = nil
         if pro.isPro {
             leave()
         } else {
@@ -498,6 +517,8 @@ struct OnboardingView: View {
 
     private func leave() {
         guard !leaving else { return }
+        fitting?.cancel()
+        fitting = nil
         onBare(false)
         let took = turn { leaving = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + took, execute: done)

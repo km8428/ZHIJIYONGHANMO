@@ -1077,6 +1077,7 @@ struct DeskPanel: View {
     let group: DeskGroup
     /// In a popover or a sheet, not on a page of its own.
     var inPanel = false
+    @Environment(\.footBlur) private var footBlur
     @State private var warmed = false
 
     var body: some View {
@@ -1096,6 +1097,7 @@ struct DeskPanel: View {
                         Color.clear.frame(height: 1)
                     }
                 }
+                .environment(\.footBlur, item == group ? footBlur : nil)
                 .opacity(item == group ? 1 : 0)
                 .animation(.easeOut(duration: 0.18), value: group)
                 .allowsHitTesting(item == group)

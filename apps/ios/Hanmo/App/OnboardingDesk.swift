@@ -171,18 +171,19 @@ private struct BlursAtFoot: ViewModifier {
 
     func body(content: Content) -> some View {
         if let blur, Compat.shaderEffects {
+            let radius = Self.radius
             content.visualEffect { view, proxy in
                 // Where the foot is, in what is scrolled.
                 let end = proxy.bounds(of: .named(FootBlur.space))?.maxY ?? .greatestFiniteMagnitude
                 let from = Shader.Argument.float(end - blur.reach), to = Shader.Argument.float(end - blur.full)
                 return view
                     .layerEffect(
-                        ShaderLibrary.footBlur(.float2(1, 0), from, to, .float(Self.radius), .float(0)),
-                        maxSampleOffset: CGSize(width: Self.radius, height: 0)
+                        ShaderLibrary.footBlur(.float2(1, 0), from, to, .float(radius), .float(0)),
+                        maxSampleOffset: CGSize(width: radius, height: 0)
                     )
                     .layerEffect(
-                        ShaderLibrary.footBlur(.float2(0, 1), from, to, .float(Self.radius), .float(0.45)),
-                        maxSampleOffset: CGSize(width: 0, height: Self.radius)
+                        ShaderLibrary.footBlur(.float2(0, 1), from, to, .float(radius), .float(0.45)),
+                        maxSampleOffset: CGSize(width: 0, height: radius)
                     )
             }
         } else {

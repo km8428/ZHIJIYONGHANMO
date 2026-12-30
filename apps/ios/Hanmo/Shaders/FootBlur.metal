@@ -12,12 +12,18 @@ using namespace metal;
     float r = radius * t * t * t;
     half4 sum = layer.sample(pos);
     if (r >= 0.05) {
-        // A gaussian, out to two and a half times its deviation.
+        // A gaussian, out to two and a half times its deviation: exp(-3.125 * (i / 16)^2).
         constexpr int side = 16;
+        constexpr half weights[side] = {
+            0.987867h, 0.952345h, 0.895957h, 0.822578h,
+            0.736994h, 0.644389h, 0.549831h, 0.457833h,
+            0.372034h, 0.295023h, 0.228310h, 0.172422h,
+            0.127074h, 0.091394h, 0.064147h, 0.043937h
+        };
         half all = 1;
         for (int i = 1; i <= side; i++) {
             float d = float(i) / float(side);
-            half w = half(exp(-3.125 * d * d));
+            half w = weights[i - 1];
             sum += (layer.sample(pos + way * d * r) + layer.sample(pos - way * d * r)) * w;
             all += 2 * w;
         }

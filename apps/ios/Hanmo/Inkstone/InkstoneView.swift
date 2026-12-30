@@ -271,6 +271,11 @@ final class DeskMotion {
     }
 }
 
+extension EnvironmentValues {
+    /// Pauses vessel Metal simulation and detaches from CoreMotion while the vessel lies under another page.
+    @Entry var vesselPaused = false
+}
+
 struct InkstoneCanvas: UIViewRepresentable {
     let brush: BrushState
     /// Passed so SwiftUI pokes the view when the ink or brush changes.
@@ -301,7 +306,9 @@ struct InkstoneCanvas: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> InkstoneView {
-        InkstonePool.acquire(brush: brush, water: water, dish: dish)
+        let view = InkstonePool.acquire(brush: brush, water: water, dish: dish)
+        view.motionPaused = context.environment.vesselPaused
+        return view
     }
 
     static func dismantleUIView(_ view: InkstoneView, coordinator: Coordinator) {
@@ -310,6 +317,7 @@ struct InkstoneCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: InkstoneView, context: Context) {
         let c = context.coordinator
+        view.motionPaused = context.environment.vesselPaused
         view.dish = dish
         if water, c.epoch != epoch {
             c.epoch = epoch
@@ -555,6 +563,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     }
 
     fileprivate func parkForPool() {
+        motionPaused = false
         activeTouch = nil
         if touching { touching = false }
         hovering = false
@@ -563,6 +572,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     }
 
     fileprivate func rebind(brush: BrushState) {
+        motionPaused = false
         self.brush = brush
         activeTouch = nil
         if touching { touching = false }
@@ -622,10 +632,24 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         requestRedraw()
     }
 
+    /// Paused while hidden under another page: stays detached from CoreMotion so hidden vessels
+    /// do not wake and run 60fps fluid simulation in the background.
+    var motionPaused = false {
+        didSet {
+            guard motionPaused != oldValue else { return }
+            if motionPaused {
+                DeskMotion.shared.detach(self)
+                isPaused = true
+            } else if window != nil {
+                DeskMotion.shared.attach(self)
+            }
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
-            DeskMotion.shared.attach(self)
+            if !motionPaused { DeskMotion.shared.attach(self) }
         } else {
             if touching { touching = false }
             DeskMotion.shared.detach(self)

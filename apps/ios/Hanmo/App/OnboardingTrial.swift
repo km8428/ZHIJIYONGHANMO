@@ -79,6 +79,7 @@ struct OnboardingTrial: View {
     /// The size the sheet was last laid for.
     @State private var laid = CGSize.zero
     @State private var relaying: Task<Void, Never>?
+    @State private var settling: Task<Void, Never>?
     /// The stone itself lies on the dock, in place of its picture.
     @State private var stoneOut = false
     /// The screen's own, for what lies in them.
@@ -179,7 +180,7 @@ struct OnboardingTrial: View {
                 }
                 if let swap { PaperSwapOverlay(swap: swap).id(swap.id) }
                 // Over everything on the desk, as it falls there.
-                if lit, landed { DeskLight(trial: DeskLight.sample) }
+                if lit, landed { DeskLight(paused: !up, trial: DeskLight.sample) }
             }
             .background { ScreenCornerReader(corners: $corners) }
             // The time is over the tray there, and is to be read on that.
@@ -190,7 +191,7 @@ struct OnboardingTrial: View {
         .task {
             lay()
             stage.look = look
-            if landed { await settle() }
+            if landed { scheduleSettle() }
         }
         .onChanged(of: slot) { _ in
             guard laid != .zero else { return lay() }
@@ -201,17 +202,25 @@ struct OnboardingTrial: View {
                 if !Task.isCancelled { lay() }
             }
         }
-        .onChanged(of: landed) { if $0 { Task { await settle() } } }
+        .onChanged(of: landed) { if $0 { scheduleSettle() } }
         .onChanged(of: up) { up in
             guard !up else {
                 // Come back to from the page after it, where everything lies as it did.
-                if landed { Task { await settle() } }
+                if landed { scheduleSettle() }
                 return
             }
             // The stone is drawn over the window: it is put down before anything is moved.
+            settling?.cancel()
+            settling = nil
             stoneOut = false
             sealing = false
             swap = nil
+        }
+        .onDisappear {
+            settling?.cancel()
+            settling = nil
+            relaying?.cancel()
+            naming?.cancel()
         }
         .onChanged(of: look) { stage.look = $0 }
         .onChanged(of: paper) { canvas.setPaper($0) }
@@ -220,6 +229,7 @@ struct OnboardingTrial: View {
             canvas.setSeal(on ? hand : nil)
         }
         .onReceive(reading) { _ in
+            guard up else { return }
             let load = Double(brush.load)
             if abs(load - meter.value) > 0.004 { meter.value = load }
         }
@@ -227,9 +237,13 @@ struct OnboardingTrial: View {
 
     /// The stone can be shown once the page has come up under it: it is drawn over the whole
     /// window, and takes no part in the page's coming up.
-    private func settle() async {
-        try? await Task.sleep(for: .seconds(0.6))
-        if up, landed { stoneOut = SealArt.solid }
+    private func scheduleSettle() {
+        settling?.cancel()
+        settling = Task {
+            try? await Task.sleep(for: .seconds(0.6))
+            guard !Task.isCancelled, up, landed else { return }
+            stoneOut = SealArt.solid
+        }
     }
 
     /// The inside of a Duo on its side: the status bar is at the head of a column of its own down
@@ -446,8 +460,10 @@ struct OnboardingTrial: View {
             swap = next
             // Its picture is up before the sheet under it is changed.
             try? await Task.sleep(for: .seconds(0.05))
+            guard up, swap?.id == next.id else { return }
             lay()
             try? await Task.sleep(for: .seconds(0.04))
+            guard up, swap?.id == next.id else { return }
             swap?.start = Date()
             try? await Task.sleep(for: .seconds(PaperSwap.takes))
             if swap?.id == next.id { swap = nil }

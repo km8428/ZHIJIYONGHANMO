@@ -325,7 +325,7 @@ private struct LightPane: View {
             if motion.endless {
                 DeskLight(paused: paused, trial: motion.sample ? DeskLight.sample : nil)
             } else {
-                ClipClock(motion: motion, began: began, paused: paused) { DeskLight(at: ($0, motion.seconds)) }
+                ClipClock(motion: motion, began: began, paused: paused) { DeskLight(at: ($0, motion.seconds), trial: motion.sample ? DeskLight.sample : nil) }
             }
         }
     }
