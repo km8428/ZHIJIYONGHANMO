@@ -80,9 +80,10 @@ struct BarLabelStyle: LabelStyle {
 extension View {
     /// For a system bar's button on the desk. The bar keeps the picture it first made of an
     /// icon, so one for a dark desk would stay when a light one is chosen: it is made anew.
-    func onDeskBar(_ desk: DeskMaterial) -> some View {
-        environment(\.colorScheme, desk.isLight ? .light : .dark).id(desk.isLight)
-    }
+    func onDeskBar(_ desk: DeskMaterial) -> some View { onBar(over: desk.isLight ? .light : .dark) }
+
+    /// The same, over something else that is light or dark.
+    func onBar(over scheme: ColorScheme) -> some View { environment(\.colorScheme, scheme).id(scheme) }
 
     /// The rows of a menu that hangs from a bar's button: they are rows, with their titles, and
     /// not more of the bar's buttons.
@@ -119,6 +120,27 @@ extension Label where Title == Text, Icon == CarvedIcon {
     }
 }
 
+/// The app's name in the brush's hand, carved into the felt.
+struct Wordmark: View {
+    var height: CGFloat
+    /// Whether the felt is light.
+    let light: Bool
+    @Environment(\.displayScale) private var scale
+
+    /// Where its outlines lie in their own measure, with a little round them for the lit lip.
+    static let box = HeroGlyphs.paths(HeroGlyphs.han.outlines)
+        .reduce(CGRect.null) { $0.union($1.boundingBoxOfPath) }.insetBy(dx: -0.1, dy: -0.1)
+
+    var body: some View {
+        let width = (height * Self.box.width / Self.box.height).rounded()
+        Image(uiImage: IconStore.wordmark(width: width, on: light ? .feltLight : .feltDark, scale: scale))
+            .frame(width: width, height: height)
+            .accessibilityElement()
+            .accessibilityLabel(Text(verbatim: "翰墨"))
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// The icons as pictures, drawn once each.
 enum IconStore {
     private static let cache = NSCache<NSString, UIImage>()
@@ -149,6 +171,14 @@ enum IconStore {
             guard let cut = IconArt.engraved(icon, pixels: pixels, on: ground) else { return nil }
             let image = UIImage(cgImage: cut, scale: scale, orientation: .up)
             return image.withRenderingMode(.alwaysOriginal)
+        }
+    }
+
+    /// 翰墨, as the welcome page has it, carved into a surface: a square picture `width` across.
+    static func wordmark(width: CGFloat, on ground: IconGround, scale: CGFloat) -> UIImage {
+        picture("wordmark-\(width)-\(scale)-\(ground.hollow)-\(ground.lip)-\(ground.pale)-\(ground.depth)-\(ground.shade)") {
+            IconArt.engraved(HeroGlyphs.paths(HeroGlyphs.han.outlines), box: Wordmark.box, pixels: Int((width * scale).rounded()), on: ground)
+                .map { UIImage(cgImage: $0, scale: scale, orientation: .up).withRenderingMode(.alwaysOriginal) }
         }
     }
 

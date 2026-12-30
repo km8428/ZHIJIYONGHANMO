@@ -649,6 +649,23 @@ enum IconArt {
         return carve(cut, outline: outline, pixels: pixels, on: ground)
     }
 
+    /// Outlines carved the same way, in the middle of a square `pixels` across. `outlines` are in
+    /// a measure of their own, y growing downwards; `box` is what of it the square takes in.
+    static func engraved(_ outlines: [CGPath], box: CGRect, pixels: Int, on ground: IconGround) -> CGImage? {
+        guard let context = bitmap(pixels) else { return nil }
+        let k = CGFloat(pixels) / max(box.width, box.height)
+        context.translateBy(x: CGFloat(pixels) / 2, y: CGFloat(pixels) / 2)
+        context.scaleBy(x: k, y: -k)
+        context.translateBy(x: -box.midX, y: -box.midY)
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        for path in outlines {
+            context.addPath(path)
+            context.fillPath()
+        }
+        guard let cut = context.makeImage() else { return nil }
+        return carve(cut, outline: cut, pixels: pixels, on: ground)
+    }
+
     /// A round well cut into the surface, `pixels` across with room for its lip: the seat of a
     /// button, shallower than what is carved in it.
     static func well(pixels: Int, on ground: IconGround, corner: CGFloat = 0.5) -> CGImage? {
@@ -782,6 +799,10 @@ struct IconGround: Equatable {
     static let menu = IconGround(hollow: 0.6, shade: 1, lip: 0.7, lipDepth: 0.9, depth: 1.15)
     /// Something dark: graphite, rosewood, ebony.
     static let dark = IconGround(hollow: 0.6, shade: 0.68, lip: 0.62, lipDepth: 1.1, depth: 1, floor: 0.2, pale: 0.5)
+    /// 翰墨 pressed into the home's felt. The wool is rough, and swallows a shallow cut: it is
+    /// deeper than an icon's in something light, or in something dark.
+    static let feltLight = IconGround(hollow: 0.5, shade: 0.6, lip: 0.65, lipDepth: 0.9, depth: 0.9)
+    static let feltDark = IconGround(hollow: 0.6, shade: 0.78, lip: 0.32, lipDepth: 0.8, depth: 0.9, pale: 0.4)
     /// A switch that is on, all but black: the cut is paler than in other dark things, to be told
     /// at a glance, yet leaves its lit lip the brightest. Its shade is short, or it blurs the edge.
     static let ink = IconGround(hollow: 0.6, shade: 0.7, lip: 0.95, lipDepth: 1, depth: 0.8, pale: 0.66)

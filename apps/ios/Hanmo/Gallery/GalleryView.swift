@@ -36,9 +36,22 @@ struct GalleryView: View {
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @CurrentDesk private var desk
-    private var cream: Color { desk.textColor }
+    @EnvironmentObject private var asked: NewSheetAsk
+    /// What is lettered in the bar. The felt runs up under it, but where the system has its column
+    /// down the right the bar's buttons stand there, on the desk.
+    private var cream: Color { asked.columned ? desk.textColor : onFelt }
+    /// The one mat of felt all the works lie on, and what is lettered on it.
+    @CurrentFelt private var felt
+    private var onFelt: Color { felt.textColor }
+    /// The mat has been scrolled up until its head is off the screen.
+    @State private var scrolled = false
+    /// The heading has been scrolled up clear of where the bar has its title.
+    @State private var headingGone = false
+    private var feltScheme: ColorScheme { felt.isLight ? .light : .dark }
     @Environment(\.underPage) private var underPage
-    private var scheme: ColorScheme { desk.isLight ? .light : .dark }
+    /// What the status bar goes by: it is over the desk until the felt is scrolled up under it.
+    private var statusScheme: ColorScheme { !asked.columned && scrolled ? feltScheme : desk.isLight ? .light : .dark }
+    private var scheme: ColorScheme { asked.columned ? (desk.isLight ? .light : .dark) : feltScheme }
 
     private var folder: WorkFolder? { store.folders.first { $0.id == folderID } }
     private var shownWorks: [Artwork] { store.shown(in: folder?.id) }
@@ -47,18 +60,38 @@ struct GalleryView: View {
     var body: some View {
         NavigationStack {
             content
-                .background { WoodSurface().ignoresSafeArea() }
+                .background {
+                    ZStack {
+                        WoodSurface()
+                        // The bar's softening is mostly a fading out, which shows what is behind the
+                        // works, and that is not blurred: the weave of the desk, or wool, looked
+                        // printed on the paper. So it is a plain colour there, down to the foot of
+                        // the bar: that of paper, which the felt's own grey made look dingy, or a
+                        // dark felt's own.
+                        if !asked.columned, scrolled {
+                            let plain = felt.isLight ? Color(red: 0.965, green: 0.955, blue: 0.93) : felt.rgb.color
+                            VStack(spacing: 0) {
+                                plain.frame(height: 130)
+                                LinearGradient(colors: [plain, plain.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 30)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                    .ignoresSafeArea()
+                }
+                // The bar stands a little lower than the system has it, and the felt with it, whose
+                // head would be against the island otherwise.
+                .background { BarLowered(by: compact && !asked.columned ? 10 : 0).frame(width: 0, height: 0) }
                 .galleryBarEdge()
                 .navigationTitle(navTitle)
                 .toolbarTitleDisplayMode(.inlineLarge)
-                .modifier(Subtitle(text: selecting ? nil : Text("\(shownWorks.count) 件作品")))
                 .toolbar { toolbar }
-                // Told outright: left to itself the system goes by how light the desk is under the bar, and
+                // Told outright: left to itself the system goes by how light it is under the bar, and
                 // on one of a middle tone gives the title and the status bar the other colour than ours.
-                .toolbarColorScheme(underPage ?? scheme, for: .navigationBar)
+                .toolbarColorScheme(underPage ?? statusScheme, for: .navigationBar)
                 .tint(cream)
         }
-        // The bar takes its tone from the desk: light on a dark desk. Not the sheets below.
+        // The bar takes its tone from what is under it: light on something dark. Not the sheets below.
         .environment(\.colorScheme, scheme)
         .fullScreenCover(isPresented: Binding(get: { replay != nil }, set: { if !$0 { replay = nil } })) {
             if let replay {
@@ -118,14 +151,16 @@ struct GalleryView: View {
             VStack(spacing: 14) {
                 Text(folder == nil ? "案上无纸" : "文件夹是空的")
                     .font(.system(size: 26, weight: .semibold, design: .serif))
-                    .foregroundStyle(cream.opacity(0.85))
+                    .foregroundStyle(onFelt.opacity(0.85))
                 Text(folder == nil ? "点下方的「+」，开始第一幅字。" : "把作品拖到文件夹上，或在这里铺一张新纸。")
                     .font(.system(size: 15, design: .serif))
-                    .foregroundStyle(cream.opacity(0.55))
+                    .foregroundStyle(onFelt.opacity(0.7))
             }
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { mat }
+            .overlay(alignment: .topLeading) { heading }
         } else {
             ScrollView {
                 // One layout for both views, so every card keeps its identity and
@@ -134,13 +169,70 @@ struct GalleryView: View {
                     ForEach(shownFolders) { folderCard($0) }
                     ForEach(shownWorks) { card($0) }
                 }
-                // Side margins are the ones the bar's large title stands on (16 narrow, 20 wide),
-                // so the cards line up under it.
-                .padding(.horizontal, compact ? 16 : 20)
-                .padding(.vertical, compact ? 16 : 24)
+                // The heading stands on the same side margins.
+                .padding(.horizontal, compact ? 16 : 40)
+                .padding(.top, 14 + headRoom)
+                .padding(.bottom, compact ? 16 : 24)
+                .background { mat }
+                .overlay(alignment: .topLeading) { heading }
+                .onGeometryChange(for: Bool.self) { [matTop] in $0.frame(in: .global).minY + matTop < -4 } action: { scrolled = $0 }
+                .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -40 } action: { headingGone = $0 }
                 .animation(.spring(duration: ProcessInfo.processInfo.arguments.contains("-slowTransitions") ? 8 : 0.55, bounce: 0.14), value: waterfall)
             }
+            .onDeskSheetRuns()
+            .modifier(RestingBarEdge(resting: !scrolled))
         }
+    }
+
+    /// The felt: its head just takes in the name carved in it, with its corners cut round, and it
+    /// runs on past the last work, off the foot of the screen, however few there are.
+    private var mat: some View {
+        LongFeltMat(radius: 28)
+            .padding(.horizontal, compact ? 5 : 20)
+            .padding(.top, matTop)
+            .padding(.bottom, -1100)
+    }
+
+    /// With its buttons in the column the bar has no height of its own: room is left for the heading.
+    private var headRoom: CGFloat { asked.columned ? 64 : 0 }
+    private var headingHeight: CGFloat { compact ? 44 : 54 }
+    /// Where the heading begins, from the top of the works: beside the bar's buttons, their
+    /// middles in line.
+    private var headingTop: CGFloat {
+        if asked.columned { return 13 }
+        let up: CGFloat = if #available(iOS 26, *) { 33 } else { 22 }
+        return -up - headingHeight / 2
+    }
+    private var matTop: CGFloat { headingTop - (compact ? 9 : 13) }
+
+    /// The name of the app, carved in the felt, or of the folder looked into: on the felt itself,
+    /// beside the bar's buttons, and scrolled away with it.
+    private var heading: some View {
+        // Clear of the button that leads back, where that stands in the bar.
+        let back: CGFloat = folder != nil && !asked.columned ? 70 : 0
+        return HStack(alignment: .lastTextBaseline, spacing: 12) {
+            if selecting {
+                // Once this is scrolled away the bar has it, where it can, and not both.
+                if asked.columned || !headingGone {
+                    Text("已选 \(selection.count) 件").font(.system(size: 26, weight: .semibold, design: .serif))
+                }
+            } else {
+                if let folder {
+                    Text(verbatim: folder.name).font(.system(size: 26, weight: .semibold, design: .serif))
+                } else {
+                    Wordmark(height: headingHeight, light: felt.isLight).alignmentGuide(.lastTextBaseline) { $0[.bottom] - 8 }
+                }
+                Text("\(shownWorks.count) 件作品").font(.system(size: 13)).opacity(0.7)
+            }
+        }
+        .lineLimit(1)
+        .foregroundStyle(onFelt)
+        .frame(height: headingHeight)
+        .padding(.leading, (compact ? 16 : 40) + back)
+        // Clear of the bar's buttons on the right.
+        .padding(.trailing, 76)
+        .offset(y: headingTop)
+        .allowsHitTesting(false)
     }
 
     // MARK: Toolbar
@@ -148,9 +240,8 @@ struct GalleryView: View {
     private var compact: Bool { sizeClass == .compact }
 
     private var navTitle: Text {
-        if selecting { return Text("已选 \(selection.count) 件") }
-        if let folder { return Text(verbatim: folder.name) }
-        return Text(verbatim: "翰墨")
+        // The rest is on the felt: see `heading`.
+        selecting && !asked.columned && headingGone ? Text("已选 \(selection.count) 件") : Text(verbatim: "")
     }
 
     @ToolbarContentBuilder
@@ -231,7 +322,7 @@ struct GalleryView: View {
                     } label: {
                         Label("更多", icon: .ellipsis)
                     }
-                    .onDeskBar(desk)
+                    .onBar(over: scheme)
                 }
             }
             NewSheetBarItem()
@@ -306,11 +397,12 @@ struct GalleryView: View {
         return waterfall ? .easeOut(duration: 0.12 * slow) : .easeIn(duration: 0.22 * slow).delay(0.3 * slow)
     }
 
-    private func thumbnail(_ work: Artwork) -> some View {
+    /// `onFelt`: a couplet's sheets lie straight on the mat, with no board of their own behind them.
+    private func thumbnail(_ work: Artwork, onFelt: Bool = false) -> some View {
         ZStack {
             if let part = work.couplet {
                 // Not a sheet but what its sheets hang on: each of them has its own edge.
-                CoupletThumbnail(sheets: store.members(of: work), spec: part.spec)
+                CoupletThumbnail(sheets: store.members(of: work), spec: part.spec, backed: !onFelt)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else if let image = store.thumbnail(for: work) {
                 Image(uiImage: image)
@@ -337,7 +429,7 @@ struct GalleryView: View {
     private func card(_ work: Artwork) -> some View {
         let selected = selection.contains(work.id)
         return VStack(spacing: waterfall ? 0 : 12) {
-            thumbnail(work)
+            thumbnail(work, onFelt: true)
                 .overlay(alignment: .topLeading) {
                     if store.isSample(work) { SampleMark() }
                 }
@@ -367,11 +459,11 @@ struct GalleryView: View {
             VStack(spacing: 3) {
                 Text(work.title)
                     .font(.system(size: 16, weight: .semibold, design: .serif))
-                    .foregroundStyle(cream)
+                    .foregroundStyle(onFelt)
                     .lineLimit(1)
                 Text(verbatim: "\(caption(work)) · \(work.updatedAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(.system(size: 12))
-                    .foregroundStyle(cream.opacity(0.5))
+                    .foregroundStyle(onFelt.opacity(0.7))
                     .lineLimit(1)
             }
             .frame(height: waterfall ? 0 : nil, alignment: .top)
@@ -379,7 +471,8 @@ struct GalleryView: View {
             .animation(captionFade, value: waterfall)
             .accessibilityHidden(waterfall)
         }
-        .opacity(selecting && !selected ? 0.75 : 1)
+        // In shade, and not see-through: the felt would show in the paper.
+        .colorMultiply(Color(white: selecting && !selected ? 0.82 : 1))
         .contentShape(Rectangle())
         .onTapGesture {
             // Its ink is still being written.
@@ -480,8 +573,8 @@ struct GalleryView: View {
             .frame(width: w, height: h, alignment: .bottom)
             ZStack(alignment: .bottom) {
                 back.fill(.regularMaterial)
-                    .overlay(back.fill(cream.opacity(0.10)))
-                    .overlay(back.stroke(cream.opacity(0.18), lineWidth: 1))
+                    .overlay(back.fill(onFelt.opacity(0.10)))
+                    .overlay(back.stroke(onFelt.opacity(0.18), lineWidth: 1))
                     .shadow(color: .black.opacity(0.16), radius: 5, y: 3)
                 pile
                 // Frosted glass: what stands behind it, softened, under a milky sheen.
@@ -489,11 +582,11 @@ struct GalleryView: View {
                     .frame(width: w, height: h)
                     // Nothing shows through the panel itself: everything behind it is redrawn
                     // out of focus, so it stays frosted when the panel tips open.
-                    .background(RGB((desk.light.r + desk.dark.r) / 2, (desk.light.g + desk.dark.g) / 2, (desk.light.b + desk.dark.b) / 2).color)
+                    .background(felt.rgb.color)
                     .overlay {
                         ZStack(alignment: .bottom) {
-                            back.fill(cream.opacity(0.16))
-                            back.stroke(cream.opacity(0.3), lineWidth: 2)
+                            back.fill(onFelt.opacity(0.16))
+                            back.stroke(onFelt.opacity(0.3), lineWidth: 2)
                             pile
                         }
                         .blur(radius: 4)
@@ -507,7 +600,7 @@ struct GalleryView: View {
                     .overlay(alignment: .bottom) {
                         if inside.isEmpty {
                             IconView(.tray, size: 39, carved: .dark)
-                                .foregroundStyle(cream.opacity(0.35))
+                                .foregroundStyle(onFelt.opacity(0.35))
                                 .frame(height: frontHeight)
                         }
                     }
@@ -516,7 +609,7 @@ struct GalleryView: View {
             }
             .frame(width: w, height: h)
             .frame(maxWidth: .infinity)
-            .environment(\.colorScheme, scheme)
+            .environment(\.colorScheme, feltScheme)
             .animation(.spring(duration: 0.35, bounce: 0.25), value: open)
         }
     }
@@ -540,7 +633,7 @@ struct GalleryView: View {
                                         inside[i].paper.tint.color
                                     }
                                 } else if !inside.isEmpty {
-                                    cream.opacity(0.07)
+                                    onFelt.opacity(0.07)
                                 }
                             }
                         if i < inside.count {
@@ -554,17 +647,17 @@ struct GalleryView: View {
         }
         .padding(14)
         .background(shape.fill(.regularMaterial))
-        .overlay(shape.fill(cream.opacity(0.08)))
-        .overlay(shape.strokeBorder(cream.opacity(0.2), lineWidth: 1))
+        .overlay(shape.fill(onFelt.opacity(0.08)))
+        .overlay(shape.strokeBorder(onFelt.opacity(0.2), lineWidth: 1))
         .overlay {
             if inside.isEmpty {
                 IconView(.tray, size: 39, carved: .dark)
-                    .foregroundStyle(cream.opacity(0.35))
+                    .foregroundStyle(onFelt.opacity(0.35))
             }
         }
         .aspectRatio(1, contentMode: .fit)
         .shadow(color: .black.opacity(0.1), radius: 1.5, y: 1)
-        .environment(\.colorScheme, scheme)
+        .environment(\.colorScheme, feltScheme)
     }
 
     private func folderCard(_ item: WorkFolder) -> some View {
@@ -588,11 +681,11 @@ struct GalleryView: View {
             VStack(spacing: 3) {
                 Text(item.name)
                     .font(.system(size: 16, weight: .semibold, design: .serif))
-                    .foregroundStyle(cream)
+                    .foregroundStyle(onFelt)
                     .lineLimit(1)
                 Text("\(inside.count) 件作品")
                     .font(.system(size: 12))
-                    .foregroundStyle(cream.opacity(0.5))
+                    .foregroundStyle(onFelt.opacity(0.7))
             }
             .frame(height: waterfall ? 0 : nil, alignment: .top)
             .opacity(waterfall ? 0 : 1)
@@ -694,10 +787,55 @@ struct NewWorkSheet: View {
     }
 }
 
+/// Moves the navigation bar it is under down from the status bar, and with it all that is laid out
+/// from the bar. SwiftUI's own insets, put around the stack, do not reach the bar.
+private struct BarLowered: UIViewControllerRepresentable {
+    let by: CGFloat
+
+    func makeUIViewController(context: Context) -> Finder { Finder() }
+    func updateUIViewController(_ finder: Finder, context: Context) {
+        finder.by = by
+        finder.lower()
+    }
+
+    final class Finder: UIViewController {
+        var by: CGFloat = 0
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            lower()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            lower()
+        }
+
+        func lower() {
+            guard let bar = navigationController, bar.additionalSafeAreaInsets.top != by else { return }
+            bar.additionalSafeAreaInsets.top = by
+        }
+    }
+}
+
+/// While the works are at rest the felt under the bar, with the name carved in it, is left sharp:
+/// the bar softens only what is scrolled up under it.
+private struct RestingBarEdge: ViewModifier {
+    let resting: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.scrollEdgeEffectHidden(resting, for: .top)
+        } else {
+            content
+        }
+    }
+}
+
 private extension View {
-    /// The bar over the gallery has no fill of its own, so the wood runs up under the title.
-    /// Where the system can, sheets scrolling up under it soften into a progressive blur
-    /// instead of running sharp into the title and buttons.
+    /// The bar has no fill of its own, so what is under it runs up under the buttons. Where the
+    /// system can, what is scrolled up there softens into a progressive blur instead of running
+    /// sharp into the buttons.
     @ViewBuilder
     func galleryBarEdge() -> some View {
         if #available(iOS 26, *) {
@@ -713,6 +851,8 @@ struct CoupletThumbnail: View {
     @EnvironmentObject private var store: ArtworkStore
     let sheets: [Artwork]
     let spec: CoupletSpec
+    /// Whether there is a shaded board behind the sheets.
+    var backed = true
 
     var body: some View {
         if spec.single { doufang } else { hung }
@@ -724,7 +864,7 @@ struct CoupletThumbnail: View {
             .aspectRatio(1, contentMode: .fit)
             .overlay {
                 ZStack {
-                    Color.black.opacity(0.12)
+                    Color.black.opacity(backed ? 0.12 : 0)
                     if let work = sheets.first, let image = store.thumbnail(for: work) {
                         // Thumbnails are kept without transparency: the diamond is cut out again here.
                         Image(uiImage: image).resizable().modifier(TornDiamond()).padding(8)
@@ -749,7 +889,7 @@ struct CoupletThumbnail: View {
                 GeometryReader { geo in
                     let k = geo.size.width / (hanging.size.width + 2 * pad)
                     ZStack(alignment: .topLeading) {
-                        Color.black.opacity(0.12)
+                        Color.black.opacity(backed ? 0.12 : 0)
                         ForEach(hanging.places, id: \.role) { place in
                             let work = sheets.first { $0.couplet?.role == place.role }
                             Group {
@@ -807,8 +947,8 @@ private struct GalleryLayout: Layout {
     var phone = false
 
     private func frames(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], height: CGFloat) {
-        let gap: CGFloat = waterfall ? 12 : (phone ? 16 : 34)
-        let rowGap: CGFloat = waterfall ? 12 : (phone ? 22 : 38)
+        let gap: CGFloat = waterfall ? 14 : (phone ? 16 : 34)
+        let rowGap: CGFloat = waterfall ? 14 : (phone ? 22 : 38)
         let count = phone ? 2 : max(1, Int((width + gap) / (230 + gap)))
         let column = (width - CGFloat(count - 1) * gap) / CGFloat(count)
         // A card never grows past this, however wide the column.
@@ -862,6 +1002,8 @@ private struct SampleMark: View {
         Text("示例")
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.white)
+            // Whole on the narrowest sheet too.
+            .fixedSize()
             .padding(.horizontal, 7)
             .frame(height: 20)
             .background(Capsule().fill(.black.opacity(0.45)))
@@ -958,10 +1100,14 @@ struct HomeTabs: View {
     @CurrentDesk private var desk
     @Environment(\.colorScheme) private var system
     @CurrentTray private var tray
+    @CurrentFelt private var felt
     @State private var width: CGFloat = 0
     /// Whether the tabs stand on something light: the desk, or where a page fills the screen to
-    /// its foot, what lies there: the tray on the desk's own page, the sheet of paper on the settings'.
+    /// its foot, what lies there: the felt under the works, the tray on the desk's own page, the
+    /// sheet of paper on the settings'.
     private var light: Bool {
+        // The felt under the works runs to the head of the screen as well as to its foot.
+        if !columned, tab == .home { return felt.isLight }
         guard !columned, width < DeskStylePage.besideFrom else { return desk.isLight }
         switch tab {
         case .desk: return !tray.dark
@@ -1034,6 +1180,8 @@ struct HomeTabs: View {
     private var works: some View {
         GalleryView(frames: frames, newRequest: newRequest, onOpen: onOpen)
             .environment(\.colorScheme, desk.isLight ? .light : .dark)
+            // The felt under the works set to 自动 goes by the theme, as on the desk.
+            .environment(\.systemScheme, system)
     }
 
     private var settings: some View {
