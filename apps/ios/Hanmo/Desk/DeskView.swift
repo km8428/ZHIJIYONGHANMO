@@ -144,7 +144,7 @@ struct DeskView: View {
                 }
                 // The desk runs on under the bar.
                 .toolbarBackground(.hidden, for: .navigationBar)
-                .modifier(DeskTitle(title: $artwork.title, hidden: titleless || tall))
+                .modifier(DeskTitle(title: $artwork.title, hidden: titleless || tall, onLight: desk.isLight))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarRole(.editor)
                 .toolbarTitleMenu {
@@ -1586,6 +1586,8 @@ private struct PaperChoiceSheet<Choices: View>: ViewModifier {
 private struct DeskTitle: ViewModifier {
     @Binding var title: String
     let hidden: Bool
+    /// The desk under the bar is a light one.
+    let onLight: Bool
 
     func body(content: Content) -> some View {
         // Set from a view behind the desk, not on the desk itself: with the two ways round the
@@ -1596,6 +1598,45 @@ private struct DeskTitle: ViewModifier {
                 Color.clear.navigationTitle("")
             } else {
                 Color.clear.navigationTitle($title)
+            }
+        }
+        .background {
+            if #unavailable(iOS 18) { BarTone(style: onLight ? .light : .dark).allowsHitTesting(false) }
+        }
+    }
+}
+
+/// Tells the navigation bar over it whether it is on something light or dark. For iOS 17, where
+/// `toolbarColorScheme` does not reach the title of a bar whose background is hidden, and leaves
+/// it black on a dark desk.
+private struct BarTone: UIViewRepresentable {
+    let style: UIUserInterfaceStyle
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ probe: Probe, context: Context) { probe.style = style }
+
+    final class Probe: UIView {
+        var style = UIUserInterfaceStyle.unspecified {
+            didSet { if style != oldValue { dress() } }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            dress()
+        }
+
+        private func dress(retry: Bool = true) {
+            guard window != nil else { return }
+            var responder: UIResponder? = self
+            while let r = responder {
+                if let bar = (r as? UINavigationController)?.navigationBar ?? (r as? UIViewController)?.navigationController?.navigationBar {
+                    bar.overrideUserInterfaceStyle = style
+                    return
+                }
+                responder = r.next
+            }
+            if retry {
+                DispatchQueue.main.async { [weak self] in self?.dress(retry: false) }
             }
         }
     }

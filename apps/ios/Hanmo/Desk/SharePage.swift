@@ -28,44 +28,43 @@ struct SharePage<Controls: View>: View {
     @ViewBuilder let controls: Controls
 
     @Environment(\.dismiss) private var dismiss
-    @State private var size: CGSize = .zero
     @State private var controlsHeight: CGFloat = 0
-
-    private var wide: Bool { size.width >= 520 && size.width > size.height }
 
     var body: some View {
         NavigationStack {
-            page
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                // Under the share button, for the system's sheet to point at where it is a popover.
-                .overlay(alignment: .topTrailing) {
-                    ShareAnchor(anchor: anchor).frame(width: 44, height: 1).padding(.trailing, 16)
+            // Read as it is laid out, not kept from `onGeometryChange`: on iOS 17 that tells the
+            // sizes the page is tried at as it comes up, and never the one it ends with.
+            GeometryReader { room in
+                page(in: room.size)
+                    .frame(width: room.size.width, height: room.size.height)
+            }
+            // Under the share button, for the system's sheet to point at where it is a popover.
+            .overlay(alignment: .topTrailing) {
+                ShareAnchor(anchor: anchor).frame(width: 44, height: 1).padding(.trailing, 16)
+            }
+            .background { Color(.systemGroupedBackground).ignoresSafeArea() }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                BarGroup(placement: .topBarLeading, tint: .primary, single: true) {
+                    Button { dismiss() } label: { Label("关闭", icon: .xmark) }
                 }
-                .background { Color(.systemGroupedBackground).ignoresSafeArea() }
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .toolbar {
-                    BarGroup(placement: .topBarLeading, tint: .primary, single: true) {
-                        Button { dismiss() } label: { Label("关闭", icon: .xmark) }
-                    }
-                    BarGroup(placement: .topBarTrailing, tint: .primary, single: true) {
-                        // An icon whatever goes on: the Duo's column takes nothing else, and puts
-                        // a button that turns into a spinner at the foot of the page.
-                        Button(action: share) { Label("分享", icon: .share) }
-                            .disabled(working || preview == nil)
-                    }
+                BarGroup(placement: .topBarTrailing, tint: .primary, single: true) {
+                    // An icon whatever goes on: the Duo's column takes nothing else, and puts
+                    // a button that turns into a spinner at the foot of the page.
+                    Button(action: share) { Label("分享", icon: .share) }
+                        .disabled(working || preview == nil)
                 }
+            }
         }
         .panelScheme()
     }
 
-    /// The outside of a folded Duo is wide too, but has little to spare.
-    private var side: CGFloat { size.width < 700 ? 16 : 24 }
-
     @ViewBuilder
-    private var page: some View {
-        if wide {
+    private func page(in size: CGSize) -> some View {
+        // The outside of a folded Duo is wide too, but has little to spare.
+        let side: CGFloat = size.width < 700 ? 16 : 24
+        if size.width >= 520, size.width > size.height {
             HStack(spacing: 0) {
                 picture.padding(.leading, side).padding(.vertical, 20)
                 ScrollView {
