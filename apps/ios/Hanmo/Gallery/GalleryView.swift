@@ -963,7 +963,9 @@ struct HomeTabs: View {
         look.configureWithDefaultBackground()
         for item in [look.stackedLayoutAppearance, look.inlineLayoutAppearance, look.compactInlineLayoutAppearance] {
             item.selected.iconColor = .label
-            item.selected.titleTextAttributes = [.foregroundColor: UIColor.label]
+            // iOS 17 cuts the chosen tab's name short once this is set, and has the accent colour
+            // for it anyway, which is the same.
+            if #available(iOS 18, *) { item.selected.titleTextAttributes = [.foregroundColor: UIColor.label] }
         }
         UITabBar.appearance().standardAppearance = look
         UITabBar.appearance().scrollEdgeAppearance = look

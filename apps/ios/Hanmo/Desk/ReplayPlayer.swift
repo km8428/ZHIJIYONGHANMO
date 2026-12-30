@@ -42,6 +42,9 @@ final class ReplayPlayer: NSObject, ObservableObject {
     @Published private(set) var ready = false
     let clock = ReplayClock()
     let sheet = Pane(), snow = Pane()
+    /// The picture they lie in, and which one it is of all that were made.
+    private weak var board: UIView?
+    private var number = 0
     private(set) var stage: WritingStage?
     private(set) var scene: ReplayScene?
 
@@ -135,6 +138,17 @@ final class ReplayPlayer: NSObject, ObservableObject {
         let across = SIMD2(Float(stage.renderer.width) / place.z, Float(stage.renderer.height) / place.w)
         visible = (SIMD2(-place.x, -place.y) * across, SIMD2(1 - place.x, 1 - place.y) * across)
         redraw()
+    }
+
+    /// Whether `view` is to have the two layers. Where the page is laid out the other way round a
+    /// new picture takes the place of the old, which may be told of a change once more before it
+    /// goes: it would take them back, and be gone with them.
+    func lies(in view: UIView, number new: Int) -> Bool {
+        if board === view { return true }
+        guard board == nil || new > number else { return false }
+        board = view
+        number = new
+        return true
     }
 
     // MARK: Playing

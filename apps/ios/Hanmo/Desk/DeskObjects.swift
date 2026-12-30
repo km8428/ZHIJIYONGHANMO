@@ -72,9 +72,15 @@ struct SurfaceTile: View {
                         .frame(minWidth: Self.corner.width, minHeight: Self.corner.height)
                 }
                 .clipped()
-        } else if let picture = UIImage(named: name) {
-            Rectangle().fill(ImagePaint(image: Image(uiImage: picture), scale: width / max(1, picture.size.width)))
+        } else if let picture = UIImage(named: name)?.cgImage {
+            Self.tiled(picture, width: width)
         }
+    }
+
+    /// `picture` over and over, each `width` points wide. Not an `ImagePaint`: iOS 17 lays that
+    /// down once and draws its edges out over the rest.
+    static func tiled(_ picture: CGImage, width: CGFloat) -> some View {
+        Image(decorative: picture, scale: CGFloat(picture.width) / max(1, width)).resizable(resizingMode: .tile)
     }
 }
 
@@ -411,9 +417,8 @@ private struct PagePaper: View {
         let sheet = ZStack {
             Rectangle().fill(dark ? Self.night : paper.tint.color)
             // The tooth of the paper, as on the sheets in the tray.
-            if UIImage(named: "Desk-matte") != nil {
-                Rectangle()
-                    .fill(ImagePaint(image: Image("Desk-matte"), scale: 0.22))
+            if let tooth = UIImage(named: "Desk-matte"), let picture = tooth.cgImage {
+                SurfaceTile.tiled(picture, width: tooth.size.width * 0.22)
                     .blendMode(.multiply)
                     .opacity(0.35 + 0.6 * paper.grain)
             }
@@ -1281,9 +1286,8 @@ private struct PaperSheet: View {
         ZStack {
             Rectangle().fill(paper.tint.color)
             // The tooth: a photographed rough surface, stronger on the coarser papers.
-            if UIImage(named: "Desk-matte") != nil {
-                Rectangle()
-                    .fill(ImagePaint(image: Image("Desk-matte"), scale: 0.22))
+            if let tooth = UIImage(named: "Desk-matte"), let picture = tooth.cgImage {
+                SurfaceTile.tiled(picture, width: tooth.size.width * 0.22)
                     .blendMode(.multiply)
                     .opacity(0.35 + 0.6 * paper.grain)
             }

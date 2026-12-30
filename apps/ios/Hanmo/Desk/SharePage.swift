@@ -43,60 +43,56 @@ struct SharePage<Controls: View>: View {
     @ViewBuilder let controls: Controls
 
     @Environment(\.dismiss) private var dismiss
-    @State private var size: CGSize = .zero
     @State private var controlsHeight: CGFloat = 0
-    /// Where the page begins on the screen, under the bar where there is one along the top.
-    @State private var top: CGFloat = 0
-    /// And from which side of it.
-    @State private var left: CGFloat = 0
     @Environment(\.crease) private var crease
-
-    private var wide: Bool { size.width >= 520 && size.width > size.height }
 
     var body: some View {
         NavigationStack {
-            page
-                .padding(.top, step.map { max(0, $0.marks - top) } ?? 0)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { left = $0 }
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                // Under the share button, for the system's sheet to point at where it is a popover.
-                .overlay(alignment: .topTrailing) {
-                    if step == nil { ShareAnchor(anchor: anchor).frame(width: 44, height: 1).padding(.trailing, 16) }
-                }
-                .background { Color(.systemGroupedBackground).ignoresSafeArea() }
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .toolbar {
-                    if step == nil {
-                        BarGroup(placement: .topBarLeading, tint: .primary, single: true) {
-                            Button { dismiss() } label: { Label("关闭", icon: .xmark) }
-                        }
-                    }
-                    if let step {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button(action: step.next) { Text("跳过") }.disabled(working)
-                        }
-                    } else {
-                        BarGroup(placement: .topBarTrailing, tint: .primary, single: true) {
-                            // An icon whatever goes on: the Duo's column takes nothing else, and puts
-                            // a button that turns into a spinner at the foot of the page.
-                            Button(action: share) { Label("分享", icon: .share) }
-                                .disabled(working || preview == nil)
-                        }
+            // Read as it is laid out, not kept from `onGeometryChange`: on iOS 17 that tells the
+            // sizes the page is tried at as it comes up, and never the one it ends with.
+            GeometryReader { room in
+                let place = room.frame(in: .global)
+                page(in: room.size, from: place.minX)
+                    // Clear of the marks, which may be further down than the bar.
+                    .padding(.top, step.map { max(0, $0.marks - place.minY) } ?? 0)
+                    .frame(width: room.size.width, height: room.size.height)
+            }
+            // Under the share button, for the system's sheet to point at where it is a popover.
+            .overlay(alignment: .topTrailing) {
+                if step == nil { ShareAnchor(anchor: anchor).frame(width: 44, height: 1).padding(.trailing, 16) }
+            }
+            .background { Color(.systemGroupedBackground).ignoresSafeArea() }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                if step == nil {
+                    BarGroup(placement: .topBarLeading, tint: .primary, single: true) {
+                        Button { dismiss() } label: { Label("关闭", icon: .xmark) }
                     }
                 }
+                if let step {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: step.next) { Text("跳过") }.disabled(working)
+                    }
+                } else {
+                    BarGroup(placement: .topBarTrailing, tint: .primary, single: true) {
+                        // An icon whatever goes on: the Duo's column takes nothing else, and puts
+                        // a button that turns into a spinner at the foot of the page.
+                        Button(action: share) { Label("分享", icon: .share) }
+                            .disabled(working || preview == nil)
+                    }
+                }
+            }
         }
         .panelScheme()
     }
 
-    /// The outside of a folded Duo is wide too, but has little to spare.
-    private var side: CGFloat { size.width < 700 ? 16 : 24 }
-
+    /// `left` is where on the screen the page begins, which the crease is measured across.
     @ViewBuilder
-    private var page: some View {
-        if wide {
+    private func page(in size: CGSize, from left: CGFloat) -> some View {
+        // The outside of a folded Duo is wide too, but has little to spare.
+        let side: CGFloat = size.width < 700 ? 16 : 24
+        if size.width >= 520, size.width > size.height {
             HStack(spacing: 0) {
                 picture.padding(.leading, side).padding(.trailing, crease == nil ? 0 : side).padding(.vertical, 20)
                 VStack(spacing: 0) {
@@ -106,7 +102,7 @@ struct SharePage<Controls: View>: View {
                             .padding(.vertical, 20)
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .modifier(footed)
+                    .modifier(footed(wide: true, side: side))
                 }
                 .frame(width: crease.map { max(300, size.width - ($0 - left)) } ?? min(400, max(300, size.width * 0.36)))
             }
@@ -124,7 +120,7 @@ struct SharePage<Controls: View>: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .modifier(footed)
+                .modifier(footed(wide: false, side: side))
                 .frame(height: min(controlsHeight, size.height * (step == nil ? 0.5 : 0.4)) + (step == nil ? 0 : Self.foot))
             }
         }
@@ -133,7 +129,7 @@ struct SharePage<Controls: View>: View {
     /// How much of the controls' foot the buttons there take up.
     private static var foot: CGFloat { 54 + 8 + 12 }
 
-    private var footed: Footed<some View> {
+    private func footed(wide: Bool, side: CGFloat) -> Footed<some View> {
         Footed(shown: step != nil) {
             buttons
                 .padding(.horizontal, wide ? side : 20)
@@ -495,12 +491,16 @@ private struct PictureBoard: UIViewRepresentable {
         private let light = UIHostingController(rootView: LightPane(motion: nil, began: Date(), paused: true))
         private let snow = UIHostingController(rootView: SnowPane(motion: nil, size: .zero, began: Date(), paused: true))
         private let began = Date()
+        private static var made = 0
+        private let number: Int
         /// What the light and the snow were last made for: the light goes by none of the sizes.
         private var lit: (motion: ClipMotion?, paused: Bool)?
         private var snowed: (motion: ClipMotion?, paused: Bool, end: CGSize)?
         private var going: ShapeChange.Clock?
 
         init() {
+            Self.made += 1
+            number = Self.made
             super.init(frame: .zero)
             isUserInteractionEnabled = false
             backgroundColor = .clear
@@ -616,6 +616,7 @@ private struct PictureBoard: UIViewRepresentable {
         /// The sheet that is being written on, and the snow, over what does not move and under the light.
         private func lay(_ live: LiveSheet, _ now: PictureBoard) {
             let player = live.player, layout = live.layout
+            guard player.lies(in: self, number: number) else { return }
             if player.sheet.superview !== frame_ {
                 // Told by the views they lie under: at the foot of them all they would be under the
                 // layers of the picture too.

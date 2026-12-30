@@ -335,6 +335,11 @@ struct SealDish: View {
                 .allowsHitTesting(false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .shadow(color: .black.opacity(0.4), radius: 6, x: 2, y: 5)
+            .scaleEffect(down ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.08), value: down)
+            // Over what shrinks at the touch, not in it: before iOS 18 a view inside is taken out
+            // of the window and put back as the shrinking begins, and never hears the touch end.
             .overlay {
                 PatReader { unit in
                     down = true
@@ -360,9 +365,6 @@ struct SealDish: View {
                 }
             }
         }
-        .shadow(color: .black.opacity(0.4), radius: 6, x: 2, y: 5)
-        .scaleEffect(down ? 0.97 : 1)
-        .animation(.easeOut(duration: 0.08), value: down)
         .contentShape(Circle())
         .accessibilityElement()
         .accessibilityLabel("印泥")
@@ -481,6 +483,11 @@ private struct PatReader: UIViewRepresentable {
         private lazy var haptics = SealHaptics(view: self)
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            // One whose end never came, the view having left the window under it, holds up no more.
+            if let old = touch, event?.allTouches?.contains(old) != true || old.phase == .ended || old.phase == .cancelled {
+                touch = nil
+                onUp(nil)
+            }
             guard touch == nil, let first = touches.first else { return }
             touch = first
             began = first.timestamp
