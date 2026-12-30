@@ -83,6 +83,8 @@ struct SheetEditor: View {
     enum SizeAxis: Hashable { case width, height }
 
     @Binding var spec: SheetSpec
+    /// The new work's name and kind, at the head of the deck.
+    var heading: EditorHeading?
     @EnvironmentObject private var store: ArtworkStore
     /// Width over height while 锁定比例 is on.
     @State private var ratio: Double?
@@ -104,18 +106,10 @@ struct SheetEditor: View {
 
     var body: some View {
         GeometryReader { geo in
-            if geo.size.width >= 700 {
-                HStack(spacing: 0) {
-                    SheetPreview(spec: $spec, ratio: ratio)
-                    Divider()
-                    inspector.frame(width: 384)
-                }
-            } else {
-                EditorDeck(tabs: MobileTab.allCases, tab: $mobileTab, title: \.title) { inset in
-                    SheetPreview(spec: $spec, ratio: ratio, inset: inset)
-                } tray: { tab in
-                    mobileTray(tab, decorHeight: MobileDecorTray.height(in: geo.size))
-                }
+            EditorDeck(heading: heading, tabs: MobileTab.allCases, tab: $mobileTab, title: \.title) { inset in
+                SheetPreview(spec: $spec, ratio: ratio, inset: inset)
+            } tray: { tab in
+                mobileTray(tab, tight: deckTight(geo.size, headed: heading != nil), decorHeight: MobileDecorTray.height(in: geo.size))
             }
         }
         .alert("存为常用", isPresented: $naming) {
@@ -142,31 +136,15 @@ struct SheetEditor: View {
         String(localized: "\(spec.guide.style == .none ? spec.paper.localizedName : spec.guide.style.localizedName) \(cm(spec.widthCM))×\(cm(spec.heightCM))")
     }
 
-    private var inspector: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                presetsSection
-                paperSection
-                sizeSection
-                guideSection
-                // A plain sheet is mostly for practice: its decoration is there, folded away.
-                DecorSection(decor: $spec.decor, paperID: spec.paperID, sample: spec, startsOpen: false)
-            }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 24)
-        }
-        .scrollDismissesKeyboard(.interactively)
-    }
-
     // MARK: - Mobile Control Deck (Procreate Studio HUD × Hanmo Materiality)
 
     @ViewBuilder
-    private func mobileTray(_ tab: MobileTab, decorHeight: CGFloat) -> some View {
+    private func mobileTray(_ tab: MobileTab, tight: Bool, decorHeight: CGFloat) -> some View {
         switch tab {
         case .presets: mobilePresetsTray
         case .paper: MobilePaperTray(paperID: $spec.paperID)
         case .size: mobileSizeTray
-        case .guide: mobileGuideContent
+        case .guide: mobileGuideContent(tight: tight)
         case .decor: MobileDecorTray(decor: $spec.decor, paperID: spec.paperID, sample: spec, height: decorHeight)
         }
     }
@@ -344,7 +322,7 @@ struct SheetEditor: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private var mobileGuideContent: some View {
+    private func mobileGuideContent(tight: Bool) -> some View {
         let layout = spec.guide.layout(widthCM: spec.widthCM, heightCM: spec.heightCM)
         let displayedRows = layout?.rows ?? spec.guide.rows
         let colsBinding = Binding<Double>(
@@ -360,9 +338,9 @@ struct SheetEditor: View {
             set: { spec.guide.margin = $0 / 100 }
         )
 
-        return VStack(spacing: 14) {
+        return VStack(spacing: tight ? 7 : 14) {
             // All 6 guide styles visible at once — generous tap height matching Hanmo SwatchGrid.
-            MobileGuideRow(style: $spec.guide.style)
+            MobileGuideRow(style: $spec.guide.style, tight: tight)
 
             if spec.guide.style != .none {
                 // Quiet status + comfortable inline 正方格 / 行数随纸张 toggles.
@@ -417,7 +395,7 @@ struct SheetEditor: View {
                 .padding(.horizontal, 16)
 
                 // Procreate Drawing Guide pattern: airy 2×2 Hanmo PanelSliders.
-                VStack(spacing: 16) {
+                VStack(spacing: tight ? 7 : 16) {
                     HStack(spacing: 18) {
                         PanelSlider(
                             title: "列数",
@@ -462,82 +440,7 @@ struct SheetEditor: View {
         }
     }
 
-    // MARK: 常用
-
-    private var presetsSection: some View {
-        EditorSection(title: "常用") {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(SheetPreset.builtIn) { preset in
-                        PresetCard(preset: preset, selected: preset.spec == spec) { applyPreset(preset) }
-                    }
-                    ForEach(store.presets) { preset in
-                        PresetCard(preset: preset, selected: preset.spec == spec) { applyPreset(preset) }
-                            .contextMenu {
-                                Button {
-                                    renamed = preset.name
-                                    renaming = preset
-                                } label: { Label("重命名", icon: .pencil) }
-                                Button {
-                                    store.deletePreset(preset.id)
-                                } label: { Label("删除", icon: .trash) }
-                            }
-                    }
-                    Button {
-                        newName = ""
-                        naming = true
-                    } label: {
-                        VStack(spacing: 6) {
-                            IconView(.plus, size: 23)
-                            Text("存为常用").font(.system(size: 13, weight: .medium))
-                        }
-                        .foregroundStyle(Color.accentInk)
-                        .frame(width: 104, height: 124)
-                        .background(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentInk.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(2)
-            }
-        }
-    }
-
-    // MARK: 纸质
-
-    private var paperSection: some View {
-        EditorSection(title: "纸质", summary: spec.paper.localizedDetail) {
-            PaperRow(paperID: $spec.paperID)
-        }
-    }
-
     // MARK: 尺寸
-
-    private var sizeSection: some View {
-        EditorSection(title: "尺寸", summary: String(localized: "\(cm(spec.widthCM)) × \(cm(spec.heightCM)) 厘米")) {
-            FlowChips(items: PaperSize.presets) { size in
-                EditorChip(title: LocalizedStringKey(size.name), selected: size.widthCM == spec.widthCM && size.heightCM == spec.heightCM) {
-                    spec.widthCM = size.widthCM
-                    spec.heightCM = size.heightCM
-                    if ratio != nil { ratio = size.widthCM / size.heightCM }
-                }
-            }
-            HStack(spacing: 8) {
-                ScrubField(label: "宽", value: Binding(get: { spec.widthCM }, set: { setWidth($0) }),
-                           range: SheetSpec.sizeRange, step: 1, unit: "cm")
-                ScrubField(label: "高", value: Binding(get: { spec.heightCM }, set: { setHeight($0) }),
-                           range: SheetSpec.sizeRange, step: 1, unit: "cm")
-            }
-            HStack(spacing: 6) {
-                EditorChip(title: "横竖互换", icon: .swap, selected: false) {
-                    (spec.widthCM, spec.heightCM) = (spec.heightCM, spec.widthCM)
-                    if let r = ratio { ratio = 1 / r }
-                }
-                EditorChip(title: "锁定比例", icon: ratio == nil ? .lockOpen : .lock, selected: ratio != nil) {
-                    ratio = ratio == nil ? spec.widthCM / spec.heightCM : nil
-                }
-            }
-        }
-    }
 
     private func setWidth(_ w: Double) {
         spec.widthCM = w
@@ -557,47 +460,6 @@ struct SheetEditor: View {
         let size = spec.guide.fit == .square ? String(localized: "\(cm(l.cellCM.x)) 厘米见方")
                                              : "\(cm(l.cellCM.x)) × \(cm(l.cellCM.y)) cm"
         return String(localized: "\(l.cols) × \(l.rows) 格 · \(size)")
-    }
-
-    private var guideSection: some View {
-        let layout = spec.guide.layout(widthCM: spec.widthCM, heightCM: spec.heightCM)
-        return EditorSection(title: "格子", summary: guideSummary) {
-            FlowChips(items: GuideStyle.allCases) { style in
-                EditorChip(title: LocalizedStringKey(style.name), selected: spec.guide.style == style, icon: { GuideIcon(style: style) }) {
-                    spec.guide.style = style
-                }
-            }
-            if spec.guide.style != .none {
-                HStack(spacing: 8) {
-                    Picker("排法", selection: $spec.guide.fit) {
-                        ForEach(GuideFit.allCases) { Text(LocalizedStringKey($0.name)).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 220)
-                    if spec.guide.fit == .square {
-                        EditorChip(title: "行数随纸张", selected: spec.guide.autoRows) { spec.guide.autoRows.toggle() }
-                    }
-                }
-                GridPicker(cols: layout?.cols ?? spec.guide.cols, rows: layout?.rows ?? spec.guide.rows) { c, r in
-                    spec.guide.cols = c
-                    spec.guide.rows = r
-                    spec.guide.autoRows = false
-                }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                    ScrubField(label: "列", value: Binding(get: { Double(spec.guide.cols) }, set: { spec.guide.cols = Int($0) }),
-                               range: Double(GuideConfig.countRange.lowerBound)...Double(GuideConfig.countRange.upperBound), step: 1)
-                    ScrubField(label: "行", value: Binding(get: { Double(layout?.rows ?? spec.guide.rows) },
-                                                          set: { spec.guide.rows = Int($0); spec.guide.autoRows = false }),
-                               range: Double(GuideConfig.countRange.lowerBound)...Double(GuideConfig.countRange.upperBound), step: 1)
-                    ScrubField(label: "留白", value: Binding(get: { (spec.guide.margin * 100).rounded() }, set: { spec.guide.margin = $0 / 100 }),
-                               range: GuideConfig.marginRange.lowerBound * 100...GuideConfig.marginRange.upperBound * 100, step: 1, unit: "%")
-                    ScrubField(label: "格间距", value: $spec.guide.gap, range: GuideConfig.gapRange, step: 0.5, unit: "cm")
-                }
-                Text("数字可以直接输入，也可以按住左右拖。在小网格上按住划过，选出几列几行。")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-            }
-        }
     }
 }
 
@@ -675,7 +537,7 @@ private struct SheetPreview: View {
             let refScale = max(0.1, drag?.scale ?? refFit)
             let side = min(1600, max(320, Int((max(safeW, safeH) * refScale * displayScale / 160).rounded(.up)) * 160))
             ZStack {
-                WoodSurface()
+                Color.clear
                 Group {
                     if let image {
                         Image(uiImage: image).resizable().interpolation(.high)
@@ -749,47 +611,6 @@ private struct Measure: View {
 
 // MARK: - Parts
 
-/// One group of settings, under a heading that folds it away.
-private struct EditorSection<Content: View>: View {
-    let title: LocalizedStringKey
-    var summary: String = ""
-    @ViewBuilder var content: Content
-    @State private var open: Bool
-
-    init(title: LocalizedStringKey, summary: String = "", startsOpen: Bool = true, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.summary = summary
-        self.content = content()
-        _open = State(initialValue: startsOpen)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(.snappy(duration: 0.25)) { open.toggle() }
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(title).font(.system(size: 14, weight: .semibold, design: .serif))
-                    Spacer(minLength: 8)
-                    Text(summary)
-                        .font(.system(size: 12.5).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    IconView(.chevronDown, size: 14)
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 0 : -90))
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(open ? Text("已展开") : Text("已收起"))
-            if open { content }
-        }
-        .padding(.vertical, 14)
-        .overlay(alignment: .bottom) { Divider() }
-    }
-}
-
 private struct EditorChip<Icon: View>: View {
     let title: LocalizedStringKey
     var glyph: Hanmo.Icon?
@@ -818,207 +639,6 @@ private struct EditorChip<Icon: View>: View {
 extension EditorChip where Icon == EmptyView {
     init(title: LocalizedStringKey, icon glyph: Hanmo.Icon? = nil, selected: Bool, action: @escaping () -> Void) {
         self.init(title: title, glyph: glyph, selected: selected, icon: { EmptyView() }, action: action)
-    }
-}
-
-/// Chips that wrap onto as many lines as they need.
-private struct FlowChips<Item: Hashable, Chip: View>: View {
-    let items: [Item]
-    @ViewBuilder var chip: (Item) -> Chip
-
-    var body: some View {
-        Flow(spacing: 6) {
-            ForEach(items, id: \.self) { chip($0) }
-        }
-    }
-}
-
-private struct Flow: Layout {
-    var spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
-        let width = rows.map { $0.width }.max() ?? 0
-        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1))
-        return CGSize(width: proposal.width ?? width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for row in arrange(width: bounds.width, subviews: subviews) {
-            var x = bounds.minX
-            for i in row.items {
-                let size = subviews[i].sizeThatFits(.unspecified)
-                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
-                x += size.width + spacing
-            }
-            y += row.height + spacing
-        }
-    }
-
-    private func arrange(width: CGFloat, subviews: Subviews) -> [(items: [Int], width: CGFloat, height: CGFloat)] {
-        var rows: [(items: [Int], width: CGFloat, height: CGFloat)] = []
-        var current: (items: [Int], width: CGFloat, height: CGFloat) = ([], 0, 0)
-        for i in subviews.indices {
-            let size = subviews[i].sizeThatFits(.unspecified)
-            let next = current.items.isEmpty ? size.width : current.width + spacing + size.width
-            if next > width, !current.items.isEmpty {
-                rows.append(current)
-                current = ([i], size.width, size.height)
-            } else {
-                current = (current.items + [i], next, max(current.height, size.height))
-            }
-        }
-        if !current.items.isEmpty { rows.append(current) }
-        return rows
-    }
-}
-
-/// A number that can be typed, stepped, or changed by pressing on it and dragging sideways.
-private struct ScrubField: View {
-    let label: LocalizedStringKey
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let step: Double
-    var unit: String = ""
-    @State private var text = ""
-    @State private var start: Double?
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 2) {
-            Text(label)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
-            TextField("", text: $text)
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-                .font(.system(size: 16).monospacedDigit())
-                .focused($focused)
-                .onSubmit(commit)
-            if !unit.isEmpty {
-                Text(unit).font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-            Button { set(value - step) } label: {
-                IconView(.minus, size: 17).frame(width: 26, height: 40).contentShape(Rectangle())
-            }
-            Button { set(value + step) } label: {
-                IconView(.plus, size: 17).frame(width: 26, height: 40).contentShape(Rectangle())
-            }
-        }
-        .buttonStyle(.plain)
-        .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(.primary)
-        .padding(.leading, 10)
-        .padding(.trailing, 2)
-        .frame(minHeight: 44)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
-        .overlay {
-            if start != nil { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentInk, lineWidth: 1.5) }
-        }
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 6)
-                .onChanged { g in
-                    guard !focused else { return }
-                    let from = start ?? value
-                    if start == nil { start = from }
-                    // A step for every few points: finer for half centimetres.
-                    let per: CGFloat = step < 1 ? 9 : 6
-                    set(from + Double((g.translation.width / per).rounded()) * step)
-                }
-                .onEnded { _ in start = nil }
-        )
-        .onAppear { text = show(value) }
-        .onChange(of: value) { _, new in if !focused { text = show(new) } }
-        .onChange(of: focused) { _, now in if !now { commit() } }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(label))
-        .accessibilityValue("\(show(value)) \(unit)")
-        .accessibilityAdjustableAction { direction in
-            set(value + (direction == .increment ? step : -step))
-        }
-    }
-
-    private func set(_ v: Double) {
-        let snapped = (v / step).rounded() * step
-        let clamped = min(range.upperBound, max(range.lowerBound, snapped))
-        if clamped != value { value = clamped }
-        if !focused { text = show(clamped) }
-    }
-
-    private func commit() {
-        if let v = Double(text.replacingOccurrences(of: ",", with: ".")) { set(v) }
-        text = show(value)
-    }
-
-    private func show(_ v: Double) -> String { cm(v) }
-}
-
-/// A small grid to sweep across: where the finger lifts is how many columns and rows.
-private struct GridPicker: View {
-    let cols: Int
-    let rows: Int
-    let onPick: (Int, Int) -> Void
-    @State private var hover: (c: Int, r: Int)?
-    private let maxCols = 12, maxRows = 8
-
-    var body: some View {
-        GeometryReader { geo in
-            let cell = geo.size.width / CGFloat(maxCols)
-            let shown = hover ?? (cols, rows)
-            Canvas { ctx, _ in
-                for r in 0..<maxRows {
-                    for c in 0..<maxCols {
-                        let rect = CGRect(x: CGFloat(c) * cell + 1.5, y: CGFloat(r) * cell + 1.5, width: cell - 3, height: cell - 3)
-                        let on = c < shown.c && r < shown.r
-                        let path = Path(roundedRect: rect, cornerRadius: 3)
-                        if on {
-                            ctx.fill(path, with: .color(hover != nil ? Color.accentInk : Color.accentInk.opacity(0.25)))
-                        } else {
-                            ctx.fill(path, with: .color(Color(.systemBackground)))
-                            ctx.stroke(path, with: .color(Color.primary.opacity(0.12)), lineWidth: 1)
-                        }
-                    }
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if let hover {
-                    Text("\(hover.c) 列 × \(hover.r) 行")
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Capsule().fill(.regularMaterial))
-                        .padding(6)
-                        .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { hover = at($0.location, cell: cell) }
-                    .onEnded {
-                        let p = at($0.location, cell: cell)
-                        hover = nil
-                        onPick(p.c, p.r)
-                    }
-            )
-            .onContinuousHover { phase in
-                if case .active(let location) = phase { hover = at(location, cell: cell) } else { hover = nil }
-            }
-        }
-        .aspectRatio(CGFloat(maxCols) / CGFloat(maxRows), contentMode: .fit)
-        .frame(maxWidth: 300)
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
-        .accessibilityElement()
-        .accessibilityLabel("行列")
-        .accessibilityValue("\(cols) 列 × \(rows) 行")
-    }
-
-    private func at(_ p: CGPoint, cell: CGFloat) -> (c: Int, r: Int) {
-        (min(maxCols, max(1, Int(p.x / cell) + 1)), min(maxRows, max(1, Int(p.y / cell) + 1)))
     }
 }
 
@@ -1060,79 +680,6 @@ private struct GuideIcon: View {
     }
 }
 
-/// A scrap of the paper, flecked with gold where the paper is.
-private struct PaperSwatch: View {
-    let kind: PaperKind
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 7)
-            .fill(kind.tint.color)
-            .overlay {
-                if kind.flecks > 0 {
-                    Canvas { ctx, size in
-                        var seed: UInt64 = 7
-                        func next() -> CGFloat {
-                            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                            return CGFloat(seed >> 33) / CGFloat(UInt32.max >> 1)
-                        }
-                        for _ in 0..<40 {
-                            let r = 0.5 + next() * 1.3
-                            ctx.fill(Path(ellipseIn: CGRect(x: next() * size.width, y: next() * size.height, width: r * 2, height: r * 1.4)),
-                                     with: .color(Color(red: 0.95, green: 0.8, blue: 0.4).opacity(0.85)))
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                }
-            }
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.15)))
-    }
-}
-
-private struct PresetCard: View {
-    let preset: SheetPreset
-    let selected: Bool
-    let action: () -> Void
-    @State private var image: UIImage?
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                ZStack {
-                    if let image {
-                        Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
-                            .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-                    } else {
-                        Rectangle().fill(preset.spec.paper.tint.color)
-                            .aspectRatio(preset.spec.widthCM / preset.spec.heightCM, contentMode: .fit)
-                    }
-                }
-                .frame(width: 88, height: 68)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 4)
-                Text(localized(preset.name))
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                Text("\(cm(preset.spec.widthCM))×\(cm(preset.spec.heightCM)) cm")
-                    .font(.system(size: 11.5).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(8)
-            .frame(width: 104, height: 124, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.06)))
-            .overlay {
-                if selected { RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentInk, lineWidth: 2) }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .task(id: preset.spec) {
-            image = SheetPictures.thumbnails.picture(preset.spec, longSide: 240)
-        }
-    }
-}
-
 // MARK: - Changing the sheet on the desk
 
 /// 换纸, from the desk. Paper and guides change the sheet as it is; a new size lays a new,
@@ -1165,17 +712,12 @@ struct ChangeSheetView: View {
                             .padding(.bottom, 8)
                     }
                 }
+                .editorDesk()
                 .navigationTitle("换纸")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { dismiss() }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(resized ? "换新纸" : "完成") {
-                            if resized, !PaperSwap.confirmed { confirming = true } else { onDone(spec, resized) }
-                        }
-                        .fontWeight(.semibold)
+                    EditorBarItems(done: resized ? "换新纸" : "完成", onCancel: { dismiss() }) {
+                        if resized, !PaperSwap.confirmed { confirming = true } else { onDone(spec, resized) }
                     }
                 }
                 .confirmationDialog("换纸会清空当前纸上的字迹", isPresented: $confirming, titleVisibility: .visible) {
@@ -1189,15 +731,64 @@ struct ChangeSheetView: View {
     }
 }
 
+/// The desk under a whole page of the sheet editor, up behind its bar too, so the bar's buttons
+/// float on it as the deck does and the page is not cut in two.
+private struct EditorDesk: ViewModifier {
+    @CurrentDesk private var desk
+
+    func body(content: Content) -> some View {
+        content
+            .background { WoodSurface().ignoresSafeArea() }
+            .toolbarBackground(.hidden, for: .navigationBar)
+            // The lettering goes by the desk, which may be dark while the system is light.
+            .toolbarColorScheme(desk.isLight ? .light : .dark, for: .navigationBar)
+    }
+}
+
 extension View {
+    func editorDesk() -> some View { modifier(EditorDesk()) }
+
+    /// Brings up the sheet editor: in a sheet, or on an iPhone Duo over the whole screen, where a
+    /// sheet would be a card in the middle of the opened-out inside.
+    func sheetEditor<Editor: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+                                   @ViewBuilder content: @escaping () -> Editor) -> some View {
+        modifier(SheetEditorPresentation(asked: isPresented, onDismiss: onDismiss, editor: content))
+    }
+
     /// Sheets holding the sheet editor are as large as the system allows, so the preview has room.
     @ViewBuilder
-    func sheetEditorSizing() -> some View {
+    fileprivate func sheetEditorSizing() -> some View {
         if #available(iOS 18, *) {
             presentationSizing(.page)
         } else {
             presentationDetents([.large])
         }
+    }
+}
+
+private struct SheetEditorPresentation<Editor: View>: ViewModifier {
+    private enum Way { case sheet, cover }
+
+    @Binding var asked: Bool
+    let onDismiss: (() -> Void)?
+    @ViewBuilder let editor: () -> Editor
+    /// Settled as it comes up: folding the device must not take it down and bring it up the
+    /// other way, with what was chosen lost.
+    @State private var way: Way?
+
+    private func shown(_ which: Way) -> Binding<Bool> {
+        Binding { way == which } set: { on in
+            guard !on, way == which else { return }
+            way = nil
+            asked = false
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChanged(of: asked) { on in way = on ? (BarGroup<EmptyView>.columned ? .cover : .sheet) : nil }
+            .sheet(isPresented: shown(.sheet), onDismiss: onDismiss) { editor().sheetEditorSizing() }
+            .fullScreenCover(isPresented: shown(.cover), onDismiss: onDismiss) { editor() }
     }
 }
 
@@ -1225,8 +816,12 @@ struct CoupletEditor: View {
 
     @State private var mobileTab: MobileTab
 
-    init(spec: Binding<CoupletSpec>, sizeFixed: Bool = false) {
+    /// The new work's name and kind, at the head of the deck.
+    private let heading: EditorHeading?
+
+    init(spec: Binding<CoupletSpec>, sizeFixed: Bool = false, heading: EditorHeading? = nil) {
         _spec = spec
+        self.heading = heading
         self.sizeFixed = sizeFixed
         var tab: MobileTab = sizeFixed ? .paper : .size
         #if DEBUG
@@ -1238,25 +833,17 @@ struct CoupletEditor: View {
 
     var body: some View {
         GeometryReader { geo in
-            if geo.size.width >= 700 {
-                HStack(spacing: 0) {
-                    CoupletPreview(spec: spec)
-                    Divider()
-                    inspector.frame(width: 384)
-                }
-            } else {
-                EditorDeck(tabs: MobileTab.allCases.filter { !sizeFixed || $0 != .size }, tab: $mobileTab, title: \.title) { inset in
-                    CoupletPreview(spec: spec, inset: inset)
-                } tray: { tab in
-                    // An iPhone Duo closed is short: the tray closes up to leave the couplet some height.
-                    mobileTray(tab, tight: geo.size.height < 520 && geo.size.width < 600,
-                               decorHeight: MobileDecorTray.height(in: geo.size))
-                }
+            EditorDeck(heading: heading, tabs: MobileTab.allCases.filter { !sizeFixed || $0 != .size }, tab: $mobileTab, title: \.title) { inset in
+                CoupletPreview(spec: spec, inset: inset)
+            } tray: { tab in
+                // An iPhone Duo closed is short: the tray closes up to leave the couplet some height.
+                mobileTray(tab, tight: deckTight(geo.size, headed: heading != nil),
+                           decorHeight: MobileDecorTray.height(in: geo.size))
             }
         }
     }
 
-    // MARK: The phone's deck
+    // MARK: The deck
 
     @ViewBuilder
     private func mobileTray(_ tab: MobileTab, tight: Bool, decorHeight: CGFloat) -> some View {
@@ -1289,7 +876,7 @@ struct CoupletEditor: View {
     }
 
     private func mobileSizeTray(tight: Bool) -> some View {
-        let spacing: CGFloat = tight ? 10 : 16
+        let spacing: CGFloat = tight ? 7 : 16
         return VStack(spacing: spacing) {
             AnchorSlider(title: "每联", reading: spec.single ? "单字" : "\(spec.chars) 言", index: charsIndex,
                          last: CoupletSpec.charsRange.count,
@@ -1342,82 +929,6 @@ struct CoupletEditor: View {
     }
 
     private func span(_ range: ClosedRange<Int>) -> ClosedRange<Double> { Double(range.lowerBound)...Double(range.upperBound) }
-
-    // MARK: The wide layout's column
-
-    private var sizes: String {
-        if let side = spec.squareCM { return String(localized: "斗方 \(cm(side))×\(cm(side)) cm") }
-        let line = spec.sheet(.upper), banner = spec.sheet(.banner)
-        return String(localized: "联 \(cm(line.widthCM))×\(cm(line.heightCM)) · 横批 \(cm(banner.widthCM))×\(cm(banner.heightCM)) cm")
-    }
-
-    private var inspector: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if !sizeFixed { specSection }
-                EditorSection(title: "纸质", summary: PaperKind.find(spec.paperID).localizedDetail) {
-                    PaperRow(paperID: $spec.paperID)
-                }
-                decorSection
-                EditorSection(title: "字格辅助线") {
-                    FlowChips(items: GuideStyle.allCases) { style in
-                        EditorChip(title: LocalizedStringKey(style.name), selected: spec.style == style, icon: { GuideIcon(style: style) }) {
-                            spec.style = style
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 24)
-        }
-        .scrollDismissesKeyboard(.interactively)
-    }
-
-    private var decorSection: some View {
-        DecorSection(decor: $spec.decor, paperID: spec.paperID, sample: spec.sheet(.upper), diamond: spec.single)
-    }
-
-    private var specSection: some View {
-        EditorSection(title: "对联规格", summary: sizes) {
-            // 0 stands for 单字, a 斗方.
-            FlowChips(items: [0, 5, 7, 9, 11]) { n in
-                if n == 0 {
-                    EditorChip(title: "单字", selected: spec.single) { if !spec.single { spec.squareCM = 50 } }
-                } else {
-                    EditorChip(title: "\(n) 言", selected: !spec.single && spec.chars == n) {
-                        spec.squareCM = nil
-                        spec.chars = n
-                    }
-                }
-            }
-            if let side = spec.squareCM {
-                // A 斗方 is laid as the paper comes: only its size is chosen.
-                FlowChips(items: CoupletSpec.squareSizes) { size in
-                    EditorChip(title: "\(cm(size)) cm", selected: side == size) { spec.squareCM = size }
-                }
-                Text("斗方斜放成菱形，字正写在中间。")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-            } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                    ScrubField(label: "每联", value: Binding(get: { Double(spec.chars) }, set: { spec.chars = Int($0) }),
-                               range: Double(CoupletSpec.charsRange.lowerBound)...Double(CoupletSpec.charsRange.upperBound), step: 1, unit: "")
-                    ScrubField(label: "横批", value: Binding(get: { Double(spec.bannerChars) }, set: { spec.bannerChars = Int($0) }),
-                               range: Double(CoupletSpec.bannerRange.lowerBound)...Double(CoupletSpec.bannerRange.upperBound), step: 1, unit: "")
-                    ScrubField(label: "字格", value: $spec.cellCM, range: CoupletSpec.cellRange, step: 1, unit: "cm")
-                    ScrubField(label: "字距", value: $spec.gapCM, range: CoupletSpec.gapRange, step: 0.5, unit: "cm")
-                }
-                Picker("读向", selection: $spec.rightToLeft) {
-                    Text("右起（传统）").tag(true)
-                    Text("左起").tag(false)
-                }
-                .pickerStyle(.segmented)
-                Text(spec.rightToLeft ? "上联贴在门的右边，横批从右往左读。" : "上联贴在门的左边，横批从左往右读。")
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
 }
 
 /// 换纸 for a couplet, from the desk: paper and guides, for all three sheets at once.
@@ -1436,55 +947,15 @@ struct ChangeCoupletView: View {
     var body: some View {
         NavigationStack {
             CoupletEditor(spec: $spec, sizeFixed: true)
+                .editorDesk()
                 .navigationTitle("换纸")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { dismiss() }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") {
-                            if spec.decor?.needsPro == true, !pro.isPro { paywall = true } else { onDone(spec) }
-                        }
-                        .fontWeight(.semibold)
+                    EditorBarItems(done: "完成", onCancel: { dismiss() }) {
+                        if spec.decor?.needsPro == true, !pro.isPro { paywall = true } else { onDone(spec) }
                     }
                 }
                 .sheet(isPresented: $paywall) { PaywallView(reason: .decor) }
-        }
-    }
-}
-
-/// The paper swatches in a row.
-private struct PaperRow: View {
-    @Binding var paperID: String
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(PaperKind.presets) { kind in
-                    let selected = kind.id == paperID
-                    Button {
-                        paperID = kind.id
-                    } label: {
-                        VStack(spacing: 5) {
-                            PaperSwatch(kind: kind)
-                                .frame(width: 58, height: 44)
-                                .overlay {
-                                    if selected {
-                                        RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentInk, lineWidth: 2).padding(-4)
-                                    }
-                                }
-                            Text(kind.localizedName)
-                                .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
-                                .lineLimit(1)
-                        }
-                        .padding(.top, 4)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .padding(.horizontal, 4)
         }
     }
 }
@@ -1522,7 +993,7 @@ private struct CoupletPreview: View {
             let box = max(40, min(stage.width, stage.height) - 2 * (stage.height < 240 ? 36 : 56))
             let side = min(1400, max(240, Int((box * displayScale / 160).rounded(.up)) * 160))
             ZStack {
-                WoodSurface()
+                Color.clear
                 Group {
                     if let image = line {
                         Image(uiImage: image).resizable().interpolation(.high)
@@ -1557,7 +1028,7 @@ private struct CoupletPreview: View {
             let origin = CGPoint(x: (stage.width - hanging.size.width * scale) / 2, y: (stage.height - hanging.size.height * scale) / 2)
             let side = min(1400, max(240, Int((max(spec.sheet(.upper).heightCM, spec.sheet(.banner).widthCM) * scale * displayScale / 160).rounded(.up)) * 160))
             ZStack(alignment: .topLeading) {
-                WoodSurface()
+                Color.clear
                 ForEach(hanging.places, id: \.role) { place in
                     let r = CGRect(x: origin.x + place.rect.minX * scale, y: origin.y + place.rect.minY * scale,
                                    width: place.rect.width * scale, height: place.rect.height * scale)
@@ -1604,7 +1075,6 @@ private struct CoupletPreview: View {
     }
 }
 
-
 /// 装饰: a whole look in one tap, or a colour and a piece for each place, mixed freely.
 private struct DecorSection: View {
     @Binding var decor: Decor?
@@ -1612,8 +1082,6 @@ private struct DecorSection: View {
     /// The sheet the looks are shown on.
     let sample: SheetSpec
     var diamond = false
-    var startsOpen = true
-    var bare = false
 
     private var value: Decor { decor ?? Decor() }
     private func set(_ change: (inout Decor) -> Void) {
@@ -1622,27 +1090,8 @@ private struct DecorSection: View {
         decor = d.isEmpty ? nil : d
     }
 
-    private var summary: String {
-        guard let decor, !decor.isEmpty else { return String(localized: "无") }
-        if let style = DecorStyle.all.first(where: { $0.decor == decor }) { return style.localizedName }
-        return DecorSlot.allCases.compactMap { decor[$0].flatMap(DecorAsset.find)?.localizedName }.joined(separator: "、")
-    }
-
-    @ViewBuilder
     var body: some View {
-        if bare {
-            VStack(alignment: .leading, spacing: 12) {
-                decorContent
-            }
-        } else {
-            EditorSection(title: "装饰", summary: summary, startsOpen: startsOpen) {
-                decorContent
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var decorContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 ForEach(DecorTone.allCases) { tone in
                     EditorChip(title: LocalizedStringKey(tone.name), selected: value.tone == tone, icon: {
@@ -1671,6 +1120,7 @@ private struct DecorSection: View {
                     }
                 }
             }
+        }
     }
 
     private func row<Tiles: View>(_ title: LocalizedStringKey, @ViewBuilder tiles: () -> Tiles) -> some View {
@@ -2181,12 +1631,13 @@ extension MobileChip where Icon == EmptyView {
 private struct MobileGuideSwatch: View {
     let style: GuideStyle
     let selected: Bool
+    var tight = false
     let action: () -> Void
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: tight ? 3 : 6) {
                 ZStack {
                     shape
                         .fill(Color.primary.opacity(selected ? 0.11 : 0.055))
@@ -2195,7 +1646,7 @@ private struct MobileGuideSwatch: View {
                         .scaleEffect(1.25)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 46)
+                .frame(height: tight ? 40 : 46)
                 .overlay(
                     shape.strokeBorder(Color.primary.opacity(selected ? 0.88 : 0.10), lineWidth: selected ? 2 : 0.75)
                 )
@@ -2241,15 +1692,127 @@ private struct TabRow: Layout {
     private func gaps(_ count: Int) -> CGFloat { spacing * CGFloat(max(0, count - 1)) }
 }
 
-// MARK: - The phone's deck, for a sheet and a couplet alike
+// MARK: - The deck, for a sheet and a couplet alike
 
 /// Whether the deck stands beside the sheet, not under it.
 private func deckBeside(_ size: CGSize) -> Bool { size.width >= 600 && size.width > size.height }
+
+/// The two buttons of the sheet editor's bar: a cross to leave, and a tick, filled with ink, to
+/// go on. They are the system's own, icons alone, so that an iPhone Duo stands them in the column
+/// under its status, where its bars' buttons belong.
+struct EditorBarItems: ToolbarContent {
+    /// What the tick does, for VoiceOver.
+    let done: LocalizedStringKey
+    let onCancel: () -> Void
+    let onDone: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button(action: onCancel) { Label("取消", icon: .xmark) }
+                .labelStyle(BarLabelStyle())
+                .accessibilityLabel("取消")
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            if #available(iOS 26, *) {
+                tick.buttonStyle(.glassProminent)
+            } else {
+                tick.buttonStyle(.borderedProminent).buttonBorderShape(.circle)
+            }
+        }
+    }
+
+    private var tick: some View {
+        Button(action: onDone) { Label { Text(done) } icon: { EditorTick() }.labelStyle(.iconOnly) }
+            .tint(Color("AccentColor"))
+            .accessibilityLabel(done)
+    }
+}
+
+/// The tick on its ink ground, which by night is a pale one. It is the page's one main button,
+/// so the cut is paler than in other dark things.
+private struct EditorTick: View {
+    @Environment(\.colorScheme) private var scheme
+
+    private static let onInk: IconGround = {
+        var ground = IconGround.ink
+        ground.pale = 0.94
+        ground.shade = 0.35
+        return ground
+    }()
+
+    var body: some View { IconView(.checkmark, size: 24, carved: scheme == .dark ? .glass : Self.onInk) }
+}
+
+/// What a new work is called, and whether it is 单张 or 对联: the first row of the deck.
+struct EditorHeading {
+    @Binding var title: String
+    @Binding var couplet: Bool
+
+    /// How much taller the deck is for it.
+    static let room: CGFloat = 54
+}
+
+private struct EditorHeadingRow: View {
+    let heading: EditorHeading
+    let typing: FocusState<Bool>.Binding
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 10) {
+            TextField(heading.couplet ? "对联名（可不填）" : "作品名（可不填）", text: heading.$title)
+                .font(.system(size: 16, design: .serif))
+                .focused(typing)
+                .submitLabel(.done)
+                .padding(.horizontal, 16)
+                .frame(height: 44)
+                .background(track)
+                .contentShape(Capsule())
+                .onTapGesture { typing.wrappedValue = true }
+            HStack(spacing: 0) {
+                segment("单张", false)
+                segment("对联", true)
+            }
+            .padding(3)
+            .frame(height: 44)
+            .background(track)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("纸")
+        }
+    }
+
+    private var track: some View {
+        Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.075))
+    }
+
+    private func segment(_ title: LocalizedStringKey, _ value: Bool) -> some View {
+        let active = heading.couplet == value
+        return Button { heading.couplet = value } label: {
+            Text(title)
+                .font(.system(size: 14, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? Color.primary : Color.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(maxHeight: .infinity)
+                .background { if active { DeckThumb(shape: Capsule()) } }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+/// Whether the page is too short for the deck at its ease, as on an iPhone Duo closed: there the
+/// bar's buttons come down the side nearly to the deck. `size` is what lies in the safe area.
+private func deckTight(_ size: CGSize, headed: Bool) -> Bool {
+    size.width < 600 && size.height < (headed ? 520 + EditorHeading.room : 520)
+}
 
 /// The preview over the whole screen, and floating at its foot a glass deck of tabs as tall as
 /// what the chosen one holds. Where the screen is wider than tall (an iPhone Duo open) the deck
 /// floats at the side instead, or there would be no height left for the preview.
 private struct EditorDeck<Tab: Hashable & Identifiable, Preview: View, Tray: View>: View {
+    var heading: EditorHeading?
     let tabs: [Tab]
     @Binding var tab: Tab
     let title: (Tab) -> LocalizedStringKey
@@ -2257,48 +1820,78 @@ private struct EditorDeck<Tab: Hashable & Identifiable, Preview: View, Tray: Vie
     @ViewBuilder var preview: (EdgeInsets) -> Preview
     @ViewBuilder var tray: (Tab) -> Tray
 
-    private static var sideWidth: CGFloat { 360 }
     @State private var height: CGFloat = 280
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var thumb
+    @FocusState private var naming: Bool
 
     var body: some View {
+        // This one gives way to the keyboard, and so tells how much of the page that covers.
+        GeometryReader { page in
+            let covered = page.safeAreaInsets.bottom
+            let beside = deckBeside(CGSize(width: page.size.width, height: page.size.height + covered))
+            // Under the sheet, the deck closes up to the name while that is typed and rises with
+            // the keyboard. Otherwise it stays where it is, under a keyboard that is not for it.
+            let rises = naming && !beside && covered > 120
+            // A keyboard makes the page no shorter: the foot of the safe area is all that is taken off.
+            let tight = !beside && deckTight(CGSize(width: page.size.width, height: page.size.height + max(0, covered - 34)), headed: heading != nil)
+            stage(beside: beside, rises: rises, tight: tight)
+                .ignoresSafeArea(.keyboard, edges: rises ? [] : .bottom)
+                .animation(.snappy(duration: 0.25), value: rises)
+        }
+    }
+
+    private func stage(beside: Bool, rises: Bool, tight: Bool) -> some View {
         GeometryReader { geo in
-            let beside = deckBeside(geo.size)
-            let foot = geo.safeAreaInsets.bottom
-            ZStack(alignment: beside ? .trailing : .bottom) {
+            let sideWidth = min(440, max(360, geo.size.width * 0.46))
+            // Above a keyboard the page already ends at the top of it.
+            let foot = rises ? 0 : geo.safeAreaInsets.bottom
+            // A Duo's column down the side, with its status and the bar's buttons in it.
+            let column = geo.safeAreaInsets.trailing
+            // Beside the sheet it hangs from the top, so the tabs stay put as the trays under them
+            // come taller and shorter.
+            ZStack(alignment: beside ? .topTrailing : .bottom) {
                 // It runs on under the home indicator, so that is covered too.
-                preview(beside ? EdgeInsets(top: 0, leading: 0, bottom: foot, trailing: Self.sideWidth + 12)
-                               : EdgeInsets(top: 0, leading: 0, bottom: height + 4 + foot, trailing: 0))
+                preview(beside ? EdgeInsets(top: 0, leading: 0, bottom: foot, trailing: sideWidth + 12 + column)
+                               : EdgeInsets(top: 0, leading: 0, bottom: height + 4 + foot, trailing: column))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .ignoresSafeArea(edges: .bottom)
-                deck
-                    .frame(maxWidth: beside ? Self.sideWidth : 520)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .simultaneousGesture(TapGesture().onEnded { naming = false })
+                deck(closed: rises, tight: tight)
+                    .frame(maxWidth: beside ? sideWidth : 520)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
                         if abs(h - height) > 1 { height = h }
                     }
                     .padding(.horizontal, 12)
+                    .padding(.top, beside ? 12 : 0)
+                    .padding(.trailing, beside ? column : 0)
                     .padding(.bottom, 4)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // A folded Duo keeps its status in a column down the side, but only the top of it: what
-            // is above here stands clear of that, and the desk and the deck have the whole width.
-            .ignoresSafeArea(.container, edges: beside ? [] : .horizontal)
+            // Only the top of that column is taken: a deck at the foot has the whole width, and
+            // one at the side stands clear of it.
+            .ignoresSafeArea(.container, edges: .horizontal)
         }
-        // The keyboard is for the title above: the deck stays where it is under it.
-        .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 
-    private var deck: some View {
+    private func deck(closed: Bool, tight: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
         return VStack(spacing: 0) {
-            tabBar
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 16)
-            Group { tray(tab) }
-                .padding(.bottom, 20)
-                .frame(maxWidth: .infinity, alignment: .top)
+            if let heading {
+                EditorHeadingRow(heading: heading, typing: $naming)
+                    .padding(.horizontal, 16)
+                    .padding(.top, tight && !closed ? 11 : 14)
+                    .padding(.bottom, closed ? 14 : 0)
+            }
+            if !closed {
+                tabBar
+                    .padding(.horizontal, 16)
+                    .padding(.top, heading == nil ? 14 : tight ? 7 : 10)
+                    .padding(.bottom, tight ? 10 : 16)
+                Group { tray(tab) }
+                    .padding(.bottom, tight ? 13 : 20)
+                    .frame(maxWidth: .infinity, alignment: .top)
+            }
         }
         // Rows that scroll sideways run on past the deck where it lies over the safe area.
         .clipShape(shape)
@@ -2527,11 +2120,12 @@ private struct MobilePaperTray: View {
 /// All the guides at once.
 private struct MobileGuideRow: View {
     @Binding var style: GuideStyle
+    var tight = false
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(GuideStyle.allCases) { item in
-                MobileGuideSwatch(style: item, selected: style == item) {
+                MobileGuideSwatch(style: item, selected: style == item, tight: tight) {
                     withAnimation(.snappy(duration: 0.2)) { style = item }
                 }
             }
@@ -2547,14 +2141,15 @@ private struct MobileDecorTray: View {
     var diamond = false
     let height: CGFloat
 
-    /// Beside the sheet there is room for it; under the sheet it leaves some for that.
+    /// Beside the sheet it has what height there is, to a point (an iPad's is plenty); under the
+    /// sheet it leaves some for that.
     static func height(in size: CGSize) -> CGFloat {
-        deckBeside(size) ? 256 : min(256, max(120, size.height * 0.36))
+        deckBeside(size) ? min(440, max(256, size.height - 260)) : min(256, max(120, size.height * 0.36))
     }
 
     var body: some View {
         ScrollView {
-            DecorSection(decor: $decor, paperID: paperID, sample: sample, diamond: diamond, startsOpen: true, bare: true)
+            DecorSection(decor: $decor, paperID: paperID, sample: sample, diamond: diamond)
                 .padding(.horizontal, 16)
                 .padding(.top, 2)
                 .padding(.bottom, 16)

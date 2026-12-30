@@ -64,7 +64,7 @@ struct GalleryView: View {
                 PlaybackView(artwork: replay.work, recording: replay.recording) { TrayThings(session: DeskSession(), paper: replay.work.paper) }
             }
         }
-        .sheet(isPresented: $creating, onDismiss: {
+        .sheetEditor(isPresented: $creating, onDismiss: {
             // The desk is presented over the gallery, so wait for this sheet to be gone.
             guard let work = created else { return }
             created = nil
@@ -82,7 +82,6 @@ struct GalleryView: View {
                 created = work
                 creating = false
             }
-            .sheetEditorSizing()
         }
         .onChanged(of: newRequest) { _ in startNew() }
         .sheet(item: $paywall) { PaywallView(reason: $0) }
@@ -640,36 +639,22 @@ struct NewWorkSheet: View {
     @State private var spec = SheetSpec()
     @State private var coupletSpec = CoupletSpec()
 
+    private var heading: EditorHeading { EditorHeading(title: $title, couplet: $couplet) }
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    TextField(couplet ? "对联名（可不填）" : "作品名（可不填）", text: $title)
-                        .font(.system(size: 17, design: .serif))
-                        .padding(.horizontal, 12)
-                        .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
-                    CoupletSwitch(couplet: $couplet)
-                }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 10)
-                Divider().ignoresSafeArea(.container, edges: .horizontal)
+            Group {
                 if couplet {
-                    CoupletEditor(spec: $coupletSpec)
+                    CoupletEditor(spec: $coupletSpec, heading: heading)
                 } else {
-                    SheetEditor(spec: $spec)
+                    SheetEditor(spec: $spec, heading: heading)
                 }
             }
+            .editorDesk()
             .navigationTitle("铺一张纸")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("开始写") { create() }
-                        .fontWeight(.semibold)
-                }
+                EditorBarItems(done: "开始写", onCancel: { dismiss() }, onDone: create)
             }
         }
         .onAppear {
@@ -705,54 +690,6 @@ struct NewWorkSheet: View {
             work = store.create(title: name.isEmpty ? String(localized: "未命名 \(store.works.count + 1)") : name, spec: spec)
         }
         onCreate(work)
-    }
-}
-
-/// 单张 or 对联, as tall and as round as the title's field beside it, which the system's segmented
-/// picker cannot be made.
-private struct CoupletSwitch: View {
-    @Binding var couplet: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var thumb
-
-    private static let radius: CGFloat = 10
-    private static let inset: CGFloat = 3
-
-    var body: some View {
-        HStack(spacing: 0) {
-            segment("单张", false)
-            segment("对联", true)
-        }
-        .padding(Self.inset)
-        .frame(height: 44)
-        .background(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).fill(Color.primary.opacity(0.06)))
-        .fixedSize(horizontal: true, vertical: false)
-        .animation(.snappy(duration: 0.22), value: couplet)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("纸")
-    }
-
-    private func segment(_ title: LocalizedStringKey, _ value: Bool) -> some View {
-        let active = couplet == value
-        return Button { couplet = value } label: {
-            Text(title)
-                .font(.system(size: 14, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? Color.primary : Color.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .frame(maxHeight: .infinity)
-                .background {
-                    if active {
-                        RoundedRectangle(cornerRadius: Self.radius - Self.inset, style: .continuous)
-                            .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color(.systemBackground))
-                            .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 3, y: 1)
-                            .matchedGeometryEffect(id: "thumb", in: thumb)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
