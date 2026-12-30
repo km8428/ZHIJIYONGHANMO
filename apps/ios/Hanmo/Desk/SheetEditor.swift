@@ -61,6 +61,22 @@ final class SheetPictures {
 /// 铺一张纸: the sheet drawn large on the desk, and everything about it beside. Used to lay a
 /// new sheet from the gallery and to change the sheet on the desk.
 struct SheetEditor: View {
+    enum MobileTab: String, CaseIterable, Identifiable {
+        case presets, paper, size, guide, decor
+        var id: String { rawValue }
+        var title: LocalizedStringKey {
+            switch self {
+            case .presets: "常用"
+            case .paper: "纸质"
+            case .size: "尺寸"
+            case .guide: "格子"
+            case .decor: "装饰"
+            }
+        }
+    }
+
+    enum SizeAxis: Hashable { case width, height }
+
     @Binding var spec: SheetSpec
     @EnvironmentObject private var store: ArtworkStore
     /// Width over height while 锁定比例 is on.
@@ -69,6 +85,19 @@ struct SheetEditor: View {
     @State private var newName = ""
     @State private var renaming: SheetPreset?
     @State private var renamed = ""
+    @State private var sizeAxis: SizeAxis = .width
+    @State private var deckHeight: CGFloat = 280
+    @State private var mobileTab: MobileTab = {
+        #if DEBUG
+        if let raw = UserDefaults.standard.string(forKey: "shotSheetTab"),
+           let tab = MobileTab(rawValue: raw) {
+            return tab
+        }
+        #endif
+        return .paper
+    }()
+    @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var tabNS
 
     var body: some View {
         GeometryReader { geo in
@@ -79,11 +108,18 @@ struct SheetEditor: View {
                     inspector.frame(width: 384)
                 }
             } else {
-                VStack(spacing: 0) {
-                    SheetPreview(spec: $spec, ratio: ratio)
-                        .frame(height: min(360, max(220, geo.size.height * 0.4)))
-                    Divider()
-                    inspector
+                ZStack(alignment: .bottom) {
+                    SheetPreview(spec: $spec, ratio: ratio, bottomInset: deckHeight + 16)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea(edges: .bottom)
+
+                    mobileDeck
+                        .frame(maxWidth: 520)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                            if abs(h - deckHeight) > 1 { deckHeight = h }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
                 }
             }
         }
@@ -125,6 +161,383 @@ struct SheetEditor: View {
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    // MARK: - Mobile Control Deck (Procreate Studio HUD × Hanmo Materiality)
+
+    private var mobileDeck: some View {
+        let deckShape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+        return VStack(spacing: 0) {
+            mobileTabBar
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+
+            Group {
+                switch mobileTab {
+                case .presets:
+                    mobilePresetsTray
+                case .paper:
+                    mobilePaperTray
+                case .size:
+                    mobileSizeTray
+                case .guide:
+                    mobileGuideContent
+                case .decor:
+                    ScrollView {
+                        DecorSection(decor: $spec.decor, paperID: spec.paperID, sample: spec, startsOpen: true, bare: true)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 2)
+                            .padding(.bottom, 16)
+                    }
+                    .frame(height: 256)
+                }
+            }
+            .padding(.bottom, 20)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .background(
+            deckShape
+                .fill(Color(.systemBackground).opacity(colorScheme == .dark ? 0.42 : 0.62))
+        )
+        .deskGlass(in: deckShape, interactive: false)
+        .overlay(
+            deckShape
+                .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.16), radius: 18, y: 6)
+    }
+
+    private var mobileTabBar: some View {
+        HStack(spacing: 2) {
+            ForEach(MobileTab.allCases) { tab in
+                let active = mobileTab == tab
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        mobileTab = tab
+                    }
+                } label: {
+                    Text(tab.title)
+                        .font(.system(size: 14, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? Color.primary : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 38)
+                        .background {
+                            if active {
+                                Capsule()
+                                    .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color(.systemBackground))
+                                    .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 3, y: 1)
+                                    .matchedGeometryEffect(id: "mobileSheetTab", in: tabNS)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.075)))
+    }
+
+    private var mobilePresetsTray: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(SheetPreset.builtIn) { preset in
+                    MobilePresetCard(preset: preset, selected: preset.spec == spec) {
+                        withAnimation(.snappy(duration: 0.22)) { spec = preset.spec }
+                    }
+                }
+                ForEach(store.presets) { preset in
+                    MobilePresetCard(preset: preset, selected: preset.spec == spec) {
+                        withAnimation(.snappy(duration: 0.22)) { spec = preset.spec }
+                    }
+                    .contextMenu {
+                        Button {
+                            renamed = preset.name
+                            renaming = preset
+                        } label: { Label("重命名", icon: .pencil) }
+                        Button {
+                            store.deletePreset(preset.id)
+                        } label: { Label("删除", icon: .trash) }
+                    }
+                }
+                Button {
+                    newName = ""
+                    naming = true
+                } label: {
+                    VStack(spacing: 8) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.primary.opacity(0.08))
+                                .frame(width: 40, height: 40)
+                            IconView(.plus, size: 18)
+                        }
+                        Text("存为常用")
+                            .font(.system(size: 13.5, weight: .medium))
+                    }
+                    .foregroundStyle(Color.primary.opacity(0.75))
+                    .frame(width: 108, height: 158)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.22), style: StrokeStyle(lineWidth: 1.25, dash: [5, 4]))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
+        }
+    }
+
+    private var mobilePaperTray: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                ForEach(PaperKind.presets) { kind in
+                    MobilePaperCard(kind: kind, selected: kind.id == spec.paperID) {
+                        withAnimation(.snappy(duration: 0.2)) { spec.paperID = kind.id }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(spec.paper.localizedName)
+                        .font(.system(size: 13.5, weight: .semibold, design: .serif))
+                        .foregroundStyle(.primary)
+                    Text(spec.paper.localizedDetail)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 20) {
+                    PaperTraitBar(label: "洇墨", value: spec.paper.absorbency)
+                    PaperTraitBar(label: "纸涩", value: spec.paper.friction)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private var mobileSizeTray: some View {
+        let activeValue = Binding<Double>(
+            get: { sizeAxis == .width ? spec.widthCM : spec.heightCM },
+            set: { if sizeAxis == .width { setWidth($0) } else { setHeight($0) } }
+        )
+        return VStack(spacing: 18) {
+            // Compact format preset pills (Hanmo ChoiceChip materiality + mini aspect ratio icon).
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(PaperSize.presets) { size in
+                        let isSelected = size.widthCM == spec.widthCM && size.heightCM == spec.heightCM
+                        MobileSizeChip(size: size, selected: isSelected) {
+                            withAnimation(.snappy(duration: 0.22)) {
+                                spec.widthCM = size.widthCM
+                                spec.heightCM = size.heightCM
+                                if ratio != nil { ratio = size.widthCM / size.heightCM }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+
+            // Procreate Crop & Resize pattern: [宽] — [🔗] — [高] + [⇄]
+            HStack(spacing: 10) {
+                sizeAxisWell(title: "宽", value: spec.widthCM, active: sizeAxis == .width) {
+                    withAnimation(.snappy(duration: 0.18)) { sizeAxis = .width }
+                }
+
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        ratio = ratio == nil ? spec.widthCM / spec.heightCM : nil
+                    }
+                } label: {
+                    IconView(ratio == nil ? .lockOpen : .lock, size: 16)
+                        .foregroundStyle(ratio != nil ? Color(.systemBackground) : Color.primary.opacity(0.68))
+                        .frame(width: 44, height: 44)
+                        .background(
+                            Circle().fill(ratio != nil ? Color.primary.opacity(0.88) : Color.primary.opacity(0.08))
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("锁定比例")
+                .accessibilityAddTraits(ratio != nil ? .isSelected : [])
+
+                sizeAxisWell(title: "高", value: spec.heightCM, active: sizeAxis == .height) {
+                    withAnimation(.snappy(duration: 0.18)) { sizeAxis = .height }
+                }
+
+                Button {
+                    withAnimation(.snappy(duration: 0.24)) {
+                        (spec.widthCM, spec.heightCM) = (spec.heightCM, spec.widthCM)
+                        if let r = ratio { ratio = 1 / r }
+                    }
+                } label: {
+                    IconView(.swap, size: 16)
+                        .foregroundStyle(.primary.opacity(0.75))
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color.primary.opacity(0.08)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("横竖互换")
+            }
+            .padding(.horizontal, 16)
+
+            // Hanmo's signature PanelSlider for 1-thumb scrubbing of the active axis.
+            PanelSlider(
+                title: sizeAxis == .width ? "宽度" : "高度",
+                value: activeValue,
+                range: SheetSpec.sizeRange,
+                reading: "\(cm(activeValue.wrappedValue)) 厘米",
+                step: 1
+            )
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func sizeAxisWell(title: LocalizedStringKey, value: Double, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .medium, design: .serif))
+                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                Spacer(minLength: 2)
+                Text(cm(value))
+                    .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
+                    .contentTransition(.numericText())
+                Text("cm")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(active ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08) : Color.primary.opacity(0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(active ? Color.primary.opacity(0.55) : Color.clear, lineWidth: 1.25)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var mobileGuideContent: some View {
+        let layout = spec.guide.layout(widthCM: spec.widthCM, heightCM: spec.heightCM)
+        let displayedRows = layout?.rows ?? spec.guide.rows
+        let colsBinding = Binding<Double>(
+            get: { Double(spec.guide.cols) },
+            set: { spec.guide.cols = Int($0.rounded()) }
+        )
+        let rowsBinding = Binding<Double>(
+            get: { Double(displayedRows) },
+            set: { spec.guide.rows = Int($0.rounded()); spec.guide.autoRows = false }
+        )
+        let marginBinding = Binding<Double>(
+            get: { (spec.guide.margin * 100).rounded() },
+            set: { spec.guide.margin = $0 / 100 }
+        )
+
+        return VStack(spacing: 14) {
+            // All 6 guide styles visible at once — generous tap height matching Hanmo SwatchGrid.
+            HStack(spacing: 8) {
+                ForEach(GuideStyle.allCases) { style in
+                    MobileGuideSwatch(style: style, selected: spec.guide.style == style) {
+                        withAnimation(.snappy(duration: 0.2)) { spec.guide.style = style }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+
+            if spec.guide.style != .none {
+                // Quiet status + comfortable single inline 正方格 toggle.
+                HStack(spacing: 8) {
+                    if let l = layout {
+                        Text(spec.guide.fit == .square
+                             ? "\(l.cols) × \(l.rows) 格　\(cm(l.cellCM.x)) 厘米见方"
+                             : "\(l.cols) × \(l.rows) 格　\(cm(l.cellCM.x))×\(cm(l.cellCM.y)) cm")
+                            .font(.system(size: 12.5, design: .serif).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else {
+                        Text("格子太小了")
+                            .font(.system(size: 12.5, design: .serif))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            spec.guide.fit = spec.guide.fit == .square ? .stretch : .square
+                        }
+                    } label: {
+                        Text("正方格")
+                            .font(.system(size: 13, weight: spec.guide.fit == .square ? .semibold : .medium))
+                            .foregroundStyle(spec.guide.fit == .square ? Color(.systemBackground) : Color.primary)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .background(
+                                Capsule().fill(spec.guide.fit == .square ? Color.primary.opacity(0.88) : Color.primary.opacity(0.08))
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(spec.guide.fit == .square ? .isSelected : [])
+                }
+                .padding(.horizontal, 16)
+
+                // Procreate Drawing Guide pattern: airy 2×2 Hanmo PanelSliders.
+                VStack(spacing: 16) {
+                    HStack(spacing: 18) {
+                        PanelSlider(
+                            title: "列数",
+                            value: colsBinding,
+                            range: Double(GuideConfig.countRange.lowerBound)...Double(GuideConfig.countRange.upperBound),
+                            reading: "\(spec.guide.cols)",
+                            step: 1
+                        )
+                        PanelSlider(
+                            title: "行数",
+                            value: rowsBinding,
+                            range: Double(GuideConfig.countRange.lowerBound)...Double(GuideConfig.countRange.upperBound),
+                            reading: "\(displayedRows)",
+                            step: 1
+                        )
+                    }
+                    HStack(spacing: 18) {
+                        PanelSlider(
+                            title: "留白",
+                            value: marginBinding,
+                            range: GuideConfig.marginRange.lowerBound * 100...GuideConfig.marginRange.upperBound * 100,
+                            reading: "\(Int((spec.guide.margin * 100).rounded()))%",
+                            step: 1
+                        )
+                        PanelSlider(
+                            title: "格间距",
+                            value: $spec.guide.gap,
+                            range: GuideConfig.gapRange,
+                            reading: "\(cm(spec.guide.gap)) cm",
+                            step: 0.5
+                        )
+                    }
+                }
+                .padding(.horizontal, 16)
+            } else {
+                Text("选择一种格型以显示辅助线")
+                    .font(.system(size: 13.5, design: .serif))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 36)
+            }
+        }
     }
 
     // MARK: 常用
@@ -310,6 +723,7 @@ extension SheetPreset {
 private struct SheetPreview: View {
     @Binding var spec: SheetSpec
     let ratio: Double?
+    var bottomInset: CGFloat = 0
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
     @State private var shown: SheetSpec?
@@ -324,10 +738,11 @@ private struct SheetPreview: View {
     var body: some View {
         GeometryReader { geo in
             let pad: CGFloat = geo.size.width < 500 ? 40 : 60
-            let fit: CGFloat = min((geo.size.width - 2 * pad) / CGFloat(spec.widthCM), (geo.size.height - 2 * pad) / CGFloat(spec.heightCM))
+            let stageHeight = max(120, geo.size.height - bottomInset - geo.safeAreaInsets.bottom)
+            let fit: CGFloat = min((geo.size.width - 2 * pad) / CGFloat(spec.widthCM), (stageHeight - 2 * pad) / CGFloat(spec.heightCM))
             let scale = max(0.1, drag?.scale ?? fit)
             let size = CGSize(width: spec.widthCM * scale, height: spec.heightCM * scale)
-            let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            let center = CGPoint(x: geo.size.width / 2, y: stageHeight / 2)
             let frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
             // Drawn a little larger than shown on a small screen, in steps, so a drag does not
             // ask for a new size of picture at every point.
@@ -1141,6 +1556,7 @@ private struct DecorSection: View {
     let sample: SheetSpec
     var diamond = false
     var startsOpen = true
+    var bare = false
 
     private var value: Decor { decor ?? Decor() }
     private func set(_ change: (inout Decor) -> Void) {
@@ -1155,8 +1571,21 @@ private struct DecorSection: View {
         return DecorSlot.allCases.compactMap { decor[$0].flatMap(DecorAsset.find)?.localizedName }.joined(separator: "、")
     }
 
+    @ViewBuilder
     var body: some View {
-        EditorSection(title: "装饰", summary: summary, startsOpen: startsOpen) {
+        if bare {
+            VStack(alignment: .leading, spacing: 12) {
+                decorContent
+            }
+        } else {
+            EditorSection(title: "装饰", summary: summary, startsOpen: startsOpen) {
+                decorContent
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var decorContent: some View {
             HStack(spacing: 6) {
                 ForEach(DecorTone.allCases) { tone in
                     EditorChip(title: LocalizedStringKey(tone.name), selected: value.tone == tone, icon: {
@@ -1185,7 +1614,6 @@ private struct DecorSection: View {
                     }
                 }
             }
-        }
     }
 
     private func row<Tiles: View>(_ title: LocalizedStringKey, @ViewBuilder tiles: () -> Tiles) -> some View {
@@ -1362,5 +1790,270 @@ private struct DecorTile: View {
             image = DecorPainter.image(decor, widthCM: cm, heightCM: cm, layout: guide.layout(widthCM: cm, heightCM: cm),
                                        longSide: Int(64 * displayScale))
         }
+    }
+}
+
+// MARK: - Mobile Sheet Deck Components
+
+/// Tactile paper specimen card for 常用 templates on mobile.
+private struct MobilePresetCard: View {
+    let preset: SheetPreset
+    let selected: Bool
+    let action: () -> Void
+    @State private var image: UIImage?
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.045))
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .shadow(color: .black.opacity(0.14), radius: 3, y: 1.5)
+                            .padding(8)
+                    } else {
+                        Rectangle()
+                            .fill(preset.spec.paper.tint.color)
+                            .aspectRatio(preset.spec.widthCM / preset.spec.heightCM, contentMode: .fit)
+                            .padding(10)
+                    }
+                }
+                .frame(width: 100, height: 92)
+                .overlay(alignment: .topTrailing) {
+                    if selected {
+                        Circle()
+                            .fill(Color.primary)
+                            .frame(width: 18, height: 18)
+                            .overlay(IconView(.checkmark, size: 10).foregroundStyle(Color(.systemBackground)))
+                            .padding(6)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(localized(preset.name))
+                        .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("\(cm(preset.spec.widthCM))×\(cm(preset.spec.heightCM)) cm")
+                        .font(.system(size: 11.5).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 4)
+            }
+            .padding(7)
+            .frame(width: 116, height: 158, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(selected ? Color.primary.opacity(0.06) : Color.primary.opacity(0.03))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(selected ? Color.primary : Color.primary.opacity(0.07), lineWidth: selected ? 1.5 : 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .task(id: preset.spec) {
+            image = SheetPictures.thumbnails.picture(preset.spec, longSide: 240)
+        }
+    }
+}
+
+/// Paper specimen card with a procedural ink-drop test (试墨点) driven by `absorbency` and `fiber`.
+private struct MobilePaperCard: View {
+    let kind: PaperKind
+    let selected: Bool
+    let action: () -> Void
+
+    private var labelColor: Color {
+        if kind.isDark || kind.flecks > 0 { return Color.white.opacity(0.95) }
+        return Color.black.opacity(0.84)
+    }
+
+    private var inkColor: Color {
+        if kind.isDark { return Color(red: 0.94, green: 0.84, blue: 0.56) }
+        if kind.flecks > 0 { return Color(red: 0.12, green: 0.08, blue: 0.07) }
+        return Color(red: 0.11, green: 0.11, blue: 0.12)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .bottomLeading) {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(kind.tint.color)
+                    .overlay {
+                        Canvas { ctx, size in
+                            var seed: UInt64 = UInt64(kind.id.hashValue & 0x7FFF_FFFF) ^ 0x9E37_79B9
+                            func next() -> CGFloat {
+                                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                                return CGFloat(seed >> 33) / CGFloat(UInt32.max >> 1)
+                            }
+                            // Subtle paper fibers proportional to `kind.fiber`.
+                            let fiberCount = Int(kind.fiber * 26)
+                            let fiberColor = kind.isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.045)
+                            for _ in 0..<fiberCount {
+                                let x = next() * size.width
+                                let y = next() * size.height
+                                let len = 8 + next() * 18
+                                let dy = (next() - 0.5) * 3
+                                var p = Path()
+                                p.move(to: CGPoint(x: x, y: y))
+                                p.addLine(to: CGPoint(x: x + len, y: y + dy))
+                                ctx.stroke(p, with: .color(fiberColor), lineWidth: 0.6)
+                            }
+                            // Gold flecks for 洒金红宣.
+                            if kind.flecks > 0 {
+                                for _ in 0..<36 {
+                                    let r = 0.7 + next() * 1.4
+                                    ctx.fill(
+                                        Path(ellipseIn: CGRect(x: next() * size.width, y: next() * size.height, width: r * 2, height: r * 1.35)),
+                                        with: .color(Color(red: 0.96, green: 0.81, blue: 0.42).opacity(0.88))
+                                    )
+                                }
+                            }
+                            // Procedural ink-drop test in top-right: halo width reflects absorbency.
+                            let center = CGPoint(x: size.width - 20, y: 20)
+                            let coreR: CGFloat = 5.2
+                            let haloR: CGFloat = coreR + CGFloat(kind.absorbency) * 12.5
+                            if kind.absorbency > 0.12 {
+                                let grad = Gradient(stops: [
+                                    .init(color: inkColor.opacity(0.38 * kind.absorbency), location: 0.25),
+                                    .init(color: inkColor.opacity(0.14 * kind.absorbency), location: 0.65),
+                                    .init(color: inkColor.opacity(0), location: 1.0),
+                                ])
+                                ctx.fill(
+                                    Path(ellipseIn: CGRect(x: center.x - haloR, y: center.y - haloR, width: haloR * 2, height: haloR * 2)),
+                                    with: .radialGradient(grad, center: center, startRadius: coreR * 0.5, endRadius: haloR)
+                                )
+                            }
+                            ctx.fill(
+                                Path(ellipseIn: CGRect(x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2)),
+                                with: .color(inkColor.opacity(0.88))
+                            )
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(kind.isDark ? 0.22 : 0.12), lineWidth: 0.75)
+                    )
+
+                Text(kind.localizedName)
+                    .font(.system(size: 13, weight: selected ? .bold : .semibold, design: .serif))
+                    .foregroundStyle(labelColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, 9)
+                    .padding(.bottom, 8)
+            }
+            .frame(height: 74)
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.primary, lineWidth: 2)
+                        .padding(-2.5)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Slim physical trait gauge for paper absorbency / friction.
+private struct PaperTraitBar: View {
+    let label: LocalizedStringKey
+    let value: Double
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.1))
+                    Capsule()
+                        .fill(Color.primary.opacity(0.65))
+                        .frame(width: max(4, geo.size.width * min(1, max(0, value))))
+                }
+            }
+            .frame(height: 4)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Compact format preset pill (Hanmo ChoiceChip materiality + mini proportional paper icon).
+private struct MobileSizeChip: View {
+    let size: PaperSize
+    let selected: Bool
+    let action: () -> Void
+
+    private var iconSize: CGSize {
+        let maxSide: CGFloat = 14
+        let k = maxSide / CGFloat(max(size.widthCM, size.heightCM))
+        return CGSize(width: max(6, CGFloat(size.widthCM) * k), height: max(6, CGFloat(size.heightCM) * k))
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .strokeBorder(selected ? Color(.systemBackground).opacity(0.85) : Color.primary.opacity(0.45), lineWidth: 1.2)
+                    .frame(width: iconSize.width, height: iconSize.height)
+                Text(LocalizedStringKey(size.name))
+                    .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(Capsule().fill(selected ? Color.primary.opacity(0.88) : Color.primary.opacity(0.075)))
+            .foregroundStyle(selected ? Color(.systemBackground) : Color.primary)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Crisp guide swatch tile matching Hanmo's DeskPanel SwatchGrid materiality.
+private struct MobileGuideSwatch: View {
+    let style: GuideStyle
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Button(action: action) {
+            VStack(spacing: 6) {
+                ZStack {
+                    shape
+                        .fill(Color.primary.opacity(selected ? 0.11 : 0.055))
+                    GuideIcon(style: style)
+                        .foregroundStyle(selected ? Color.primary : Color.primary.opacity(0.5))
+                        .scaleEffect(1.25)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .overlay(
+                    shape.strokeBorder(Color.primary.opacity(selected ? 0.88 : 0.10), lineWidth: selected ? 2 : 0.75)
+                )
+
+                Text(LocalizedStringKey(style.name))
+                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular, design: .serif))
+                    .foregroundStyle(selected ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
