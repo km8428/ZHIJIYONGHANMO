@@ -208,9 +208,9 @@ struct DeskView: View {
         .onChanged(of: artwork.snow?.size) { _ in markDirty() }
         // A panel hangs on a button of one layout: when the desk turns or folds into another, it
         // closes rather than open again later from somewhere else.
-        .onChanged(of: tall) { _ in panel = nil }
-        .onChanged(of: compact) { _ in panel = nil }
-        .onChanged(of: ownBar) { _ in panel = nil }
+        .onChanged(of: tall) { _ in closeHungPanel() }
+        .onChanged(of: compact) { _ in closeHungPanel() }
+        .onChanged(of: ownBar) { _ in closeHungPanel() }
         .onChanged(of: session.ink.drying) { _ in canvas.setEvaporation(session.ink.evaporation) }
         .onChanged(of: scenePhase) { phase in
             if phase != .active { save() }
@@ -223,6 +223,9 @@ struct DeskView: View {
                 if !title.isEmpty { artwork.title = title }
             }
         }
+        // On the desk, not on the pile of paper: the tray is built again when the device folds
+        // or turns, and would take the page down with what was chosen on it.
+        .sheetEditor(isPresented: panelBinding(.paper)) { paperChoices }
         .sheet(isPresented: $makingSeal) {
             SealMakerView { sealHand.seal = $0 }
         }
@@ -1142,7 +1145,6 @@ struct DeskView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("纸：纸质、尺寸、辅助线")
-        .modifier(PaperChoiceSheet(shown: panelBinding(.paper)) { paperChoices })
     }
 
     private func paperCorner(landscape: Bool) -> some View {
@@ -1160,7 +1162,6 @@ struct DeskView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("纸：纸质、尺寸、辅助线")
-        .modifier(PaperChoiceSheet(shown: panelBinding(.paper)) { paperChoices })
     }
 
     /// What the sheet of paper to write on is chosen from.
@@ -1171,7 +1172,6 @@ struct DeskView: View {
                     panel = nil
                     changeCouplet(spec)
                 }
-                .sheetEditorSizing()
             } else {
             ChangeSheetView(current: SheetSpec(artwork)) { spec, resized in
                 panel = nil
@@ -1186,7 +1186,6 @@ struct DeskView: View {
                     setDecor()
                 }
             }
-            .sheetEditorSizing()
             }
     }
 
@@ -1353,6 +1352,11 @@ struct DeskView: View {
     }
 
     /// Whether `which` is open, for the popover hung on one view; `shown` false leaves it to another.
+    /// The page the paper is chosen on hangs on no button, and stays.
+    private func closeHungPanel() {
+        if panel != .paper { panel = nil }
+    }
+
     private func panelBinding(_ which: Panel, shown: Bool = true) -> Binding<Bool> {
         Binding(get: { shown && panel == which }, set: { if !$0, panel == which { panel = nil } })
     }
@@ -1564,22 +1568,6 @@ private struct ClearConfirmation: ViewModifier {
         }
     }
 }
-
-/// The sheet the paper is chosen from, hung on whatever stands for the paper in the tray.
-private struct PaperChoiceSheet<Choices: View>: ViewModifier {
-    @Binding var shown: Bool
-    @ViewBuilder var choices: () -> Choices
-
-    init(shown: Binding<Bool>, @ViewBuilder choices: @escaping () -> Choices) {
-        _shown = shown
-        self.choices = choices
-    }
-
-    func body(content: Content) -> some View {
-        content.sheet(isPresented: $shown) { choices() }
-    }
-}
-
 
 /// The work's title in the bar, renamed there at a tap; or no title at all, where the bar has
 /// not the room for one.

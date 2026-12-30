@@ -65,7 +65,7 @@ struct GalleryView: View {
                 PlaybackView(artwork: replay.work, recording: replay.recording) { TrayThings(session: DeskSession(), paper: replay.work.paper) }
             }
         }
-        .sheet(isPresented: $creating, onDismiss: {
+        .sheetEditor(isPresented: $creating, onDismiss: {
             // The desk is presented over the gallery, so wait for this sheet to be gone.
             guard let work = created else { return }
             created = nil
@@ -83,7 +83,6 @@ struct GalleryView: View {
                 created = work
                 creating = false
             }
-            .sheetEditorSizing()
         }
         .onChanged(of: newRequest) { _ in startNew() }
         .sheet(item: $paywall) { PaywallView(reason: $0) }
@@ -641,41 +640,22 @@ struct NewWorkSheet: View {
     @State private var spec = SheetSpec()
     @State private var coupletSpec = CoupletSpec()
 
+    private var heading: EditorHeading { EditorHeading(title: $title, couplet: $couplet) }
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    TextField(couplet ? "对联名（可不填）" : "作品名（可不填）", text: $title)
-                        .font(.system(size: 17, design: .serif))
-                        .padding(.horizontal, 12)
-                        .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.06)))
-                    Picker("纸", selection: $couplet) {
-                        Text("单张").tag(false)
-                        Text("对联").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 10)
-                Divider()
+            Group {
                 if couplet {
-                    CoupletEditor(spec: $coupletSpec)
+                    CoupletEditor(spec: $coupletSpec, heading: heading)
                 } else {
-                    SheetEditor(spec: $spec)
+                    SheetEditor(spec: $spec, heading: heading)
                 }
             }
+            .editorDesk()
             .navigationTitle("铺一张纸")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("开始写") { create() }
-                        .fontWeight(.semibold)
-                }
+                EditorBarItems(done: "开始写", onCancel: { dismiss() }, onDone: create)
             }
         }
         .onAppear {
