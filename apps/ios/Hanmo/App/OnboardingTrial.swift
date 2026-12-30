@@ -18,6 +18,9 @@ struct OnboardingTrial: View {
         let export: (ink: Data, fine: Data?, recording: InkRecording?, width: Int, height: Int, thumbnail: UIImage?)
         /// What was in the stone.
         let ink: InkSettings
+        /// How much ink the brush held, and what paste was on the seal.
+        let load: Double
+        let paste: SealPaste
 
         /// Becomes a work in the library.
         @MainActor func keep(in store: ArtworkStore) {
@@ -68,6 +71,8 @@ struct OnboardingTrial: View {
     @State private var naming: Task<Void, Never>?
     /// The sheet that was there being torn off the one just laid.
     @State private var swap: PaperSwap?
+    @State private var swapping: Task<Void, Never>?
+    @State private var swapToken = UUID()
     /// 特效：光影 is on.
     @State private var lit = false
     @State private var sealing = false
@@ -99,7 +104,6 @@ struct OnboardingTrial: View {
     private static func paste(on paper: PaperKind) -> SealPaste { paper.flecks > 0 ? .gold : .cinnabar }
     /// How far in from the tray's edge what lies in it is kept.
     private static let trayPad: CGFloat = 14
-    private let reading = Timer.publish(every: 0.12, on: .main, in: .common).autoconnect()
 
     /// A dry brush, and ink in the stone for it.
     static func fresh(_ ink: InkSettings = InkSettings()) -> BrushState {
@@ -212,6 +216,9 @@ struct OnboardingTrial: View {
             // The stone is drawn over the window: it is put down before anything is moved.
             settling?.cancel()
             settling = nil
+            swapping?.cancel()
+            swapping = nil
+            swapToken = UUID()
             stoneOut = false
             sealing = false
             swap = nil
@@ -219,6 +226,9 @@ struct OnboardingTrial: View {
         .onDisappear {
             settling?.cancel()
             settling = nil
+            swapping?.cancel()
+            swapping = nil
+            swapToken = UUID()
             relaying?.cancel()
             naming?.cancel()
         }
@@ -228,10 +238,13 @@ struct OnboardingTrial: View {
             if on { hand.takeUp() }
             canvas.setSeal(on ? hand : nil)
         }
-        .onReceive(reading) { _ in
+        .task(id: up) {
             guard up else { return }
-            let load = Double(brush.load)
-            if abs(load - meter.value) > 0.004 { meter.value = load }
+            while !Task.isCancelled {
+                let load = Double(brush.load)
+                if abs(load - meter.value) > 0.004 { meter.value = load }
+                try? await Task.sleep(for: .milliseconds(120))
+            }
         }
     }
 
@@ -428,6 +441,7 @@ struct OnboardingTrial: View {
         } label: {
             Label("换纸", icon: .paper)
         }
+        .disabled(swap != nil || swapping != nil)
         .accessibilityValue(Text(paper.localizedName))
     }
 
@@ -439,7 +453,7 @@ struct OnboardingTrial: View {
     /// A bare sheet of another paper, the one that was there torn off it with what is written on it,
     /// as on the desk. One zoomed is eased back to rest first, for all of it to be taken off.
     private func change(to new: PaperKind) {
-        guard swap == nil else { return }
+        guard swap == nil, swapping == nil else { return }
         func lay() {
             paper = new
             // Its own ink and paste come with it, and clean water.
@@ -451,22 +465,25 @@ struct OnboardingTrial: View {
             name()
         }
         guard !still, Compat.shaderEffects else { return lay() }
-        Task {
+        let token = UUID()
+        swapToken = token
+        swapping = Task {
+            defer { if swapToken == token { swapping = nil } }
             if canvas.isZoomed { await canvas.unzoom() }
-            guard up, swap == nil else { return }
+            guard !Task.isCancelled, swapToken == token, swap == nil else { return }
             guard let from = canvas.sheetFrame,
                   let old = canvas.picture(guides: true, lying: true, maxSide: Int(max(from.width, from.height) * UIScreen.main.scale)) else { return lay() }
             let next = PaperSwap(old: old, from: from, tint: paper.tint)
             swap = next
             // Its picture is up before the sheet under it is changed.
             try? await Task.sleep(for: .seconds(0.05))
-            guard up, swap?.id == next.id else { return }
+            guard !Task.isCancelled, swapToken == token, swap?.id == next.id else { return }
             lay()
             try? await Task.sleep(for: .seconds(0.04))
-            guard up, swap?.id == next.id else { return }
+            guard !Task.isCancelled, swapToken == token, swap?.id == next.id else { return }
             swap?.start = Date()
             try? await Task.sleep(for: .seconds(PaperSwap.takes))
-            if swap?.id == next.id { swap = nil }
+            if !Task.isCancelled, swapToken == token, swap?.id == next.id { swap = nil }
         }
     }
 
@@ -614,9 +631,11 @@ struct OnboardingTrial: View {
                 .background(Capsule().fill(onLight ? OnboardingView.ink : .white))
         }
         .buttonStyle(.plain)
+        .disabled(swap != nil || swapping != nil)
     }
 
     private func leave() {
+        guard swap == nil, swapping == nil else { return }
         // The stone is drawn over the window: its picture takes its place for the page to go.
         stoneOut = false
         canvas.setSeal(nil)
@@ -626,7 +645,7 @@ struct OnboardingTrial: View {
     private func written() -> Written? {
         guard canvas.canUndo, var spec = sheet, let export = canvas.export() else { return nil }
         spec.paperID = paper.id
-        return Written(spec: spec, export: export, ink: ink)
+        return Written(spec: spec, export: export, ink: ink, load: Double(brush.load), paste: Self.paste(on: paper))
     }
 
     // MARK: The sheet
@@ -644,13 +663,24 @@ struct OnboardingTrial: View {
                           bottom: max(0, canvasFrame.maxY - slot.maxY), trailing: max(0, canvasFrame.maxX - slot.maxX))
     }
 
+    /// Places the sheet's crossing target for the current room, without rebuilding the sheet.
+    private func placeSheet(width: Double, height: Double) {
+        let rest = room.insetBy(dx: PaperCanvasView.restPad, dy: PaperCanvasView.restPad)
+        let fit = min(rest.width / width, rest.height / height)
+        stage.to.sheet = CGRect(x: rest.midX - width * fit / 2, y: rest.midY - height * fit / 2, width: width * fit, height: height * fit)
+    }
+
     /// Lays a sheet in the shape of its room, with one square cell in the middle of it, and
     /// sizes the brush and the seal to that cell. A sheet already written on is left as it is
     /// when the screen turns.
     private func lay(again: Bool = false, on kind: PaperKind? = nil) {
         let paper = kind ?? paper
         guard canvas.view != nil, slot.width > 80, slot.height > 80, again || slot.size != laid else { return }
-        if !again, laid != .zero, canvas.canUndo { return }
+        if !again, laid != .zero, canvas.canUndo {
+            laid = slot.size
+            if let sheet { placeSheet(width: sheet.widthCM, height: sheet.heightCM) }
+            return
+        }
         laid = slot.size
         // The canvas keeps the sheet 16 clear of its room's edges. Nearly square, whatever
         // the room: the one cell is square, and paper far past it either way is paper wasted.
@@ -669,9 +699,7 @@ struct OnboardingTrial: View {
         canvas.setEvaporation(ink.evaporation)
         canvas.layOut(widthCM: width, heightCM: height, ink: nil)
         sheet = SheetSpec(paperID: paper.id, widthCM: width, heightCM: height, guide: guide)
-        let rest = room.insetBy(dx: PaperCanvasView.restPad, dy: PaperCanvasView.restPad)
-        let fit = min(rest.width / width, rest.height / height)
-        stage.to.sheet = CGRect(x: rest.midX - width * fit / 2, y: rest.midY - height * fit / 2, width: width * fit, height: height * fit)
+        placeSheet(width: width, height: height)
         if sealing { canvas.setSeal(hand) }
     }
 }

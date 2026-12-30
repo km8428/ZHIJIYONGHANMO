@@ -388,6 +388,13 @@ struct ClipQuality: DynamicProperty {
     @AppStorage("shareVideoSide") fileprivate var videoSide = 1080
     @AppStorage("shareVideoFPS") fileprivate var videoFPS = 30
 
+    init(prefix: String = "") {
+        _gifSide = AppStorage(wrappedValue: 720, prefix + "shareGifSide")
+        _gifFPS = AppStorage(wrappedValue: 15, prefix + "shareGifFPS")
+        _videoSide = AppStorage(wrappedValue: 1080, prefix + "shareVideoSide")
+        _videoFPS = AppStorage(wrappedValue: 30, prefix + "shareVideoFPS")
+    }
+
     /// Three sizes of clip, each a longer side in pixels and so many frames a second.
     fileprivate static let gifPresets = [(480, 12), (720, 15), (1080, 20)], videoPresets = [(720, 24), (1080, 30), (1440, 30)]
     fileprivate static let gifSides = [360, 480, 720, 1080], gifRates = [8, 10, 12, 15, 20, 25]
@@ -417,12 +424,13 @@ struct ClipQualityRows: View {
     let format: ClipFormat
     /// What it comes out at: a long GIF may be smaller than was asked for.
     let side: Int
-    private var quality = ClipQuality()
+    private var quality: ClipQuality
     @State private var detailed = false
 
-    init(format: ClipFormat, side: Int) {
+    init(format: ClipFormat, side: Int, quality: ClipQuality = ClipQuality()) {
         self.format = format
         self.side = side
+        self.quality = quality
     }
 
     private var sides: Binding<Int> { format == .gif ? quality.$gifSide : quality.$videoSide }

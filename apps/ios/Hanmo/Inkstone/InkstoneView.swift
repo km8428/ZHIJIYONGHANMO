@@ -608,6 +608,10 @@ final class InkstoneView: MTKView, MTKViewDelegate {
 
     func requestRedraw() {
         needsRedraw = true
+        if motionPaused {
+            dirtyWhilePaused = true
+            return
+        }
         updateFrameRate()
         if isPaused {
             lastFrame = 0
@@ -632,6 +636,8 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         requestRedraw()
     }
 
+    private var dirtyWhilePaused = false
+
     /// Paused while hidden under another page: stays detached from CoreMotion so hidden vessels
     /// do not wake and run 60fps fluid simulation in the background.
     var motionPaused = false {
@@ -642,6 +648,10 @@ final class InkstoneView: MTKView, MTKViewDelegate {
                 isPaused = true
             } else if window != nil {
                 DeskMotion.shared.attach(self)
+                if dirtyWhilePaused || needsRedraw || needsSurfRebuild {
+                    dirtyWhilePaused = false
+                    requestRedraw()
+                }
             }
         }
     }
@@ -649,7 +659,13 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
-            if !motionPaused { DeskMotion.shared.attach(self) }
+            if !motionPaused {
+                DeskMotion.shared.attach(self)
+                if dirtyWhilePaused || needsRedraw || needsSurfRebuild {
+                    dirtyWhilePaused = false
+                    requestRedraw()
+                }
+            }
         } else {
             if touching { touching = false }
             DeskMotion.shared.detach(self)
@@ -880,7 +896,11 @@ final class InkstoneView: MTKView, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         let now = CACurrentMediaTime()
-        let sway = swayUV()
+        if motionPaused, !needsRedraw, !needsSurfRebuild {
+            isPaused = true
+            return
+        }
+        let sway = motionPaused ? .zero : swayUV()
         let swinging = simd_length_squared(slosh) + simd_length_squared(sloshSpeed) * 0.005 > 0.0004
         if swinging || sway != .zero { rippleUntil = max(rippleUntil, now + 5) }
         let liftActive = tuftVisible && !touching && !hovering
@@ -1170,6 +1190,6 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         let keepAwake = touching || (tuftVisible && !hovering)
             || now < flowUntil || (poolDye > 0 && now < dyeUntil) || now < rippleUntil || now < filmUntil
             || swinging || sway != .zero
-        if !keepAwake { isPaused = true }
+        if motionPaused || !keepAwake { isPaused = true }
     }
 }

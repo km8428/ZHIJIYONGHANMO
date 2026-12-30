@@ -38,6 +38,7 @@ struct TrayThings {
     /// What the brush in use carries, and its colour.
     var load: Double
     var color: Color
+    var paste: SealPaste? = nil
     var paper: PaperKind
 
     @MainActor
@@ -54,13 +55,14 @@ struct TrayThings {
 
     /// What the welcome's sheet was written with, whatever the desk's own ink and brush are set to.
     @MainActor
-    init(trial state: BrushState, ink: InkSettings, paper: PaperKind) {
+    init(trial state: BrushState, ink: InkSettings, load: Double = 0, paste: SealPaste? = nil, paper: PaperKind) {
         func dish(_ place: Dish.Place) -> Dish { Dish.find(UserDefaults.standard.string(forKey: place.key) ?? place.standard) }
         self.ink = InkstoneView.still(brush: state, dish: dish(.ink), pixels: 720)
         water = InkstoneView.still(brush: state, water: true, dish: dish(.water), pixels: 720)
         brush = state.kind
-        load = 0
+        self.load = load
         color = ink.color.rgb.color
+        self.paste = paste
         self.paper = paper
     }
 }
@@ -216,7 +218,7 @@ struct ExportTray: View {
                 .offset(x: slide - out)
             let s = SealStone.metrics(scale: scale)
             let stone = s.thickness * 1.24 * (SealArt.side.map { $0.size.width / max($0.size.height, 1) } ?? 2.27)
-            SealStone(scale: scale)
+            SealStone(scale: scale, paste: things.paste)
                 .frame(width: stone, height: s.thickness + 8)
                 .shadow(color: .black.opacity(0.6), radius: 2.5, x: fall.width, y: fall.height)
                 .frame(height: max(30, s.thickness + 10))

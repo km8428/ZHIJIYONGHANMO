@@ -32,7 +32,7 @@ struct PlaybackView: View {
     @AppStorage("replayFormat") private var stored = ClipFormat.video
     /// The share sheet has been up once, on the welcome's page: the way on is then what comes first.
     @State private var shared = false
-    private var quality = ClipQuality()
+    private var quality: ClipQuality
 
     @StateObject private var player = ReplayPlayer()
     /// 封面 of a Live Photo: how far through the writing, 1 for the finished sheet.
@@ -61,6 +61,7 @@ struct PlaybackView: View {
         self.recording = recording
         self.step = step
         self.things = things
+        self.quality = ClipQuality(prefix: step != nil ? "welcome." : "")
         guard step != nil else { return }
         // The welcome shows all there is, without the guide lines, and as a Live Photo. What is set
         // there is its own, and leaves what a page of a work's own begins with alone.
@@ -202,15 +203,19 @@ struct PlaybackView: View {
                             await covers.make(artwork, recording: recording, copybookImage: copybookImage, guides: !hideGuides, copybook: !hideCopybook)
                         }
                 } else {
-                    ClipQualityRows(format: format, side: max(size.width, size.height))
+                    ClipQualityRows(format: format, side: max(size.width, size.height), quality: quality)
                 }
             }
         }
         .task {
-            anchor.opened = { withAnimation(.snappy(duration: 0.35)) { shared = true } }
+            if step != nil {
+                let shared = $shared
+                anchor.opened = { withAnimation(.snappy(duration: 0.35)) { shared.wrappedValue = true } }
+            }
             await open()
         }
         .onDisappear {
+            anchor.opened = nil
             job?.cancel()
             player.close()
         }
@@ -251,7 +256,15 @@ struct PlaybackView: View {
             }
             return
         }
-        blank = made.renderer.image(maxSide: 1400, guides: false, copybook: false)
+        guard let blankImage = made.renderer.image(maxSide: 1400, guides: false, copybook: false) else {
+            if !Task.isCancelled {
+                player.close()
+                failed = true
+                step?.ready()
+            }
+            return
+        }
+        blank = blankImage
         let stage = WritingStage(renderer: made.renderer, pxPerCM: made.pxPerCM, recording: recording, canGoBack: true)
         player.paused = waits
         player.open(stage, scene: scene)
@@ -259,6 +272,10 @@ struct PlaybackView: View {
         player.set(speed: speed)
         player.set(snow: snow)
         refresh()
+        if around == nil {
+            player.close()
+            failed = true
+        }
         step?.ready()
     }
 

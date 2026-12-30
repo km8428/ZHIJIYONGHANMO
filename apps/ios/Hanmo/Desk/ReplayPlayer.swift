@@ -20,6 +20,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
     final class Pane: UIView {
         override class var layerClass: AnyClass { CAMetalLayer.self }
         var metal: CAMetalLayer { layer as! CAMetalLayer }
+        var onWindow: (() -> Void)?
 
         init() {
             super.init(frame: .zero)
@@ -31,6 +32,11 @@ final class ReplayPlayer: NSObject, ObservableObject {
             metal.allowsNextDrawableTimeout = true
         }
         required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onWindow?()
+        }
     }
 
     /// The finished sheet stays this long at the end.
@@ -71,6 +77,20 @@ final class ReplayPlayer: NSObject, ObservableObject {
     var length: Double { writing + Self.hold }
 
     // MARK: Setting up
+
+    override init() {
+        super.init()
+        sheet.onWindow = { [weak self] in self?.windowChanged() }
+    }
+
+    private func windowChanged() {
+        guard stage != nil else { return }
+        if sheet.window != nil {
+            if stale || playing || goal != nil || stage?.snow != nil { wake() }
+        } else if paused || !playing || held {
+            link?.isPaused = true
+        }
+    }
 
     func open(_ stage: WritingStage, scene: ReplayScene) {
         self.stage = stage
@@ -215,8 +235,8 @@ final class ReplayPlayer: NSObject, ObservableObject {
         last = now
         if paused {
             // The sheet is there as it stands, for all that nothing goes on on it.
-            if stale { draw(0) }
-            link.isPaused = !stale
+            if stale, sheet.window != nil { draw(0) }
+            link.isPaused = !stale || sheet.window == nil
             return
         }
         #if DEBUG
@@ -244,7 +264,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
             tell()
         }
         draw(dt)
-        if goal == nil, !playing || held, stage.snow == nil, !stale, told { link.isPaused = true }
+        if goal == nil, !playing || held, stage.snow == nil, !stale || sheet.window == nil, told { link.isPaused = true }
     }
 
     private func draw(_ dt: Double) {

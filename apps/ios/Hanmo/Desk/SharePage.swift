@@ -190,7 +190,7 @@ struct SharePage<Controls: View>: View {
     private var picture: some View {
         ZStack {
             if let preview {
-                PictureScene(preview: preview, clear: clear, change: change, motion: motion, live: live, paused: working)
+                PictureScene(preview: preview, clear: clear, change: change, motion: motion, live: live, paused: working || step?.up == false)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("预览")
                     .accessibilityAddTraits(.isImage)

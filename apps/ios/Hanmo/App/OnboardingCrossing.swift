@@ -88,6 +88,14 @@ final class CrossingStage: UIView, ObservableObject {
     }
     private var kit: (key: Key, kit: Kit)?
     private var asked: Task<Void, Never>?
+    private var warmingKey: Key?
+    private var warmingTask: Task<Void, Never>?
+
+    private func currentKey() -> Key? {
+        guard ready, let look, let bowl = to.dishes[.ink]?.width, bowl > 1 else { return nil }
+        return Key(felts: [from.felt.size, to.felt.size], sheets: [from.sheet.size, to.sheet.size],
+                   trays: [from.tray.size, to.tray.size], bowl: bowl, tools: to.tools.size, look: look)
+    }
 
     private var scale: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
 
@@ -108,27 +116,39 @@ final class CrossingStage: UIView, ObservableObject {
     /// Drawn while the choices are being looked at, once they have been left alone a moment, so
     /// that nothing is left to draw when it is time to go.
     private func drawSoon() {
+        guard !flying, let key = currentKey() else { return }
+        if kit?.key == key || warmingKey == key { return }
         asked?.cancel()
+        warmingTask?.cancel()
+        warmingKey = key
         asked = Task { [weak self] in
+            defer {
+                if let self, self.warmingKey == key { self.warmingKey = nil }
+            }
             try? await Task.sleep(for: .seconds(0.35))
-            guard let self, !Task.isCancelled, !self.flying, self.ready, let look = self.look else { return }
+            guard let self, !Task.isCancelled, !self.flying, self.currentKey() == key else { return }
             let sizes = [self.from.tray.size, self.to.tray.size]
             let scale = self.scale
-            let wood = look.tray.wood
-            await Task.detached(priority: .userInitiated) {
+            let wood = key.look.tray.wood
+            let work = Task.detached(priority: .userInitiated) {
                 for size in sizes {
+                    if Task.isCancelled { return }
                     _ = SurfacePicture.desk(wood, size: size, scale: scale)
                 }
-            }.value
-            guard !Task.isCancelled else { return }
+            }
+            self.warmingTask = work
+            await withTaskCancellationHandler {
+                await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            guard !Task.isCancelled, !self.flying, self.currentKey() == key else { return }
             _ = self.pictures()
         }
     }
 
     private func pictures() -> Kit? {
-        guard !flying, ready, let look, let bowl = to.dishes[.ink]?.width, bowl > 1 else { return nil }
-        let key = Key(felts: [from.felt.size, to.felt.size], sheets: [from.sheet.size, to.sheet.size],
-                      trays: [from.tray.size, to.tray.size], bowl: bowl, tools: to.tools.size, look: look)
+        guard !flying, let key = currentKey(), let look else { return nil }
         if let kit, kit.key == key { return kit.kit }
         // What a change of one material leaves as it was is not drawn again.
         let old = kit?.key.look.dark == look.dark ? kit : nil
@@ -174,10 +194,10 @@ final class CrossingStage: UIView, ObservableObject {
                 plate(CGSize(width: side, height: side), pad: 4) { TrialSheet.Cell(paper: paper) }
             }
         }
-        if let old, old.key.bowl == bowl {
+        if let old, old.key.bowl == key.bowl {
             new.dish = old.kit.dish
         } else {
-            new.dish = plate(CGSize(width: bowl, height: bowl), pad: 16) { Color.clear.dishShade() }
+            new.dish = plate(CGSize(width: key.bowl, height: key.bowl), pad: 16) { Color.clear.dishShade() }
         }
         if let old, old.key.tools == key.tools, old.key.look.tray == look.tray, old.key.look.corner == look.corner,
                   old.key.look.paper == look.paper {
@@ -199,6 +219,7 @@ final class CrossingStage: UIView, ObservableObject {
     // MARK: The way over
 
     private(set) var flying = false
+    private(set) var goingBack = false
     private var flight = 0
     private var wood: UIViewController?
     /// Set off together: what is asked of Core Animation, once everything is in its first place.
@@ -221,10 +242,12 @@ final class CrossingStage: UIView, ObservableObject {
 
     /// Covers the page with the same things in the same places. False where it cannot.
     func cover() -> Bool {
-        guard !flying, let window, let look, let kit = pictures(), kit.mask.count == 2, kit.shade.count == 2,
-              kit.tray.count == 2, kit.paper.count == 2, kit.fill != nil else { return false }
+        guard !flying, let window, let look, let key = currentKey(), let cached = kit, cached.key == key else { return false }
+        let kit = cached.kit
+        guard kit.mask.count == 2, kit.shade.count == 2, kit.tray.count == 2, kit.paper.count == 2, kit.fill != nil else { return false }
         resetLayers()
         flying = true
+        goingBack = false
         flight += 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -329,6 +352,7 @@ final class CrossingStage: UIView, ObservableObject {
         guard kept, !flying else { return false }
         kept = false
         flying = true
+        goingBack = true
         flight += 1
         let mine = flight
         alpha = 0
@@ -366,12 +390,16 @@ final class CrossingStage: UIView, ObservableObject {
     func clear() {
         asked?.cancel()
         asked = nil
+        warmingTask?.cancel()
+        warmingTask = nil
+        warmingKey = nil
         kit = nil
         resetLayers()
     }
 
     private func resetLayers() {
         flying = false
+        goingBack = false
         kept = false
         moves = []
         backs = []

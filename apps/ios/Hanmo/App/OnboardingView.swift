@@ -152,8 +152,8 @@ struct OnboardingView: View {
                     // Not across the crease, but over the side that is looked at.
                     .position(x: page == .word ? size.width / 2 : (crease ?? size.width) / 2, y: Self.marks(safe))
                     .opacity(shown && page != .pro ? 1 : 0)
-                    .accessibilityHidden(page == .pro)
-                    .allowsHitTesting(page != .word && page != .pro)
+                    .accessibilityHidden(page == .pro || peel != nil)
+                    .allowsHitTesting(page != .word && page != .pro && peel == nil)
                     .zIndex(4)
             }
             // On a tall, narrow phone the tray is rounder, nearer to the screen's own corners.
@@ -164,14 +164,14 @@ struct OnboardingView: View {
             .background { HingeReader(partlyOpen: $bent).allowsHitTesting(false) }
             .onChanged(of: crease) { _ in
                 if stage.flying {
-                    if returning { returned() } else { landed = true }
+                    if stage.goingBack || returning { returned() } else { landed = true; setting = false }
                 }
                 stage.clear()
             }
             .onChanged(of: size) { now in
                 safe = Self.safeArea()
                 if stage.flying {
-                    if returning { returned() } else { landed = true }
+                    if stage.goingBack || returning { returned() } else { landed = true; setting = false }
                 }
                 // What it keeps for going back lies where things were before the change.
                 stage.clear()
@@ -242,10 +242,10 @@ struct OnboardingView: View {
         if page == .trial || page == .replay || under {
             OnboardingTrial(safe: safe, stage: stage, up: page == .trial, landed: landed, next: watch)
                 .environment(\.vesselPaused, page != .trial)
-                .allowsHitTesting(landed && page == .trial && written == nil)
+                .allowsHitTesting(landed && page == .trial && written == nil && peel == nil)
                 // Kept, with what is written on it, for as long as one goes back and forth.
                 .opacity(page == .word || page == .replay ? 0 : 1)
-                .accessibilityHidden(page != .trial)
+                .accessibilityHidden(page != .trial || peel != nil)
                 .transition(.opacity)
         }
 
@@ -254,8 +254,8 @@ struct OnboardingView: View {
             OnboardingDesk(safe: safe, stage: stage, next: write)
                 .environment(\.vesselPaused, page != .desk)
                 .opacity(page == .desk && !returning ? 1 : 0)
-                .allowsHitTesting(page == .desk && !setting)
-                .accessibilityHidden(page != .desk)
+                .allowsHitTesting(page == .desk && !setting && !stage.flying && peel == nil)
+                .accessibilityHidden(page != .desk || peel != nil)
                 .transition(.opacity)
                 // Told outright, as what is over it is too: a page on its way out is
                 // otherwise put under the one it uncovers, and is gone at once.
@@ -276,7 +276,8 @@ struct OnboardingView: View {
                 .opacity(offered ? 1 : 0)
                 .scaleEffect(offered ? 1 : 0.97)
                 .offset(y: offered ? 0 : size.height * 0.06)
-                .allowsHitTesting(offered)
+                .allowsHitTesting(offered && peel == nil)
+                .accessibilityHidden(page != .pro || peel != nil)
                 .zIndex(3)
         }
 
@@ -294,7 +295,8 @@ struct OnboardingView: View {
             .position(x: size.width - max(safe.trailing, 8) - 40,
                       y: max(safe.top, 20) + 30)
             .opacity(offered ? 1 : 0)
-            .allowsHitTesting(offered)
+            .allowsHitTesting(offered && peel == nil)
+            .accessibilityHidden(page != .pro || peel != nil)
             .zIndex(4)
         }
     }
@@ -305,11 +307,11 @@ struct OnboardingView: View {
         if let written, let recording = written.export.recording, page == .trial || page == .replay {
             let step = ShareStep(marks: Self.marks(safe) + 22, up: page == .replay && peel == nil, ready: turnToReplay, next: offer)
             PlaybackView(artwork: written.artwork, recording: recording, step: step) {
-                TrayThings(trial: OnboardingTrial.fresh(written.ink), ink: written.ink, paper: written.artwork.paper)
+                TrayThings(trial: OnboardingTrial.fresh(written.ink), ink: written.ink, load: written.load, paste: written.paste, paper: written.artwork.paper)
             }
             .opacity(page == .replay ? 1 : 0)
-            .allowsHitTesting(page == .replay)
-            .accessibilityHidden(page != .replay)
+            .allowsHitTesting(page == .replay && peel == nil)
+            .accessibilityHidden(page != .replay || peel != nil)
         }
     }
 
@@ -416,7 +418,7 @@ struct OnboardingView: View {
     /// From the desk to a sheet on it. It is the same desk: no page is turned, the felt, the
     /// sheet and the tray go from where they lie to where they are written at.
     private func write() {
-        guard page == .desk, !setting, peel == nil, !leaving else { return }
+        guard page == .desk, !setting, !stage.flying, peel == nil, !leaving else { return }
         guard !still else { return fadeOver() }
         setting = true
         // Where it is not up yet, long enough for it to be drawn, still covered by this one.
@@ -608,7 +610,7 @@ private struct StepDots: View {
     let back: () -> Void
     /// How far the long mark has been pulled: 1 is all the way to the one before, and a little
     /// under nothing is against its stop the other way.
-    @State private var pull: CGFloat = 0
+    @GestureState private var pull: CGFloat = 0
 
     var body: some View {
         Marks(count: count, at: at, pull: pull)
@@ -621,17 +623,18 @@ private struct StepDots: View {
             .padding(12)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 6)
-                .onChanged { drag in
+                .updating($pull) { drag, state, _ in
                     guard at > 0 else { return }
                     let x = drag.translation.width
                     let now = x > 0 ? min(1, x / 44) : max(-0.2, x / 200)
-                    if (now > 0.5) != (pull > 0.5) { UISelectionFeedbackGenerator().selectionChanged() }
-                    pull = now
+                    if (now > 0.5) != (state > 0.5) { UISelectionFeedbackGenerator().selectionChanged() }
+                    state = now
                 }
                 .onEnded { drag in
-                    let goes = pull > 0.5 || (pull > 0 && drag.predictedEndTranslation.width > 60)
-                    pull = 0
-                    if goes { back() }
+                    guard at > 0 else { return }
+                    let x = drag.translation.width
+                    let now = x > 0 ? min(1, x / 44) : max(-0.2, x / 200)
+                    if now > 0.5 || (now > 0 && drag.predictedEndTranslation.width > 60) { back() }
                 })
             .accessibilityElement()
             .accessibilityValue(Text(verbatim: "\(at + 1) / \(count)"))
@@ -980,7 +983,7 @@ private struct PagePeel: View {
                                                         .float(progress), .image(Image(uiImage: page))))
             }
         }
-        .allowsHitTesting(false)
+        .contentShape(Rectangle())
         .onAppear { began = Date() }
     }
 }
