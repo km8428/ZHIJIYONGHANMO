@@ -967,7 +967,10 @@ struct ChangeCoupletView: View {
 
     init(current: CoupletSpec, onDone: @escaping (CoupletSpec) -> Void) {
         self.onDone = onDone
-        _spec = State(initialValue: current)
+        // The sheets keep their size; those laid before it was kept had none made for a mark.
+        var spec = current
+        if spec.laidMargins == nil { spec.laidMargins = spec.plainMargins }
+        _spec = State(initialValue: spec)
     }
 
     var body: some View {
