@@ -33,7 +33,8 @@ const ASSETS: Asset[] = [
   { id: 'lanyun-corner', file: 'corner-lanyun', duo: true }, { id: 'mudan-corner', file: 'corner-mudan', duo: true },
   { id: 'ends-erlong', file: 'ends-erlong' }, { id: 'ends-ruyi', file: 'ends-ruyi' },
   { id: 'ends-mudan', file: 'ends-mudan' }, { id: 'ends-huiwen', file: 'ends-huiwen' },
-  { id: 'tu2027', file: 'emblem-tu2027', mark: true },
+  // 羊年 2027; the id is an old mistake (兔), kept as works already have it.
+  { id: 'tu2027', file: 'emblem-yang2027', mark: true },
 ];
 const find = (id: string | null | undefined) => (id ? ASSETS.find((a) => a.id === id) ?? null : null);
 

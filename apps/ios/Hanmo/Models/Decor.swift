@@ -147,7 +147,8 @@ struct DecorAsset: Identifiable, Hashable {
         DecorAsset(id: "ends-ruyi", slot: .ends, name: "如意云头", pro: true, file: "ends-ruyi"),
         DecorAsset(id: "ends-mudan", slot: .ends, name: "牡丹簇", pro: true, file: "ends-mudan"),
         DecorAsset(id: "ends-huiwen", slot: .ends, name: "回纹垂珠", pro: true, file: "ends-huiwen"),
-        DecorAsset(id: "tu2027", slot: .ends, name: "兔年 2027", pro: true, file: "emblem-tu2027", mark: true),
+        // 2027 is a year of the 羊. The id says 兔 from an earlier mistake: works keep it, so it stays.
+        DecorAsset(id: "tu2027", slot: .ends, name: "羊年 2027", pro: true, file: "emblem-yang2027", mark: true),
     ]
 
     static let all: [DecorAsset] = drawn + pictured.filter { DecorPictures.url($0.file ?? "") != nil }
@@ -181,7 +182,7 @@ struct DecorStyle: Identifiable, Hashable {
         DecorStyle(id: "jiexiang", name: "中国结", decor: Decor(ground: "lengjin", cell: "jiexiang", tone: .gold)),
         DecorStyle(id: "yanhua", name: "烟花", decor: Decor(ground: "sajin", cell: "yanhua", tone: .gold)),
         DecorStyle(id: "baoxiang", name: "宝相", decor: Decor(cell: "baoxiang", ends: "ends-huiwen", tone: .gold)),
-        DecorStyle(id: "tu2027", name: "兔年", decor: Decor(ground: "sajin", cell: "yuntuan", ends: "tu2027", tone: .gold)),
+        DecorStyle(id: "tu2027", name: "羊年", decor: Decor(ground: "sajin", cell: "yuntuan", ends: "tu2027", tone: .gold)),
     ].filter(\.available)
 }
 
