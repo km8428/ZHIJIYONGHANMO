@@ -147,7 +147,8 @@ struct DecorAsset: Identifiable, Hashable {
         DecorAsset(id: "ends-ruyi", slot: .ends, name: "如意云头", pro: true, file: "ends-ruyi"),
         DecorAsset(id: "ends-mudan", slot: .ends, name: "牡丹簇", pro: true, file: "ends-mudan"),
         DecorAsset(id: "ends-huiwen", slot: .ends, name: "回纹垂珠", pro: true, file: "ends-huiwen"),
-        DecorAsset(id: "tu2027", slot: .ends, name: "兔年 2027", pro: true, file: "emblem-tu2027", mark: true),
+        // 2027 is a year of the 羊. The id says 兔 from an earlier mistake: works keep it, so it stays.
+        DecorAsset(id: "tu2027", slot: .ends, name: "羊年 2027", pro: true, file: "emblem-yang2027", mark: true),
     ]
 
     static let all: [DecorAsset] = drawn + pictured.filter { DecorPictures.url($0.file ?? "") != nil }
@@ -181,7 +182,7 @@ struct DecorStyle: Identifiable, Hashable {
         DecorStyle(id: "jiexiang", name: "中国结", decor: Decor(ground: "lengjin", cell: "jiexiang", tone: .gold)),
         DecorStyle(id: "yanhua", name: "烟花", decor: Decor(ground: "sajin", cell: "yanhua", tone: .gold)),
         DecorStyle(id: "baoxiang", name: "宝相", decor: Decor(cell: "baoxiang", ends: "ends-huiwen", tone: .gold)),
-        DecorStyle(id: "tu2027", name: "兔年", decor: Decor(ground: "sajin", cell: "yuntuan", ends: "tu2027", tone: .gold)),
+        DecorStyle(id: "tu2027", name: "羊年", decor: Decor(ground: "sajin", cell: "yuntuan", ends: "tu2027", tone: .gold)),
     ].filter(\.available)
 }
 
@@ -301,19 +302,38 @@ enum DecorPainter {
             inPaperAxes { corners(cornerAsset, in: ctx, rect: frame, side: cornerSide, color: color) }
         }
         if let id = decor.ends, let asset = DecorAsset.find(id), asset.mark, let file = asset.file, let image = tinted(file, color, duo: asset.duo) {
-            // Kept clear of the border and of the corner pieces.
-            let edgeClear = decor.edge != nil ? inset + band * 1.15 : 0
+            // Kept clear of the border; on a 斗方 of the corner piece under it too.
+            let edgeClear = decor.edge != nil ? short * edgeReach : 0
             let cornerReach = cornerAsset != nil ? inset + cornerSide : 0
-            emblem(image, in: ctx, sheet: sheet, diamond: diamond, edgeClear: edgeClear, cornerReach: cornerReach)
+            let banner = layout.map { $0.rows == 1 && $0.cols >= 2 } ?? false
+            emblem(image, in: ctx, sheet: sheet, diamond: diamond, edgeClear: edgeClear, cornerReach: cornerReach, banner: banner)
         }
     }
 
-    /// The year's mark, upright at the foot of the sheet: below the last character of a line, at
-    /// the right end of a banner, in the bottom corner of a 斗方, at the bottom right of a sheet.
+    /// How far in from the paper's edge a border reaches, as a part of the short side.
+    static let edgeReach = 0.035 + 0.06 * 1.15
+
+    /// Where the year's mark lies at the foot of a long sheet, as parts of the short side (of
+    /// what the border leaves): its top, up from the foot, and its height.
+    struct MarkPlace {
+        var top: Double
+        var height: Double
+        /// How far up the paper the mark reaches, as a part of the paper's short side.
+        func reach(edge: Bool) -> Double {
+            let e = edge ? DecorPainter.edgeReach : 0
+            return e + (1 - 2 * e) * top
+        }
+    }
+    static let lineMark = MarkPlace(top: 0.3, height: 0.26)
+    static let bannerMark = MarkPlace(top: 0.2, height: 0.16)
+
+    /// The year's mark, upright at the foot of the sheet, in the middle: below the last character
+    /// of a line, under those of a banner, in the bottom corner of a 斗方. It stays at the foot
+    /// whatever corner pieces there are, as they lie either side of it.
     /// `edgeClear`: how far in from the paper's edge the border reaches; `cornerReach`: how far
     /// along each side from a corner its corner piece reaches (both in paper units).
     private static func emblem(_ image: UIImage, in ctx: CGContext, sheet: CGRect, diamond: Bool,
-                               edgeClear: CGFloat, cornerReach: CGFloat) {
+                               edgeClear: CGFloat, cornerReach: CGFloat, banner: Bool) {
         let aspect = image.size.width / max(1, image.size.height)
         var box: CGRect
         if diamond {
@@ -327,12 +347,13 @@ enum DecorPainter {
             let area = sheet.insetBy(dx: edgeClear, dy: edgeClear)
             let short = min(area.width, area.height)
             if area.height > area.width * 2 {
-                // A tall line: across the foot, above the corner pieces.
-                box = CGRect(x: area.minX + short * 0.1, y: area.maxY - short * 0.3, width: short * 0.8, height: short * 0.26)
-                box.origin.y = min(box.minY, sheet.maxY - cornerReach - box.height)
-            } else if area.width > area.height * 2 {
+                // A tall line: across the foot, between any corner pieces.
+                let gap = cornerReach > 0 ? cornerReach + sheet.width * 0.02 : 0
+                let w = min(short * 0.8, max(0, sheet.width - 2 * gap))
+                box = CGRect(x: area.midX - w / 2, y: area.maxY - short * lineMark.top, width: w, height: short * lineMark.height)
+            } else if area.width > area.height * 2 || (banner && area.width > area.height) {
                 // A banner: at its foot, in the middle, small, under the characters.
-                box = CGRect(x: area.midX - short * 0.3, y: area.maxY - short * 0.2, width: short * 0.6, height: short * 0.16)
+                box = CGRect(x: area.midX - short * 0.3, y: area.maxY - short * bannerMark.top, width: short * 0.6, height: short * bannerMark.height)
             } else {
                 // At the foot, in the middle.
                 box = CGRect(x: area.midX - short * 0.16, y: area.maxY - short * 0.17, width: short * 0.32, height: short * 0.14)

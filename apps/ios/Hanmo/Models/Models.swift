@@ -523,6 +523,16 @@ struct CoupletSpec: Codable, Hashable {
     /// three sheets. Its size is all there is to choose.
     var squareCM: Double?
 
+    /// The paper beside and beyond the characters as the sheets were laid, once they are: what is
+    /// written on them stays where it is, whatever decoration is chosen later. Nil until then.
+    var laidMargins: Margins?
+
+    struct Margins: Codable, Hashable {
+        var lineEnd: Double
+        var bannerEnd: Double
+        var bannerSide: Double
+    }
+
     var single: Bool { squareCM != nil }
     static let squareSizes: [Double] = [33, 40, 50, 60, 70]
 
@@ -533,8 +543,26 @@ struct CoupletSpec: Codable, Hashable {
 
     /// Paper beside the characters, across a sheet.
     var sideCM: Double { cellCM * 0.22 }
-    /// Paper above the first character and below the last.
+    /// Paper above the first character and below the last, with no year's mark there.
     var endCM: Double { cellCM * 0.45 }
+
+    /// Without a year's mark, as every couplet was before room was made for one.
+    var plainMargins: Margins { Margins(lineEnd: endCM, bannerEnd: endCM, bannerSide: sideCM) }
+
+    /// The sheets are made longer (横批 taller) when there is a year's mark at the foot, enough
+    /// for it to lie wholly below the cells. Both ends alike, so the characters stay centred.
+    var margins: Margins {
+        if let laidMargins { return laidMargins }
+        guard let decor, decor.ends.flatMap(DecorAsset.find)?.mark == true else { return plainMargins }
+        // A fill cell motif (云纹开光) bleeds 6% of cellCM beyond each cell edge.
+        let bleed = decor.cell.flatMap(DecorAsset.find)?.fill == true ? cellCM * 0.06 : 0
+        // How far up the mark reaches, and a little air, as parts of the sheet's short side.
+        let line = DecorPainter.lineMark.reach(edge: decor.edge != nil) + 0.04
+        let banner = DecorPainter.bannerMark.reach(edge: decor.edge != nil) + 0.01
+        // 横批's short side grows with the room itself: side - bleed = banner × (cell + 2 side).
+        let side = max(sideCM, (banner * cellCM + bleed) / (1 - 2 * banner))
+        return Margins(lineEnd: max(endCM, line * (cellCM + 2 * sideCM) + bleed), bannerEnd: max(endCM, side), bannerSide: side)
+    }
 
     /// The roles there are sheets for: a 斗方 has only one, kept as 上联.
     var roles: [CoupletRole] { single ? [.upper] : [.banner, .upper, .lower] }
@@ -547,12 +575,14 @@ struct CoupletSpec: Codable, Hashable {
             return SheetSpec(paperID: paperID, widthCM: side, heightCM: side, guide: guide)
         }
         let n = role == .banner ? bannerChars : chars
-        let long = Double(n) * cellCM + Double(n - 1) * gapCM + 2 * endCM
-        let short = cellCM + 2 * sideCM
+        let room = margins
+        let side = role == .banner ? room.bannerSide : sideCM
+        let long = Double(n) * cellCM + Double(n - 1) * gapCM + 2 * (role == .banner ? room.bannerEnd : room.lineEnd)
+        let short = cellCM + 2 * side
         let w = role == .banner ? long : short, h = role == .banner ? short : long
         // Square cells, centred: the margin sets the space either side, and the ends take the rest.
         let guide = GuideConfig(style: style, rows: role == .banner ? 1 : n, cols: role == .banner ? n : 1,
-                                margin: sideCM / short, fit: .square, autoRows: false, gap: gapCM)
+                                margin: side / short, fit: .square, autoRows: false, gap: gapCM)
         return SheetSpec(paperID: paperID, widthCM: (w * 10).rounded() / 10, heightCM: (h * 10).rounded() / 10, guide: guide)
     }
 }

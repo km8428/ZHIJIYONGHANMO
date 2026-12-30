@@ -207,6 +207,8 @@ final class ArtworkStore: ObservableObject {
     func createCouplet(title: String, spec: CoupletSpec) -> Artwork {
         let set = UUID()
         var made: [Artwork] = []
+        var spec = spec
+        spec.laidMargins = spec.margins
         // 横批 first, so 上联 ends up on top of the list.
         for role in [CoupletRole.banner, .lower, .upper] where spec.roles.contains(role) {
             let sheet = spec.sheet(role)

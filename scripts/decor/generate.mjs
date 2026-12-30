@@ -166,13 +166,19 @@ const pieces = {
       "interlaced ruyi scrolls, a central cloud-shaped cartouche with a coin motif, and fine tassels of beads " +
       "hanging down on both sides. Left-right mirror-symmetric.",
   },
-  "emblem-tu2027": {
+  // 2027 is 丁未, a year of the Sheep.
+  "emblem-yang2027": {
     size: "1536x1024", trim: true,
-    prompt: "A Year of the Rabbit 2027 emblem in the manner of a brush-painted gold-foil mark: a leaping " +
-      "rabbit silhouette drawn in a few fluid, calligraphic brush strokes with a flowing tail of cloud wisps, " +
-      "its body sweeping into the large stylised Arabic numerals 2027 written in the same brush strokes, " +
-      "the numerals clearly legible, solid black shapes with dry-brush edges, a few scattered flecks around. " +
-      "This one may contain the digits 2027 but no other text.",
+    prompt: "A Year of the Sheep (Goat, 羊) 2027 emblem in the manner of a brush-painted gold-foil mark, two parts " +
+      "stacked. Upper part: one leaping goat in side profile facing left, drawn in a few fluid, calligraphic " +
+      "brush outlines of thick, varying width with the body left open and empty: a pair of large ridgeless " +
+      "horns sweeping back in a bold curve, one leaf-shaped ear below them, a slender muzzle with a short " +
+      "pointed beard, a calm almond eye, front legs reaching forward with small cloven hooves, hind legs " +
+      "stretched behind, a short upturned tail; to its right two small auspicious cloud scrolls trailing wisps. " +
+      "Unmistakably a goat: no long ears, no antlers, no mane. Lower part: the large stylised Arabic numerals " +
+      "2027 in one row across the width, in the same brush, heavy solid black strokes with dry-brush ends, " +
+      "clearly legible, close under the goat. A few scattered flecks around. The whole fills the picture with " +
+      "a small even margin. This one may contain the digits 2027 but no other text.",
   },
 };
 

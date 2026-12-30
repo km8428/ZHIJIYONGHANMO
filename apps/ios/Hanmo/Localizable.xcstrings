@@ -36663,228 +36663,228 @@
         }
       }
     },
-    "兔年" : {
+    "羊年" : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Jahr des Hasen"
+            "value" : "Jahr der Ziege"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Year of the Rabbit"
+            "value" : "Year of the Goat"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Año del Conejo"
+            "value" : "Año de la Cabra"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Année du Lapin"
+            "value" : "Année de la Chèvre"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "खरगोश वर्ष"
+            "value" : "बकरी वर्ष"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tahun Kelinci"
+            "value" : "Tahun Kambing"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Anno del Coniglio"
+            "value" : "Anno della Capra"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "卯年"
+            "value" : "未年"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "토끼해"
+            "value" : "양의 해"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Jaar van het Konijn"
+            "value" : "Jaar van de Geit"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rok Królika"
+            "value" : "Rok Kozy"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ano do Coelho"
+            "value" : "Ano da Cabra"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Год Кролика"
+            "value" : "Год Козы"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ปีกระต่าย"
+            "value" : "ปีมะแม"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tavşan Yılı"
+            "value" : "Keçi Yılı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Рік Кролика"
+            "value" : "Рік Кози"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Năm Mão"
+            "value" : "Năm Mùi"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "兔年"
+            "value" : "羊年"
           }
         }
       }
     },
-    "兔年 2027" : {
+    "羊年 2027" : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hase 2027"
+            "value" : "Ziege 2027"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Rabbit 2027"
+            "value" : "Goat 2027"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conejo 2027"
+            "value" : "Cabra 2027"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lapin 2027"
+            "value" : "Chèvre 2027"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "खरगोश 2027"
+            "value" : "बकरी 2027"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kelinci 2027"
+            "value" : "Kambing 2027"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Coniglio 2027"
+            "value" : "Capra 2027"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "卯年 2027"
+            "value" : "未年 2027"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "토끼해 2027"
+            "value" : "양의 해 2027"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Konijn 2027"
+            "value" : "Geit 2027"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Królik 2027"
+            "value" : "Koza 2027"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Coelho 2027"
+            "value" : "Cabra 2027"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Кролик 2027"
+            "value" : "Коза 2027"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ปีกระต่าย 2027"
+            "value" : "ปีมะแม 2027"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tavşan 2027"
+            "value" : "Keçi 2027"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Кролик 2027"
+            "value" : "Коза 2027"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Năm Mão 2027"
+            "value" : "Năm Mùi 2027"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "兔年 2027"
+            "value" : "羊年 2027"
           }
         }
       }
