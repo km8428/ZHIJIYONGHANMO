@@ -305,7 +305,8 @@ enum DecorPainter {
             // Kept clear of the border; on a 斗方 of the corner piece under it too.
             let edgeClear = decor.edge != nil ? short * edgeReach : 0
             let cornerReach = cornerAsset != nil ? inset + cornerSide : 0
-            emblem(image, in: ctx, sheet: sheet, diamond: diamond, edgeClear: edgeClear, cornerReach: cornerReach)
+            let banner = layout.map { $0.rows == 1 && $0.cols >= 2 } ?? false
+            emblem(image, in: ctx, sheet: sheet, diamond: diamond, edgeClear: edgeClear, cornerReach: cornerReach, banner: banner)
         }
     }
 
@@ -332,7 +333,7 @@ enum DecorPainter {
     /// `edgeClear`: how far in from the paper's edge the border reaches; `cornerReach`: how far
     /// along each side from a corner its corner piece reaches (both in paper units).
     private static func emblem(_ image: UIImage, in ctx: CGContext, sheet: CGRect, diamond: Bool,
-                               edgeClear: CGFloat, cornerReach: CGFloat) {
+                               edgeClear: CGFloat, cornerReach: CGFloat, banner: Bool) {
         let aspect = image.size.width / max(1, image.size.height)
         var box: CGRect
         if diamond {
@@ -346,9 +347,11 @@ enum DecorPainter {
             let area = sheet.insetBy(dx: edgeClear, dy: edgeClear)
             let short = min(area.width, area.height)
             if area.height > area.width * 2 {
-                // A tall line: across the foot.
-                box = CGRect(x: area.minX + short * 0.1, y: area.maxY - short * lineMark.top, width: short * 0.8, height: short * lineMark.height)
-            } else if area.width > area.height * 2 {
+                // A tall line: across the foot, between any corner pieces.
+                let gap = cornerReach > 0 ? cornerReach + sheet.width * 0.02 : 0
+                let w = min(short * 0.8, max(0, sheet.width - 2 * gap))
+                box = CGRect(x: area.midX - w / 2, y: area.maxY - short * lineMark.top, width: w, height: short * lineMark.height)
+            } else if area.width > area.height * 2 || (banner && area.width > area.height) {
                 // A banner: at its foot, in the middle, small, under the characters.
                 box = CGRect(x: area.midX - short * 0.3, y: area.maxY - short * bannerMark.top, width: short * 0.6, height: short * bannerMark.height)
             } else {

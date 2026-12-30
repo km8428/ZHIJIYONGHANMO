@@ -554,12 +554,14 @@ struct CoupletSpec: Codable, Hashable {
     var margins: Margins {
         if let laidMargins { return laidMargins }
         guard let decor, decor.ends.flatMap(DecorAsset.find)?.mark == true else { return plainMargins }
+        // A fill cell motif (云纹开光) bleeds 6% of cellCM beyond each cell edge.
+        let bleed = decor.cell.flatMap(DecorAsset.find)?.fill == true ? cellCM * 0.06 : 0
         // How far up the mark reaches, and a little air, as parts of the sheet's short side.
         let line = DecorPainter.lineMark.reach(edge: decor.edge != nil) + 0.04
         let banner = DecorPainter.bannerMark.reach(edge: decor.edge != nil) + 0.01
-        // 横批's short side grows with the room itself: side = banner × (cell + 2 side).
-        let side = max(sideCM, banner * cellCM / (1 - 2 * banner))
-        return Margins(lineEnd: max(endCM, line * (cellCM + 2 * sideCM)), bannerEnd: max(endCM, side), bannerSide: side)
+        // 横批's short side grows with the room itself: side - bleed = banner × (cell + 2 side).
+        let side = max(sideCM, (banner * cellCM + bleed) / (1 - 2 * banner))
+        return Margins(lineEnd: max(endCM, line * (cellCM + 2 * sideCM) + bleed), bannerEnd: max(endCM, side), bannerSide: side)
     }
 
     /// The roles there are sheets for: a 斗方 has only one, kept as 上联.

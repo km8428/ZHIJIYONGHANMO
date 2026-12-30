@@ -178,7 +178,10 @@ export async function decorPicture(decor: Decor | null | undefined, widthCM: num
   if (endsA?.mark && endsPic) {
     // Kept clear of the border. The corner pieces lie either side of it.
     const edgeClear = edgeA ? inset + band * 1.15 : 0;
-    drawEmblem(ctx, endsPic, paper, edgeClear);
+    const cornerReach = cornerA ? inset + cornerSide : 0;
+    const layout = guideLayout(guide, widthCM, heightCM);
+    const banner = !!layout && layout.rows === 1 && layout.cols >= 2;
+    drawEmblem(ctx, endsPic, paper, edgeClear, cornerReach, banner);
   }
   return createImageBitmap(c, { premultiplyAlpha: 'premultiply' });
 }
@@ -186,16 +189,18 @@ export async function decorPicture(decor: Decor | null | undefined, widthCM: num
 const insetRect = (r: Rect, d: number): Rect => ({ x: r.x + d, y: r.y + d, w: r.w - 2 * d, h: r.h - 2 * d });
 
 /** The year's mark, upright at the foot of the sheet. */
-function drawEmblem(ctx: Ctx, image: HTMLCanvasElement, sheet: Rect, edgeClear: number) {
+function drawEmblem(ctx: Ctx, image: HTMLCanvasElement, sheet: Rect, edgeClear: number, cornerReach: number, banner: boolean) {
   const aspect = image.width / Math.max(1, image.height);
   const area = insetRect(sheet, edgeClear);
   const short = Math.min(area.w, area.h);
   const midX = area.x + area.w / 2, maxY = area.y + area.h;
   let box: Rect;
   if (area.h > area.w * 2) {
-    // A tall line: across the foot.
-    box = { x: area.x + short * 0.1, y: maxY - short * 0.3, w: short * 0.8, h: short * 0.26 };
-  } else if (area.w > area.h * 2) {
+    // A tall line: across the foot, between any corner pieces.
+    const gap = cornerReach > 0 ? cornerReach + sheet.w * 0.02 : 0;
+    const w = Math.min(short * 0.8, Math.max(0, sheet.w - 2 * gap));
+    box = { x: midX - w / 2, y: maxY - short * 0.3, w, h: short * 0.26 };
+  } else if (area.w > area.h * 2 || (banner && area.w > area.h)) {
     box = { x: midX - short * 0.3, y: maxY - short * 0.2, w: short * 0.6, h: short * 0.16 };
   } else {
     box = { x: midX - short * 0.16, y: maxY - short * 0.17, w: short * 0.32, h: short * 0.14 };
