@@ -355,8 +355,19 @@ extension View {
     }
 }
 
+private struct TrayCornerKey: EnvironmentKey { static let defaultValue = TraySurface.radius }
+
+extension EnvironmentValues {
+    /// The radius of the corners that are the trays' own.
+    var trayCorner: CGFloat {
+        get { self[TrayCornerKey.self] }
+        set { self[TrayCornerKey.self] = newValue }
+    }
+}
+
 private struct TrayModifier: ViewModifier {
     @CurrentTray private var tray
+    @Environment(\.trayCorner) private var own
     var reach: EdgeInsets
     var edges: Edge.Set
     var screen: ScreenCorners?
@@ -366,7 +377,7 @@ private struct TrayModifier: ViewModifier {
     /// any other, and any in a screen with square corners, is the tray's own.
     private var radii: RectangleCornerRadii {
         func corner(_ a: Edge.Set, _ b: Edge.Set, _ screen: CGFloat?) -> CGFloat {
-            guard edges.contains(a), edges.contains(b), let screen, screen > 0 else { return TraySurface.radius }
+            guard edges.contains(a), edges.contains(b), let screen, screen > 0 else { return own }
             return screen
         }
         return RectangleCornerRadii(topLeading: corner(.top, .leading, screen?.topLeft),

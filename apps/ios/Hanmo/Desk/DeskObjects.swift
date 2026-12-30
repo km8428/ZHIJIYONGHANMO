@@ -312,7 +312,7 @@ struct FeltMat: View {
 /// A rendered edge, laid round a sheet of any size: the outline (`-mask`), or the light and
 /// shade and the shadow thrown (`-shade`). The felt's and the page's are rendered alike.
 @available(iOS 17, *)
-private struct RenderedEdge: View {
+struct RenderedEdge: View {
     let picture: String
     var radii: RectangleCornerRadii?
     /// How much larger than it was rendered: a sheet seen from nearer has a coarser edge.
@@ -580,15 +580,15 @@ struct FeltFill: View {
 /// wind stirs the bamboo. How warm the light is, which way the window's falls and how fast it
 /// goes, and how hard it blows are set in 特效.
 struct DeskLight: View {
-    @AppStorage("deskLight") private var kind = ""
-    @AppStorage(Keys.warmth) private var warmth = DeskLight.daylight
-    @AppStorage(Keys.angle) private var angle = 0.0
+    @AppStorage("deskLight") private var keptKind = ""
+    @AppStorage(Keys.warmth) private var keptWarmth = DeskLight.daylight
+    @AppStorage(Keys.angle) private var keptAngle = 0.0
     @AppStorage(Keys.speed) private var speed = 0.3
-    @AppStorage(Keys.wind) private var wind = 0.35
-    @AppStorage(Keys.size) private var size = 1.0
+    @AppStorage(Keys.wind) private var keptWind = 0.35
+    @AppStorage(Keys.size) private var keptSize = 1.0
     @AppStorage(Keys.slant) private var slant = 0.0
     /// 光照强度, 0…1: how deep the shade is, and how much brighter than the desk the sun on it.
-    @AppStorage(Keys.power) private var power = 0.5
+    @AppStorage(Keys.power) private var keptPower = DeskLight.strength
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var clock = Clock()
     /// 导出: the light as it is so far through a clip of so many seconds (`part`, 0…1), and not
@@ -597,6 +597,18 @@ struct DeskLight: View {
     var at: (part: Double, seconds: Double)?
     /// It stands still: the desk is covered, and nothing of it is seen to move.
     var paused = false
+    /// Shown for trying it: this light in this wind, and the rest of it as it is before anything
+    /// is set, whatever the desk's own is set to.
+    var trial: (kind: String, wind: Double)?
+    /// The one there is to try: bamboo, in as much wind as there is.
+    static let sample = (kind: "leaves", wind: 1.0)
+
+    private var kind: String { trial?.kind ?? keptKind }
+    private var wind: Double { trial?.wind ?? keptWind }
+    private var warmth: Double { trial == nil ? keptWarmth : Self.daylight }
+    private var angle: Double { trial == nil ? keptAngle : 0 }
+    private var size: Double { trial == nil ? keptSize : 1 }
+    private var power: Double { trial == nil ? keptPower : Self.strength }
 
     /// What throws the shadow: a window of one make or another, or a tree in leaf. Each is a
     /// picture, `Light-<id>` (design/desk-light/render.py).
@@ -649,6 +661,9 @@ struct DeskLight: View {
     /// The light's colour temperature, in kelvin: from a low evening sun to an overcast sky.
     static let warmths: ClosedRange<Double> = 2800...7500
     static let daylight = 5200.0
+    /// How strong the light is until 光照强度 is set: enough to tell sun from shade, without the
+    /// sun washing out a pale sheet.
+    static let strength = 0.1
 
     /// The colour of a black body at `kelvin`, its brightest channel 1 (Tanner Helland's fit).
     static func colour(kelvin: Double) -> (r: Double, g: Double, b: Double) {
@@ -689,7 +704,19 @@ struct DeskLight: View {
             wind = value(Keys.wind, 0.35)
             size = value(Keys.size, 1)
             slant = value(Keys.slant, 0)
-            power = value(Keys.power, 0.5)
+            power = value(Keys.power, DeskLight.strength)
+        }
+
+        /// As `trial` shows it.
+        init(trial: (kind: String, wind: Double)) {
+            kind = trial.kind
+            wind = trial.wind
+            warmth = DeskLight.daylight
+            angle = 0
+            speed = 0.3
+            size = 1
+            slant = 0
+            power = DeskLight.strength
         }
     }
 

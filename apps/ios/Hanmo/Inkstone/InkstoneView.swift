@@ -230,6 +230,7 @@ final class DeskMotion {
                   !UIAccessibility.isReduceMotionEnabled else { return }
             self.primed = false
             self.manager.deviceMotionUpdateInterval = 1.0 / 30.0
+            self.manager.followScreen()
             self.manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
                 guard let motion else { return }
                 self?.feed(SIMD2(Float(motion.gravity.x - motion.userAcceleration.x),
@@ -635,6 +636,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     private func swayUV() -> SIMD2<Float> {
         let s = DeskMotion.shared.sway
         if s == .zero { return s }
+        if CMMotionManager.followsScreen { return SIMD2(s.x, -s.y) }
         switch window?.windowScene?.interfaceOrientation {
         case .portraitUpsideDown: return SIMD2(-s.x, s.y)
         case .landscapeRight: return SIMD2(-s.y, -s.x)

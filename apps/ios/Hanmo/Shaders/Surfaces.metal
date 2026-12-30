@@ -394,6 +394,9 @@ static float lightThere(float2 pos, float2 size, float4 move, float4 shape, floa
 // the desk, for a light so bright (`g`) and so strong (`power`, 0…1).
 static float3 lightShade(float g, float power, float3 lit, float3 shade) {
     float deep = max(1.0 - (1.0 - g) * (0.45 + 1.1 * power), 0.12);
+    // A weak sun leaves the whole desk a little dimmer: without that the sunlit part is never
+    // under the desk's own brightness, however low the light is set.
+    deep *= mix(0.84, 1.0, clamp(power / 0.5, 0.0, 1.0));
     return deep * mix(shade, lit, smoothstep(0.4, 1.0, g));
 }
 static float3 lightGain(float g, float power, float3 lit) {

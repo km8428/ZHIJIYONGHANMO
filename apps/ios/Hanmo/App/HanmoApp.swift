@@ -50,6 +50,10 @@ final class ThumbnailFrames: ObservableObject {
 extension EnvironmentValues {
     /// Shows the welcome again, over everything.
     @Entry var replayWelcome: () -> Void = {}
+    /// Set while a bare page of the welcome lies over the home, to light or dark as that is. The
+    /// clock and battery go by the bar of the page shown there, which is then to be so too,
+    /// whatever the desk.
+    @Entry var underPage: ColorScheme?
 }
 
 struct RootView: View {
@@ -85,6 +89,9 @@ struct RootView: View {
     @State private var canvasScreen: CGSize = .zero
     /// The welcome is over everything until a new user has been through it.
     @State private var welcoming = OnboardingView.wanted
+    /// It is on one of its bare pages, not on the desk.
+    @State private var welcomeBare = true
+    @Environment(\.colorScheme) private var scheme
 
     @Environment(\.requestReview) private var requestReview
     @Environment(\.scenePhase) private var scenePhase
@@ -92,6 +99,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             HomeTabs(frames: frames) { present($0) }
+                .environment(\.underPage, welcoming && welcomeBare ? scheme : nil)
                 .environment(\.replayWelcome) { withAnimation(.easeOut(duration: 0.3)) { welcoming = true } }
                 // Not while a work is on its way to the desk or back: its desk takes no touches
                 // until its ink is down, and a touch would otherwise fall through to the gallery
@@ -116,7 +124,7 @@ struct RootView: View {
                 .allowsHitTesting(false)
                 .zIndex(2)
             if welcoming {
-                OnboardingView {
+                OnboardingView(onBare: { welcomeBare = $0 }) {
                     UserDefaults.standard.set(true, forKey: "onboarded")
                     welcoming = false
                     store.welcomed()
@@ -127,8 +135,7 @@ struct RootView: View {
                 .zIndex(3)
             }
         }
-        // The welcome is light whatever is chosen.
-        .background { if !welcoming { ThemedWindow() } }
+        .background { ThemedWindow() }
         .onChanged(of: open?.id) { store.editing = $0 }
         .onChanged(of: scenePhase) { if $0 == .active, !welcoming { DeskWarmup.start(shouldPoolVessels: { open == nil }) } }
         .onAppear {

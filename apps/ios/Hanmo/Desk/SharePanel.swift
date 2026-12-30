@@ -1191,6 +1191,9 @@ struct ShareAnchor: UIViewRepresentable {
         /// Where the panel that asked for the share was pointing, taken while it goes away.
         private var source: (item: UIPopoverPresentationControllerSourceItem?, view: UIView?, rect: CGRect)?
 
+        /// Told each time the share sheet has come up, whatever is then done with it.
+        var opened: (() -> Void)?
+
         fileprivate func add(_ view: UIView) { views.add(view) }
 
         /// The anchor's view that is in a window now.
@@ -1260,7 +1263,7 @@ struct ShareAnchor: UIViewRepresentable {
             }
             // It is made, and here to be taken: felt as well as seen.
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            top.present(sheet, animated: true)
+            top.present(sheet, animated: true) { [weak self] in self?.opened?() }
         }
 
         private static var keyWindow: UIWindow? {

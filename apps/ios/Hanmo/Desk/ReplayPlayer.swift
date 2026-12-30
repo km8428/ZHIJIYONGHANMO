@@ -200,7 +200,9 @@ final class ReplayPlayer: NSObject, ObservableObject {
         var dt = last > 0 ? min(0.1, max(0, now - last)) : 1.0 / 60
         last = now
         if paused {
-            link.isPaused = true
+            // The sheet is there as it stands, for all that nothing goes on on it.
+            if stale { draw(0) }
+            link.isPaused = !stale
             return
         }
         #if DEBUG

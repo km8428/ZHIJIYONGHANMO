@@ -13,10 +13,9 @@ static bool peelOn(float2 p, float2 size) {
     return p.x >= 0.0 && p.y >= 0.0 && p.x <= size.x && p.y <= size.y;
 }
 
-// The back of the sheet: paper, lit from the side the crease is going to.
-static half4 peelBack(float light) {
-    float3 paper = float3(0.972, 0.966, 0.952);
-    return half4(half3(paper * light), 1.0);
+// The back of the sheet, of the colour of the layer it is drawn over: lit from the side the crease is going to.
+static half4 peelBack(half4 paper, float light) {
+    return half4(paper.rgb * half(light), 1.0);
 }
 
 // The page is handed in as a picture, `page`, and drawn over a plain layer of its size: what
@@ -37,7 +36,7 @@ static half4 peelBack(float light) {
         // Not yet lifted. What has gone over lies on it here, as far as there is any.
         float2 over = position - dir * (2.0 * x + pi * radius);
         if (peelOn(over, size)) {
-            return peelBack(0.9 + 0.07 * (1.0 - exp(-x / (radius * 1.2))));
+            return peelBack(color, 0.9 + 0.07 * (1.0 - exp(-x / (radius * 1.2))));
         }
         half4 c = page.sample(linear, position / size);
         // The shade of what lies over it and of the roll.
@@ -52,7 +51,7 @@ static half4 peelBack(float light) {
         float2 top = position + dir * (-x - radius * (pi - angle));
         if (peelOn(top, size)) {
             float light = 0.74 + 0.24 * cos(angle) + 0.1 * exp(-pow((angle - 0.75) * 3.2, 2.0));
-            return peelBack(min(light, 1.03));
+            return peelBack(color, min(light, 1.03));
         }
         // Under it, the face of the sheet where it turns up.
         float2 low = position + dir * (-x - radius * angle);

@@ -374,7 +374,7 @@ struct EffectsPanel: View {
     @AppStorage(DeskLight.Keys.wind) private var wind = 0.35
     @AppStorage(DeskLight.Keys.size) private var lightSize = 1.0
     @AppStorage(DeskLight.Keys.slant) private var slant = 0.0
-    @AppStorage(DeskLight.Keys.power) private var power = 0.5
+    @AppStorage(DeskLight.Keys.power) private var power = DeskLight.strength
 
     private enum Effect: Hashable { case snow, light }
     /// The one whose settings are shown.
@@ -1005,6 +1005,7 @@ private struct DishesChoices: View {
     /// Which of the three dishes is being chosen.
     @State private var place = Dish.Place.ink
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.panelHeadInset) private var headInset
 
     private static let dishNames: [String: String] = Dictionary(uniqueKeysWithValues: Dish.presets.map { ($0.id, localized($0.name)) })
 
@@ -1018,6 +1019,7 @@ private struct DishesChoices: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .padding(.trailing, headInset)
             // Four across where it is narrow, a popover or a phone: six leave a name no room.
             VStack(spacing: 10) {
                 ForEach(0..<rows, id: \.self) { row in
@@ -1057,6 +1059,7 @@ private struct DishesChoices: View {
                     }
                 }
             }
+            .blursAtFoot()
         }
     }
 
@@ -1084,9 +1087,9 @@ struct DeskPanel: View {
                 Group {
                     if warmed || item == group {
                         switch item {
-                        case .desk: DeskTopChoices()
-                        case .felt: FeltChoices()
-                        case .tray: TrayChoices()
+                        case .desk: DeskTopChoices().blursAtFoot()
+                        case .felt: FeltChoices().blursAtFoot()
+                        case .tray: TrayChoices().blursAtFoot()
                         case .dishes: DishesChoices(inPanel: inPanel)
                         }
                     } else {

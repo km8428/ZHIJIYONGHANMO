@@ -1,5 +1,17 @@
 import SwiftUI
 
+/// Where the page is a step of the welcome, and no page of its own to be closed: the way past it is
+/// in the bar, and what shares it, and once that is done the way on, at the foot.
+struct ShareStep {
+    /// How far down the screen the marks of the way through reach.
+    let marks: CGFloat
+    /// It has been come to: until then it is made ready out of sight.
+    let up: Bool
+    /// Told once there is something to be seen.
+    let ready: () -> Void
+    let next: () -> Void
+}
+
 /// 分享, over the whole screen: the picture as it will go out, and what goes into it. On a wide
 /// screen the two stand side by side; on a narrow one the picture is above. The way out is at one
 /// end of the bar and the button that shares at the other.
@@ -23,6 +35,9 @@ struct SharePage<Controls: View>: View {
     var transport: ReplayBar?
     /// The picture's shape, turned through under it, where it can be given one.
     var ratio: Binding<ShareRatio>?
+    var step: ShareStep?
+    /// The share sheet has been up, where it is a step.
+    var shared = false
     let anchor: ShareAnchor.Box
     let share: () -> Void
     @ViewBuilder let controls: Controls
@@ -30,30 +45,46 @@ struct SharePage<Controls: View>: View {
     @Environment(\.dismiss) private var dismiss
     @State private var size: CGSize = .zero
     @State private var controlsHeight: CGFloat = 0
+    /// Where the page begins on the screen, under the bar where there is one along the top.
+    @State private var top: CGFloat = 0
+    /// And from which side of it.
+    @State private var left: CGFloat = 0
+    @Environment(\.crease) private var crease
 
     private var wide: Bool { size.width >= 520 && size.width > size.height }
 
     var body: some View {
         NavigationStack {
             page
+                .padding(.top, step.map { max(0, $0.marks - top) } ?? 0)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { left = $0 }
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
                 // Under the share button, for the system's sheet to point at where it is a popover.
                 .overlay(alignment: .topTrailing) {
-                    ShareAnchor(anchor: anchor).frame(width: 44, height: 1).padding(.trailing, 16)
+                    if step == nil { ShareAnchor(anchor: anchor).frame(width: 44, height: 1).padding(.trailing, 16) }
                 }
                 .background { Color(.systemGroupedBackground).ignoresSafeArea() }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbar {
-                    BarGroup(placement: .topBarLeading, tint: .primary, single: true) {
-                        Button { dismiss() } label: { Label("关闭", icon: .xmark) }
+                    if step == nil {
+                        BarGroup(placement: .topBarLeading, tint: .primary, single: true) {
+                            Button { dismiss() } label: { Label("关闭", icon: .xmark) }
+                        }
                     }
-                    BarGroup(placement: .topBarTrailing, tint: .primary, single: true) {
-                        // An icon whatever goes on: the Duo's column takes nothing else, and puts
-                        // a button that turns into a spinner at the foot of the page.
-                        Button(action: share) { Label("分享", icon: .share) }
-                            .disabled(working || preview == nil)
+                    if let step {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(action: step.next) { Text("跳过") }.disabled(working)
+                        }
+                    } else {
+                        BarGroup(placement: .topBarTrailing, tint: .primary, single: true) {
+                            // An icon whatever goes on: the Duo's column takes nothing else, and puts
+                            // a button that turns into a spinner at the foot of the page.
+                            Button(action: share) { Label("分享", icon: .share) }
+                                .disabled(working || preview == nil)
+                        }
                     }
                 }
         }
@@ -67,14 +98,17 @@ struct SharePage<Controls: View>: View {
     private var page: some View {
         if wide {
             HStack(spacing: 0) {
-                picture.padding(.leading, side).padding(.vertical, 20)
-                ScrollView {
-                    VStack(spacing: 16) { controls }
-                        .padding(.horizontal, side)
-                        .padding(.vertical, 20)
+                picture.padding(.leading, side).padding(.trailing, crease == nil ? 0 : side).padding(.vertical, 20)
+                VStack(spacing: 0) {
+                    ScrollView {
+                        VStack(spacing: 16) { controls }
+                            .padding(.horizontal, side)
+                            .padding(.vertical, 20)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .modifier(footed)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(width: min(400, max(300, size.width * 0.36)))
+                .frame(width: crease.map { max(300, size.width - ($0 - left)) } ?? min(400, max(300, size.width * 0.36)))
             }
         } else {
             VStack(spacing: 0) {
@@ -90,8 +124,70 @@ struct SharePage<Controls: View>: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(controlsHeight, size.height * 0.5))
+                .modifier(footed)
+                .frame(height: min(controlsHeight, size.height * (step == nil ? 0.5 : 0.4)) + (step == nil ? 0 : Self.foot))
             }
+        }
+    }
+
+    /// How much of the controls' foot the buttons there take up.
+    private static var foot: CGFloat { 54 + 8 + 12 }
+
+    private var footed: Footed<some View> {
+        Footed(shown: step != nil) {
+            buttons
+                .padding(.horizontal, wide ? side : 20)
+                .frame(maxWidth: wide ? .infinity : 420)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// Under a button at the foot, which is let through while it is pressed or cannot be: what scrolls
+    /// behind is not to be read through it.
+    private var ground: some View { Capsule().fill(Color(.systemGroupedBackground)) }
+
+    /// Sharing it; and once the share sheet has been up, that again, and before it the way on.
+    @ViewBuilder
+    private var buttons: some View {
+        if let step {
+            HStack(spacing: 12) {
+                Button(action: share) {
+                    Text("分享")
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .foregroundStyle(shared ? OnboardingView.fill : OnboardingView.onFill)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background {
+                            if !shared { Capsule().fill(OnboardingView.fill) }
+                            Capsule().strokeBorder(OnboardingView.fill, lineWidth: 1.5)
+                        }
+                        .contentShape(Capsule())
+                }
+                .disabled(working || preview == nil)
+                .background { ground }
+                .background { ShareAnchor(anchor: anchor) }
+                if shared {
+                    Button(action: step.next) {
+                        Text("下一步")
+                            .font(.system(size: 17, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .foregroundStyle(OnboardingView.onFill)
+                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .background(Capsule().fill(OnboardingView.fill))
+                            .contentShape(Capsule())
+                    }
+                    .disabled(working)
+                    .background { ground }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -168,6 +264,33 @@ struct ClipMotion: Equatable {
     var frozen = false
     /// It goes on as on the desk, and does not come round at the end of a clip.
     var endless = false
+    /// The light is the one there is to try, whatever the desk's own is set to.
+    var sample = false
+}
+
+/// Buttons over the foot of what scrolls, which runs on under them and goes out of focus there, more
+/// the further down.
+private struct Footed<Foot: View>: ViewModifier {
+    let shown: Bool
+    @ViewBuilder let foot: Foot
+
+    func body(content: Content) -> some View {
+        if !shown {
+            content
+        } else if #available(iOS 26, *) {
+            content
+                .safeAreaBar(edge: .bottom, spacing: 0) { foot }
+                .scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            content.safeAreaInset(edge: .bottom, spacing: 0) {
+                foot.background {
+                    Rectangle().fill(.ultraThinMaterial)
+                        .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .center))
+                        .ignoresSafeArea()
+                }
+            }
+        }
+    }
 }
 
 /// The picture's corners, and the shadow under it.
@@ -204,7 +327,7 @@ private struct LightPane: View {
     var body: some View {
         if let motion, motion.light {
             if motion.endless {
-                DeskLight(paused: paused)
+                DeskLight(paused: paused, trial: motion.sample ? DeskLight.sample : nil)
             } else {
                 ClipClock(motion: motion, began: began, paused: paused) { DeskLight(at: ($0, motion.seconds)) }
             }
@@ -361,6 +484,9 @@ private struct PictureBoard: UIViewRepresentable {
     final class Board: UIView {
         /// The shadow under the picture, and the picture, which cuts its corners.
         private let shade = CALayer(), frame_ = UIView()
+        /// What throws that shadow where it is not all of the frame: it has the picture's corners
+        /// too, or its own would show past them.
+        private let thrower = CALayer()
         private let still = CALayer(), pieces = CALayer(), cut = CALayer()
         /// The four corners of what it goes from, of what it goes to, and of the first again, to
         /// go over gently: the felt's fibres lie otherwise in the one than in the other.
@@ -381,6 +507,8 @@ private struct PictureBoard: UIViewRepresentable {
             shade.shadowColor = UIColor.black.cgColor
             shade.shadowRadius = PictureFrame.blur
             shade.shadowOffset = CGSize(width: 0, height: PictureFrame.drop)
+            thrower.masksToBounds = true
+            shade.addSublayer(thrower)
             layer.addSublayer(shade)
             frame_.clipsToBounds = true
             frame_.backgroundColor = .clear
@@ -421,7 +549,10 @@ private struct PictureBoard: UIViewRepresentable {
             }
             shade.frame = rect
             shade.shadowOpacity = now.clear ? 0 : PictureFrame.shade
-            shade.contents = alone ? now.preview.cgImage : nil
+            thrower.contents = alone ? now.preview.cgImage : nil
+            // A hair smaller, for none of it to show along the edge.
+            thrower.frame = room.insetBy(dx: 0.5, dy: 0.5)
+            thrower.cornerRadius = corner
             shade.shadowPath = alone ? nil : UIBezierPath(roundedRect: room, cornerRadius: corner).cgPath
 
             // What goes over it, each made once and from then on only told what has changed.

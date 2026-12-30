@@ -51,6 +51,18 @@ struct TrayThings {
         color = Color(red: Double(rgb.x), green: Double(rgb.y), blue: Double(rgb.z))
         self.paper = paper
     }
+
+    /// What the welcome's sheet was written with, whatever the desk's own ink and brush are set to.
+    @MainActor
+    init(trial state: BrushState, paper: PaperKind) {
+        func dish(_ place: Dish.Place) -> Dish { Dish.find(UserDefaults.standard.string(forKey: place.key) ?? place.standard) }
+        ink = InkstoneView.still(brush: state, dish: dish(.ink), pixels: 720)
+        water = InkstoneView.still(brush: state, water: true, dish: dish(.water), pixels: 720)
+        brush = state.kind
+        load = 0
+        color = .black
+        self.paper = paper
+    }
 }
 
 /// 导出: the tray along one side of the picture, with the things in it and nothing else: no names,

@@ -104,8 +104,8 @@ struct CarvedIcon: View {
     var body: some View {
         // On a bar's greyed glass the cut is shallower, and shows its shading; in a menu it is
         // read beside black text, and is as dark.
-        Image(uiImage: IconStore.carved(icon, size: size, on: scheme == .dark ? .dark : onBar ? .glass : .menu, scale: scale))
-            .opacity(enabled ? 1 : 0.35)
+        // One out of use is fainter in the picture itself: a system bar takes that and no opacity.
+        Image(uiImage: IconStore.carved(icon, size: size, on: scheme == .dark ? .dark : onBar ? .glass : .menu, scale: scale, faint: !enabled))
     }
 }
 
@@ -132,8 +132,19 @@ enum IconStore {
     }
 
     /// The icon carved into a surface.
-    static func carved(_ icon: Icon, size: CGFloat, on ground: IconGround, scale: CGFloat) -> UIImage {
-        picture("\(icon.rawValue)-\(size)-\(scale)-\(ground.hollow)-\(ground.lip)-\(ground.pale)-\(ground.depth)-\(ground.bevel)-\(ground.shade)") {
+    static func carved(_ icon: Icon, size: CGFloat, on ground: IconGround, scale: CGFloat, faint: Bool = false) -> UIImage {
+        if faint {
+            let whole = carved(icon, size: size, on: ground, scale: scale)
+            return picture("faint-\(icon.rawValue)-\(size)-\(scale)-\(ground.hollow)-\(ground.lip)-\(ground.pale)-\(ground.depth)-\(ground.bevel)-\(ground.shade)") {
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = scale
+                format.opaque = false
+                return UIGraphicsImageRenderer(size: whole.size, format: format)
+                    .image { _ in whole.draw(at: .zero, blendMode: .normal, alpha: 0.35) }
+                    .withRenderingMode(.alwaysOriginal)
+            }
+        }
+        return picture("\(icon.rawValue)-\(size)-\(scale)-\(ground.hollow)-\(ground.lip)-\(ground.pale)-\(ground.depth)-\(ground.bevel)-\(ground.shade)") {
             let pixels = Int((size * scale).rounded())
             guard let cut = IconArt.engraved(icon, pixels: pixels, on: ground) else { return nil }
             let image = UIImage(cgImage: cut, scale: scale, orientation: .up)
