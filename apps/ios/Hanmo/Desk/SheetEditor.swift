@@ -21,11 +21,16 @@ final class SheetPictures {
         self.cached = cached
     }
 
+    func cachedPicture(_ spec: SheetSpec) -> UIImage? {
+        cached ? cache[spec] : nil
+    }
+
     /// The sheet with its guides, `longSide` pixels along its longer side.
     func picture(_ spec: SheetSpec, decor: Decor? = nil, diamond: Bool = false, longSide: Int) -> UIImage? {
         // A sheet's own decoration unless another is given (a couplet's).
-        let decor = decor ?? spec.decor
-        if cached, decor == nil, !diamond, let kept = cache[spec] { return kept }
+        let overrideDecor = decor
+        let resolvedDecor = overrideDecor ?? spec.decor
+        if cached, overrideDecor == nil, !diamond, let kept = cache[spec] { return kept }
         if renderer == nil, let device = MTLCreateSystemDefaultDevice() { renderer = PaperRenderer(device: device) }
         guard let renderer, spec.widthCM > 0, spec.heightCM > 0 else { return nil }
         // The paper is simulated small and its detail drawn at the size asked for.
@@ -44,14 +49,14 @@ final class SheetPictures {
         }
         renderer.pxPerCM = Float(k)
         renderer.guide = spec.guide
-        renderer.setDecorImage(decor.flatMap {
+        renderer.setDecorImage(resolvedDecor.flatMap {
             DecorPainter.image($0, widthCM: spec.widthCM, heightCM: spec.heightCM,
                                layout: spec.guide.layout(widthCM: spec.widthCM, heightCM: spec.heightCM), longSide: longSide,
                                diamond: diamond)
         })
         renderer.diamond = diamond
         let image = renderer.image(maxSide: longSide)
-        if cached, decor == nil, !diamond, let image { cache[spec] = image }
+        if cached, overrideDecor == nil, !diamond, let image { cache[spec] = image }
         return image
     }
 }
@@ -109,11 +114,10 @@ struct SheetEditor: View {
                 }
             } else {
                 ZStack(alignment: .bottom) {
-                    SheetPreview(spec: $spec, ratio: ratio, bottomInset: deckHeight + 16)
+                    SheetPreview(spec: $spec, ratio: ratio, bottomInset: deckHeight + 16, bleedBottom: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .ignoresSafeArea(edges: .bottom)
 
-                    mobileDeck
+                    mobileDeck(availableHeight: geo.size.height)
                         .frame(maxWidth: 520)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
                             if abs(h - deckHeight) > 1 { deckHeight = h }
@@ -165,8 +169,9 @@ struct SheetEditor: View {
 
     // MARK: - Mobile Control Deck (Procreate Studio HUD × Hanmo Materiality)
 
-    private var mobileDeck: some View {
+    private func mobileDeck(availableHeight: CGFloat) -> some View {
         let deckShape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+        let decorHeight = min(256, max(120, availableHeight * 0.36))
         return VStack(spacing: 0) {
             mobileTabBar
                 .padding(.horizontal, 16)
@@ -190,22 +195,13 @@ struct SheetEditor: View {
                             .padding(.top, 2)
                             .padding(.bottom, 16)
                     }
-                    .frame(height: 256)
+                    .frame(height: decorHeight)
                 }
             }
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, alignment: .top)
         }
-        .background(
-            deckShape
-                .fill(Color(.systemBackground).opacity(colorScheme == .dark ? 0.42 : 0.62))
-        )
-        .deskGlass(in: deckShape, interactive: false)
-        .overlay(
-            deckShape
-                .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55), lineWidth: 0.5)
-        )
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.16), radius: 18, y: 6)
+        .modifier(MobileDeckSurface(shape: deckShape, colorScheme: colorScheme))
     }
 
     private var mobileTabBar: some View {
@@ -219,6 +215,8 @@ struct SheetEditor: View {
                 } label: {
                     Text(tab.title)
                         .font(.system(size: 14, weight: active ? .semibold : .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(active ? Color.primary : Color.secondary)
                         .frame(maxWidth: .infinity)
                         .frame(height: 38)
@@ -240,17 +238,24 @@ struct SheetEditor: View {
         .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.075)))
     }
 
+    private func applyPreset(_ preset: SheetPreset) {
+        spec = preset.spec
+        if ratio != nil, spec.heightCM > 0 {
+            ratio = spec.widthCM / spec.heightCM
+        }
+    }
+
     private var mobilePresetsTray: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 12) {
                 ForEach(SheetPreset.builtIn) { preset in
                     MobilePresetCard(preset: preset, selected: preset.spec == spec) {
-                        withAnimation(.snappy(duration: 0.22)) { spec = preset.spec }
+                        withAnimation(.snappy(duration: 0.22)) { applyPreset(preset) }
                     }
                 }
                 ForEach(store.presets) { preset in
                     MobilePresetCard(preset: preset, selected: preset.spec == spec) {
-                        withAnimation(.snappy(duration: 0.22)) { spec = preset.spec }
+                        withAnimation(.snappy(duration: 0.22)) { applyPreset(preset) }
                     }
                     .contextMenu {
                         Button {
@@ -352,7 +357,7 @@ struct SheetEditor: View {
 
                 Button {
                     withAnimation(.snappy(duration: 0.2)) {
-                        ratio = ratio == nil ? spec.widthCM / spec.heightCM : nil
+                        ratio = ratio == nil ? (spec.heightCM > 0 ? spec.widthCM / spec.heightCM : nil) : nil
                     }
                 } label: {
                     IconView(ratio == nil ? .lockOpen : .lock, size: 16)
@@ -374,7 +379,7 @@ struct SheetEditor: View {
                 Button {
                     withAnimation(.snappy(duration: 0.24)) {
                         (spec.widthCM, spec.heightCM) = (spec.heightCM, spec.widthCM)
-                        if let r = ratio { ratio = 1 / r }
+                        if let r = ratio, r > 0 { ratio = 1 / r }
                     }
                 } label: {
                     IconView(.swap, size: 16)
@@ -393,7 +398,7 @@ struct SheetEditor: View {
                 title: sizeAxis == .width ? "宽度" : "高度",
                 value: activeValue,
                 range: SheetSpec.sizeRange,
-                reading: "\(cm(activeValue.wrappedValue)) 厘米",
+                reading: String(localized: "\(cm(activeValue.wrappedValue)) 厘米"),
                 step: 1
             )
             .padding(.horizontal, 16)
@@ -402,20 +407,24 @@ struct SheetEditor: View {
 
     private func sizeAxisWell(title: LocalizedStringKey, value: Double, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(title)
                     .font(.system(size: 12.5, weight: .medium, design: .serif))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(active ? Color.primary : Color.secondary)
                 Spacer(minLength: 2)
                 Text(cm(value))
                     .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(.primary)
                     .contentTransition(.numericText())
                 Text("cm")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity)
             .frame(height: 48)
             .background(
@@ -460,30 +469,46 @@ struct SheetEditor: View {
             .padding(.horizontal, 16)
 
             if spec.guide.style != .none {
-                // Quiet status + comfortable single inline 正方格 toggle.
-                HStack(spacing: 8) {
-                    if let l = layout {
-                        Text(spec.guide.fit == .square
-                             ? "\(l.cols) × \(l.rows) 格　\(cm(l.cellCM.x)) 厘米见方"
-                             : "\(l.cols) × \(l.rows) 格　\(cm(l.cellCM.x))×\(cm(l.cellCM.y)) cm")
-                            .font(.system(size: 12.5, design: .serif).monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else {
-                        Text("格子太小了")
-                            .font(.system(size: 12.5, design: .serif))
-                            .foregroundStyle(.secondary)
-                    }
+                // Quiet status + comfortable inline 正方格 / 行数随纸张 toggles.
+                HStack(spacing: 6) {
+                    Text(verbatim: guideSummary)
+                        .font(.system(size: 12.5, design: .serif).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Spacer(minLength: 4)
+                    if spec.guide.fit == .square {
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                spec.guide.autoRows.toggle()
+                            }
+                        } label: {
+                            Text("行数随纸张")
+                                .font(.system(size: 12.5, weight: spec.guide.autoRows ? .semibold : .medium))
+                                .foregroundStyle(spec.guide.autoRows ? Color(.systemBackground) : Color.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .padding(.horizontal, 11)
+                                .frame(height: 34)
+                                .background(
+                                    Capsule().fill(spec.guide.autoRows ? Color.primary.opacity(0.88) : Color.primary.opacity(0.08))
+                                )
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(spec.guide.autoRows ? .isSelected : [])
+                    }
                     Button {
                         withAnimation(.snappy(duration: 0.2)) {
                             spec.guide.fit = spec.guide.fit == .square ? .stretch : .square
                         }
                     } label: {
                         Text("正方格")
-                            .font(.system(size: 13, weight: spec.guide.fit == .square ? .semibold : .medium))
+                            .font(.system(size: 12.5, weight: spec.guide.fit == .square ? .semibold : .medium))
                             .foregroundStyle(spec.guide.fit == .square ? Color(.systemBackground) : Color.primary)
-                            .padding(.horizontal, 14)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .padding(.horizontal, 12)
                             .frame(height: 34)
                             .background(
                                 Capsule().fill(spec.guide.fit == .square ? Color.primary.opacity(0.88) : Color.primary.opacity(0.08))
@@ -512,6 +537,7 @@ struct SheetEditor: View {
                             reading: "\(displayedRows)",
                             step: 1
                         )
+                        .opacity(spec.guide.fit == .square && spec.guide.autoRows ? 0.65 : 1)
                     }
                     HStack(spacing: 18) {
                         PanelSlider(
@@ -547,10 +573,10 @@ struct SheetEditor: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(SheetPreset.builtIn) { preset in
-                        PresetCard(preset: preset, selected: preset.spec == spec) { spec = preset.spec }
+                        PresetCard(preset: preset, selected: preset.spec == spec) { applyPreset(preset) }
                     }
                     ForEach(store.presets) { preset in
-                        PresetCard(preset: preset, selected: preset.spec == spec) { spec = preset.spec }
+                        PresetCard(preset: preset, selected: preset.spec == spec) { applyPreset(preset) }
                             .contextMenu {
                                 Button {
                                     renamed = preset.name
@@ -724,6 +750,7 @@ private struct SheetPreview: View {
     @Binding var spec: SheetSpec
     let ratio: Double?
     var bottomInset: CGFloat = 0
+    var bleedBottom: Bool = false
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
     @State private var shown: SheetSpec?
@@ -737,18 +764,23 @@ private struct SheetPreview: View {
 
     var body: some View {
         GeometryReader { geo in
-            let pad: CGFloat = geo.size.width < 500 ? 40 : 60
-            let stageHeight = max(120, geo.size.height - bottomInset - geo.safeAreaInsets.bottom)
-            let fit: CGFloat = min((geo.size.width - 2 * pad) / CGFloat(spec.widthCM), (stageHeight - 2 * pad) / CGFloat(spec.heightCM))
+            let stageHeight = max(80, geo.size.height - bottomInset)
+            let pad: CGFloat = min(geo.size.width < 500 ? 40 : 60, max(12, stageHeight * 0.2))
+            let safeW = max(0.1, spec.widthCM), safeH = max(0.1, spec.heightCM)
+            let fit: CGFloat = min((geo.size.width - 2 * pad) / CGFloat(safeW), (stageHeight - 2 * pad) / CGFloat(safeH))
             let scale = max(0.1, drag?.scale ?? fit)
-            let size = CGSize(width: spec.widthCM * scale, height: spec.heightCM * scale)
+            let size = CGSize(width: safeW * scale, height: safeH * scale)
             let center = CGPoint(x: geo.size.width / 2, y: stageHeight / 2)
             let frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
-            // Drawn a little larger than shown on a small screen, in steps, so a drag does not
-            // ask for a new size of picture at every point.
-            let side = min(1600, max(320, Int((max(size.width, size.height) * displayScale / 160).rounded(.up)) * 160))
+            // Keep render resolution stable across transient deck height changes on tab switches,
+            // and quantized in 160px steps so dragging does not resize Metal textures every point.
+            let refHeight = bleedBottom ? max(120, geo.size.height - 260) : stageHeight
+            let refFit: CGFloat = min((geo.size.width - 2 * pad) / CGFloat(safeW), (refHeight - 2 * pad) / CGFloat(safeH))
+            let refScale = max(0.1, drag?.scale ?? refFit)
+            let side = min(1600, max(320, Int((max(safeW, safeH) * refScale * displayScale / 160).rounded(.up)) * 160))
             ZStack {
                 WoodSurface()
+                    .ignoresSafeArea(edges: bleedBottom ? .bottom : [])
                 Group {
                     if let image {
                         Image(uiImage: image).resizable().interpolation(.high)
@@ -779,7 +811,12 @@ private struct SheetPreview: View {
             }
             .clipped()
             .task(id: Key(spec: spec, side: side)) {
+                if shown != nil {
+                    try? await Task.sleep(for: .milliseconds(24))
+                    guard !Task.isCancelled else { return }
+                }
                 image = SheetPictures.preview.picture(spec, longSide: side)
+                shown = spec
             }
         }
     }
@@ -1644,6 +1681,7 @@ private struct DecorStyleTile: View {
     /// The sheet shown: a long line cut down to three characters, so the look can be seen.
     private var shown: SheetSpec {
         var spec = sample
+        spec.decor = nil
         let g = spec.guide
         if spec.heightCM > spec.widthCM * 2.6, g.rows > 3 {
             spec.heightCM = spec.heightCM * (3 / Double(g.rows)) + spec.widthCM * 0.3
@@ -1699,19 +1737,28 @@ private struct DecorStyleTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .task(id: TileKey(style: style?.id, spec: shown, diamond: diamond)) {
+        .task(id: TileKey(style: style?.id, spec: shown, diamond: diamond, scale: Int(displayScale.rounded()))) {
             guard let style else { image = nil; return }
             let s = shown
-            image = DecorPainter.image(style.decor, widthCM: s.widthCM, heightCM: s.heightCM,
-                                       layout: s.guide.layout(widthCM: s.widthCM, heightCM: s.heightCM),
-                                       longSide: Int(110 * displayScale), diamond: diamond)
+            let key = TileKey(style: style.id, spec: s, diamond: diamond, scale: Int(displayScale.rounded()))
+            if let kept = Self.cache[key] { image = kept; return }
+            if let rendered = DecorPainter.image(style.decor, widthCM: s.widthCM, heightCM: s.heightCM,
+                                                 layout: s.guide.layout(widthCM: s.widthCM, heightCM: s.heightCM),
+                                                 longSide: Int(110 * displayScale), diamond: diamond) {
+                if Self.cache.count >= 64 { Self.cache.removeAll(keepingCapacity: true) }
+                Self.cache[key] = rendered
+                image = rendered
+            }
         }
     }
 
-    private struct TileKey: Equatable {
+    @MainActor private static var cache: [TileKey: UIImage] = [:]
+
+    private struct TileKey: Hashable {
         var style: String?
         var spec: SheetSpec
         var diamond: Bool
+        var scale: Int
     }
 }
 
@@ -1740,9 +1787,13 @@ private struct DecorTile: View {
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
 
-    private struct Key: Equatable {
+    @MainActor private static var cache: [Key: UIImage] = [:]
+
+    private struct Key: Hashable {
         var id: String?
+        var slot: DecorSlot
         var tone: DecorTone
+        var scale: Int
     }
 
     var body: some View {
@@ -1779,21 +1830,51 @@ private struct DecorTile: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .task(id: Key(id: asset?.id, tone: tone)) {
+        .task(id: Key(id: asset?.id, slot: slot, tone: tone, scale: Int(displayScale.rounded()))) {
             guard let asset else { image = nil; return }
+            let key = Key(id: asset.id, slot: slot, tone: tone, scale: Int(displayScale.rounded()))
+            if let kept = Self.cache[key] { image = kept; return }
             var decor = Decor(tone: tone)
             decor[slot] = asset.id
             // A small square sheet with one cell in the middle: 字底 fill it, the rest show at
             // a size that reads.
             let cm = slot == .cell ? 12.0 : slot == .ground ? 18.0 : 9.0
             let guide = GuideConfig(style: .none, rows: 1, cols: 1, margin: 0.08, fit: .square, autoRows: false)
-            image = DecorPainter.image(decor, widthCM: cm, heightCM: cm, layout: guide.layout(widthCM: cm, heightCM: cm),
-                                       longSide: Int(64 * displayScale))
+            if let rendered = DecorPainter.image(decor, widthCM: cm, heightCM: cm, layout: guide.layout(widthCM: cm, heightCM: cm),
+                                                 longSide: Int(64 * displayScale)) {
+                if Self.cache.count >= 128 { Self.cache.removeAll(keepingCapacity: true) }
+                Self.cache[key] = rendered
+                image = rendered
+            }
         }
     }
 }
 
 // MARK: - Mobile Sheet Deck Components
+
+/// Adaptive surface for the floating mobile deck: native Liquid Glass on iOS 26+ without
+/// stacking an opaque fill or duplicate shadow on top; translucent material fallback on iOS 17–25.
+private struct MobileDeckSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let colorScheme: ColorScheme
+
+    func body(content: Content) -> some View {
+        if !Perf.noGlass, #available(iOS 26, *) {
+            content
+                .glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(
+                    shape.fill(Color(.systemBackground).opacity(colorScheme == .dark ? 0.48 : 0.68))
+                )
+                .deskGlass(in: shape, interactive: false)
+                .overlay(
+                    shape.strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.14), radius: 12, y: 4)
+        }
+    }
+}
 
 /// Tactile paper specimen card for 常用 templates on mobile.
 private struct MobilePresetCard: View {
@@ -1817,7 +1898,7 @@ private struct MobilePresetCard: View {
                     } else {
                         Rectangle()
                             .fill(preset.spec.paper.tint.color)
-                            .aspectRatio(preset.spec.widthCM / preset.spec.heightCM, contentMode: .fit)
+                            .aspectRatio(max(0.1, preset.spec.widthCM) / max(0.1, preset.spec.heightCM), contentMode: .fit)
                             .padding(10)
                     }
                 }
@@ -1859,8 +1940,97 @@ private struct MobilePresetCard: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .task(id: preset.spec) {
+            if let kept = SheetPictures.thumbnails.cachedPicture(preset.spec) {
+                image = kept
+                return
+            }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
             image = SheetPictures.thumbnails.picture(preset.spec, longSide: 240)
         }
+    }
+}
+
+/// Pure, deterministic paper texture + ink-drop test isolated from button selection/closures
+/// so SwiftUI never re-runs the procedural Canvas when parent state changes.
+private struct MobilePaperTexture: View, Equatable {
+    let kind: PaperKind
+
+    private var inkColor: Color {
+        if kind.isDark { return Color(red: 0.94, green: 0.84, blue: 0.56) }
+        if kind.flecks > 0 { return Color(red: 0.12, green: 0.08, blue: 0.07) }
+        return Color(red: 0.11, green: 0.11, blue: 0.12)
+    }
+
+    private static func deterministicSeed(for id: String) -> UInt64 {
+        var hash: UInt64 = 14695981039346656037
+        for byte in id.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return hash
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(kind.tint.color)
+            .overlay {
+                Canvas { ctx, size in
+                    var seed = Self.deterministicSeed(for: kind.id)
+                    func next() -> CGFloat {
+                        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                        return CGFloat(seed >> 33) / CGFloat(UInt32.max >> 1)
+                    }
+                    // Subtle paper fibers proportional to `kind.fiber`.
+                    let fiberCount = Int(kind.fiber * 26)
+                    let fiberColor = kind.isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.045)
+                    for _ in 0..<fiberCount {
+                        let x = next() * size.width
+                        let y = next() * size.height
+                        let len = 8 + next() * 18
+                        let dy = (next() - 0.5) * 3
+                        var p = Path()
+                        p.move(to: CGPoint(x: x, y: y))
+                        p.addLine(to: CGPoint(x: x + len, y: y + dy))
+                        ctx.stroke(p, with: .color(fiberColor), lineWidth: 0.6)
+                    }
+                    // Gold flecks for 洒金红宣.
+                    if kind.flecks > 0 {
+                        for _ in 0..<36 {
+                            let r = 0.7 + next() * 1.4
+                            ctx.fill(
+                                Path(ellipseIn: CGRect(x: next() * size.width, y: next() * size.height, width: r * 2, height: r * 1.35)),
+                                with: .color(Color(red: 0.96, green: 0.81, blue: 0.42).opacity(0.88))
+                            )
+                        }
+                    }
+                    // Procedural ink-drop test in top-right: halo width reflects absorbency.
+                    let center = CGPoint(x: size.width - 20, y: 20)
+                    let coreR: CGFloat = 5.2
+                    let haloR: CGFloat = coreR + CGFloat(kind.absorbency) * 12.5
+                    if kind.absorbency > 0.12 {
+                        let grad = Gradient(stops: [
+                            .init(color: inkColor.opacity(0.38 * kind.absorbency), location: 0.25),
+                            .init(color: inkColor.opacity(0.14 * kind.absorbency), location: 0.65),
+                            .init(color: inkColor.opacity(0), location: 1.0),
+                        ])
+                        ctx.fill(
+                            Path(ellipseIn: CGRect(x: center.x - haloR, y: center.y - haloR, width: haloR * 2, height: haloR * 2)),
+                            with: .radialGradient(grad, center: center, startRadius: coreR * 0.5, endRadius: haloR)
+                        )
+                    }
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2)),
+                        with: .color(inkColor.opacity(0.88))
+                    )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .drawingGroup()
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(kind.isDark ? 0.22 : 0.12), lineWidth: 0.75)
+            )
     }
 }
 
@@ -1875,78 +2045,16 @@ private struct MobilePaperCard: View {
         return Color.black.opacity(0.84)
     }
 
-    private var inkColor: Color {
-        if kind.isDark { return Color(red: 0.94, green: 0.84, blue: 0.56) }
-        if kind.flecks > 0 { return Color(red: 0.12, green: 0.08, blue: 0.07) }
-        return Color(red: 0.11, green: 0.11, blue: 0.12)
-    }
-
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(kind.tint.color)
-                    .overlay {
-                        Canvas { ctx, size in
-                            var seed: UInt64 = UInt64(kind.id.hashValue & 0x7FFF_FFFF) ^ 0x9E37_79B9
-                            func next() -> CGFloat {
-                                seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                                return CGFloat(seed >> 33) / CGFloat(UInt32.max >> 1)
-                            }
-                            // Subtle paper fibers proportional to `kind.fiber`.
-                            let fiberCount = Int(kind.fiber * 26)
-                            let fiberColor = kind.isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.045)
-                            for _ in 0..<fiberCount {
-                                let x = next() * size.width
-                                let y = next() * size.height
-                                let len = 8 + next() * 18
-                                let dy = (next() - 0.5) * 3
-                                var p = Path()
-                                p.move(to: CGPoint(x: x, y: y))
-                                p.addLine(to: CGPoint(x: x + len, y: y + dy))
-                                ctx.stroke(p, with: .color(fiberColor), lineWidth: 0.6)
-                            }
-                            // Gold flecks for 洒金红宣.
-                            if kind.flecks > 0 {
-                                for _ in 0..<36 {
-                                    let r = 0.7 + next() * 1.4
-                                    ctx.fill(
-                                        Path(ellipseIn: CGRect(x: next() * size.width, y: next() * size.height, width: r * 2, height: r * 1.35)),
-                                        with: .color(Color(red: 0.96, green: 0.81, blue: 0.42).opacity(0.88))
-                                    )
-                                }
-                            }
-                            // Procedural ink-drop test in top-right: halo width reflects absorbency.
-                            let center = CGPoint(x: size.width - 20, y: 20)
-                            let coreR: CGFloat = 5.2
-                            let haloR: CGFloat = coreR + CGFloat(kind.absorbency) * 12.5
-                            if kind.absorbency > 0.12 {
-                                let grad = Gradient(stops: [
-                                    .init(color: inkColor.opacity(0.38 * kind.absorbency), location: 0.25),
-                                    .init(color: inkColor.opacity(0.14 * kind.absorbency), location: 0.65),
-                                    .init(color: inkColor.opacity(0), location: 1.0),
-                                ])
-                                ctx.fill(
-                                    Path(ellipseIn: CGRect(x: center.x - haloR, y: center.y - haloR, width: haloR * 2, height: haloR * 2)),
-                                    with: .radialGradient(grad, center: center, startRadius: coreR * 0.5, endRadius: haloR)
-                                )
-                            }
-                            ctx.fill(
-                                Path(ellipseIn: CGRect(x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2)),
-                                with: .color(inkColor.opacity(0.88))
-                            )
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(kind.isDark ? 0.22 : 0.12), lineWidth: 0.75)
-                    )
+                MobilePaperTexture(kind: kind).equatable()
 
                 Text(kind.localizedName)
                     .font(.system(size: 13, weight: selected ? .bold : .semibold, design: .serif))
                     .foregroundStyle(labelColor)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .padding(.horizontal, 9)
                     .padding(.bottom, 8)
             }
@@ -2050,6 +2158,7 @@ private struct MobileGuideSwatch: View {
                     .font(.system(size: 11.5, weight: selected ? .semibold : .regular, design: .serif))
                     .foregroundStyle(selected ? Color.primary : Color.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.72)
             }
             .contentShape(Rectangle())
         }
