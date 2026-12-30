@@ -5,6 +5,8 @@ import SwiftUI
 struct PlaybackView: View {
     let artwork: Artwork
     let recording: InkRecording
+    /// Set where it is a step of the welcome.
+    let step: ShareStep?
     /// What 托盘 draws, made when it is first asked for.
     let things: () -> TrayThings
 
@@ -28,7 +30,9 @@ struct PlaybackView: View {
     @AppStorage("shareRatio") private var ratio = ""
     @AppStorage("deskLight") private var light = ""
     @AppStorage("replayFormat") private var stored = ClipFormat.video
-    private var quality = ClipQuality()
+    /// The share sheet has been up once, on the welcome's page: the way on is then what comes first.
+    @State private var shared = false
+    private var quality: ClipQuality
 
     @StateObject private var player = ReplayPlayer()
     /// 封面 of a Live Photo: how far through the writing, 1 for the finished sheet.
@@ -52,10 +56,25 @@ struct PlaybackView: View {
     @State private var job: Task<Void, Never>?
     @State private var failed = false
 
-    init(artwork: Artwork, recording: InkRecording, things: @escaping () -> TrayThings) {
+    init(artwork: Artwork, recording: InkRecording, step: ShareStep? = nil, things: @escaping () -> TrayThings) {
         self.artwork = artwork
         self.recording = recording
+        self.step = step
         self.things = things
+        self.quality = ClipQuality(prefix: step != nil ? "welcome." : "")
+        guard step != nil else { return }
+        // The welcome shows all there is, without the guide lines, and as a Live Photo. What is set
+        // there is its own, and leaves what a page of a work's own begins with alone.
+        func own(_ key: String) -> String { "welcome." + key }
+        _hideGuides = AppStorage(wrappedValue: true, own("shareHideGuides"))
+        _hideEffects = AppStorage(wrappedValue: false, own("shareHideEffects"))
+        _showFelt = AppStorage(wrappedValue: true, own("shareFelt"))
+        _showDesk = AppStorage(wrappedValue: true, own("shareDesk"))
+        _showTray = AppStorage(wrappedValue: true, own("shareTray"))
+        _tornEdge = AppStorage(wrappedValue: true, own("shareTornEdge"))
+        _traySide = AppStorage(wrappedValue: .bottom, own("shareTraySide"))
+        _ratio = AppStorage(wrappedValue: "", own("shareRatio"))
+        _stored = AppStorage(wrappedValue: .live, own("replayFormat"))
     }
 
     // MARK: What is in it
@@ -64,9 +83,11 @@ struct PlaybackView: View {
     private var diamond: Bool { artwork.couplet?.spec.single == true }
     private var hasGuides: Bool { artwork.guide.style != .none }
     private var hasCopybook: Bool { artwork.copybook?.isHidden == false && copybookImage != nil }
-    private var hasEffects: Bool { artwork.snow != nil || !light.isEmpty }
+    private var hasEffects: Bool { artwork.snow != nil || hasLight }
+    /// On the welcome's page there is one to try: none has been set yet.
+    private var hasLight: Bool { step != nil || !light.isEmpty }
     private var snow: Double? { hideEffects ? nil : artwork.snow?.size }
-    private var lit: Bool { !hideEffects && !light.isEmpty }
+    private var lit: Bool { !hideEffects && hasLight }
     private var onSomething: Bool { showFelt || showDesk }
     private var tray: TraySide? { showTray && onSomething ? traySide : nil }
     private var edge: ExportSheet.Edge { !tornEdge ? .cut : diamond ? .tornDiamond : .torn }
@@ -137,7 +158,7 @@ struct PlaybackView: View {
                   change: change, motion: motion,
                   live: laid.map { LiveSheet(player: player, layout: $0, apron: apron) },
                   transport: ReplayBar(player: player, clock: player.clock),
-                  ratio: onSomething ? shaped : nil, anchor: anchor, share: share) {
+                  ratio: onSomething ? shaped : nil, step: step, shared: shared, anchor: anchor, share: share) {
             ShareCard {
                 PanelSlider(title: "播放速度", value: speeding, range: 0...Double(max(1, speeds(format).count - 1)), reading: Self.times(speed),
                             low: .tortoise, high: .hare, step: 1)
@@ -182,12 +203,19 @@ struct PlaybackView: View {
                             await covers.make(artwork, recording: recording, copybookImage: copybookImage, guides: !hideGuides, copybook: !hideCopybook)
                         }
                 } else {
-                    ClipQualityRows(format: format, side: max(size.width, size.height))
+                    ClipQualityRows(format: format, side: max(size.width, size.height), quality: quality)
                 }
             }
         }
-        .task { await open() }
+        .task {
+            if step != nil {
+                let shared = $shared
+                anchor.opened = { withAnimation(.snappy(duration: 0.35)) { shared.wrappedValue = true } }
+            }
+            await open()
+        }
         .onDisappear {
+            anchor.opened = nil
             job?.cancel()
             player.close()
         }
@@ -202,16 +230,19 @@ struct PlaybackView: View {
         .onChanged(of: onSomething) { if !$0 { showTray = false } }
         .onChanged(of: tray) { _ in reshape() }
         .onChanged(of: ratio) { _ in reshape() }
-        .onChanged(of: job != nil) { player.paused = $0 }
+        .onChanged(of: waits) { player.paused = $0 }
         .animation(.easeOut(duration: 0.2), value: onSomething)
         .animation(.easeOut(duration: 0.2), value: tray == nil)
         .animation(.easeOut(duration: 0.2), value: format)
         .sheet(isPresented: $paywall) { PaywallView(reason: .export) }
     }
 
+    /// Nothing goes on in it while a clip is made, or before it has been come to.
+    private var waits: Bool { job != nil || step?.up == false }
+
     /// The light, going as it does on the desk.
     private var motion: ClipMotion? {
-        laid.map { ClipMotion(light: lit, snow: nil, seconds: 1, fps: 30, sheet: $0.size, canvas: $0.canvas, alone: !onSomething, endless: true) }
+        laid.map { ClipMotion(light: lit, snow: nil, seconds: 1, fps: 30, sheet: $0.size, canvas: $0.canvas, alone: !onSomething, endless: true, sample: step != nil) }
     }
 
     private func open() async {
@@ -219,16 +250,33 @@ struct PlaybackView: View {
         copybookImage = store.loadCopybook(for: artwork)
         guard let made = await ReplayClip.sheet(for: artwork, copybookImage: copybookImage, longest: ReplayPlayer.sharpest), !Task.isCancelled,
               let scene = ReplayScene(device: made.renderer.device, diamond: diamond) else {
-            if !Task.isCancelled { failed = true }
+            if !Task.isCancelled {
+                failed = true
+                step?.ready()
+            }
             return
         }
-        blank = made.renderer.image(maxSide: 1400, guides: false, copybook: false)
+        guard let blankImage = made.renderer.image(maxSide: 1400, guides: false, copybook: false) else {
+            if !Task.isCancelled {
+                player.close()
+                failed = true
+                step?.ready()
+            }
+            return
+        }
+        blank = blankImage
         let stage = WritingStage(renderer: made.renderer, pxPerCM: made.pxPerCM, recording: recording, canGoBack: true)
+        player.paused = waits
         player.open(stage, scene: scene)
         player.show(guides: !hideGuides, copybook: !hideCopybook)
         player.set(speed: speed)
         player.set(snow: snow)
         refresh()
+        if around == nil {
+            player.close()
+            failed = true
+        }
+        step?.ready()
     }
 
     private func refresh() {
@@ -288,7 +336,7 @@ struct PlaybackView: View {
             let folder = Clip.folder()
             let clip = ReplayClip(artwork: artwork, recording: recording, copybookImage: copybookImage, speed: speed, seconds: length(format),
                                   fps: size.fps, cover: cover < 1 ? cover * duration / speed : nil, width: size.width, height: size.height, guides: !hideGuides, copybook: !hideCopybook,
-                                  snow: snow, light: lit ? DeskLight.Setting() : nil, layout: layout,
+                                  snow: snow, light: !lit ? nil : step == nil ? DeskLight.Setting() : DeskLight.Setting(trial: DeskLight.sample), layout: layout,
                                   ground: ExportScene.empty(layout, desk: wood, things: tools, scale: scale, scheme: scheme),
                                   edge: onSomething ? ExportScene.edges(blank, layout.size, edge: edge, scale: scale) : nil)
             let made = await clip.make(format, in: folder) { progress = $0 }

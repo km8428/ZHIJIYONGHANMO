@@ -1,3 +1,4 @@
+import CoreMotion
 import SwiftUI
 
 /// Whether popovers turn into sheets from the bottom, as they do on an iPhone.
@@ -86,6 +87,17 @@ struct HingeReader: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {}
+}
+
+private struct CreaseKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
+
+extension EnvironmentValues {
+    /// How far across the window the crease runs down it, on an iPhone Duo bent at the hinge and held
+    /// open like a book: what stands side by side then has a half each. Nil where it lies flat.
+    var crease: CGFloat? {
+        get { self[CreaseKey.self] }
+        set { self[CreaseKey.self] = newValue }
+    }
 }
 
 /// 主题：whether the app is light, dark, or as the system is. The desk's own tone still comes from
@@ -194,5 +206,24 @@ enum AlertFields {
         list.contentInset.left = 0
         list.contentInset.right = 0
         list.contentOffset.x = 0
+    }
+}
+
+extension CMMotionManager {
+    /// Motion comes in the axes of the screen as it is turned, and not in the device's own.
+    static var followsScreen: Bool {
+        if #available(iOS 27, *) { return true }
+        return false
+    }
+
+    /// Asks for that. Which way the interface is turned does not tell how the device's axes lie to
+    /// it on every device: the two screens of an iPhone Duo are not set in it the same way round.
+    /// Called on the main thread.
+    func followScreen() {
+        guard #available(iOS 27, *) else { return }
+        deviceMotionBody = MainActor.assumeIsolated {
+            let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            return windows.first(where: \.isKeyWindow) ?? windows.first
+        }
     }
 }

@@ -20,6 +20,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
     final class Pane: UIView {
         override class var layerClass: AnyClass { CAMetalLayer.self }
         var metal: CAMetalLayer { layer as! CAMetalLayer }
+        var onWindow: (() -> Void)?
 
         init() {
             super.init(frame: .zero)
@@ -31,6 +32,11 @@ final class ReplayPlayer: NSObject, ObservableObject {
             metal.allowsNextDrawableTimeout = true
         }
         required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onWindow?()
+        }
     }
 
     /// The finished sheet stays this long at the end.
@@ -42,6 +48,9 @@ final class ReplayPlayer: NSObject, ObservableObject {
     @Published private(set) var ready = false
     let clock = ReplayClock()
     let sheet = Pane(), snow = Pane()
+    /// The picture they lie in, and which one it is of all that were made.
+    private weak var board: UIView?
+    private var number = 0
     private(set) var stage: WritingStage?
     private(set) var scene: ReplayScene?
 
@@ -68,6 +77,20 @@ final class ReplayPlayer: NSObject, ObservableObject {
     var length: Double { writing + Self.hold }
 
     // MARK: Setting up
+
+    override init() {
+        super.init()
+        sheet.onWindow = { [weak self] in self?.windowChanged() }
+    }
+
+    private func windowChanged() {
+        guard stage != nil else { return }
+        if sheet.window != nil {
+            if stale || playing || goal != nil || stage?.snow != nil { wake() }
+        } else if paused || !playing || held {
+            link?.isPaused = true
+        }
+    }
 
     func open(_ stage: WritingStage, scene: ReplayScene) {
         self.stage = stage
@@ -137,6 +160,17 @@ final class ReplayPlayer: NSObject, ObservableObject {
         redraw()
     }
 
+    /// Whether `view` is to have the two layers. Where the page is laid out the other way round a
+    /// new picture takes the place of the old, which may be told of a change once more before it
+    /// goes: it would take them back, and be gone with them.
+    func lies(in view: UIView, number new: Int) -> Bool {
+        if board === view { return true }
+        guard board == nil || new > number else { return false }
+        board = view
+        number = new
+        return true
+    }
+
     // MARK: Playing
 
     func play() {
@@ -200,7 +234,9 @@ final class ReplayPlayer: NSObject, ObservableObject {
         var dt = last > 0 ? min(0.1, max(0, now - last)) : 1.0 / 60
         last = now
         if paused {
-            link.isPaused = true
+            // The sheet is there as it stands, for all that nothing goes on on it.
+            if stale, sheet.window != nil { draw(0) }
+            link.isPaused = !stale || sheet.window == nil
             return
         }
         #if DEBUG
@@ -228,7 +264,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
             tell()
         }
         draw(dt)
-        if goal == nil, !playing || held, stage.snow == nil, !stale, told { link.isPaused = true }
+        if goal == nil, !playing || held, stage.snow == nil, !stale || sheet.window == nil, told { link.isPaused = true }
     }
 
     private func draw(_ dt: Double) {

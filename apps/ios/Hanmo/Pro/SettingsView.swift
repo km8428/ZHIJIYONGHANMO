@@ -19,6 +19,7 @@ struct SettingsView: View {
     @AppStorage("galleryWaterfall") private var waterfall = true
 
     @AppStorage(Theme.key) private var theme = Theme.auto
+    @Environment(\.underPage) private var underPage
     @Environment(\.replayWelcome) private var replayWelcome
     /// No app took the letter: the address is shown instead.
     @State private var unsent = false
@@ -41,7 +42,7 @@ struct SettingsView: View {
                 .toolbar(embedded && !asked.columned ? .hidden : .automatic, for: .navigationBar)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 // Told outright, as the gallery's is: the bar would be late to follow a change of theme.
-                .toolbarColorScheme(embedded ? (desk.isLight ? .light : .dark) : nil, for: .navigationBar)
+                .toolbarColorScheme(embedded ? (underPage ?? (desk.isLight ? .light : .dark)) : nil, for: .navigationBar)
                 .toolbar {
                     if embedded { NewSheetBarItem() }
                     if !embedded {

@@ -230,6 +230,7 @@ final class DeskMotion {
                   !UIAccessibility.isReduceMotionEnabled else { return }
             self.primed = false
             self.manager.deviceMotionUpdateInterval = 1.0 / 30.0
+            self.manager.followScreen()
             self.manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
                 guard let motion else { return }
                 self?.feed(SIMD2(Float(motion.gravity.x - motion.userAcceleration.x),
@@ -270,6 +271,11 @@ final class DeskMotion {
     }
 }
 
+extension EnvironmentValues {
+    /// Pauses vessel Metal simulation and detaches from CoreMotion while the vessel lies under another page.
+    @Entry var vesselPaused = false
+}
+
 struct InkstoneCanvas: UIViewRepresentable {
     let brush: BrushState
     /// Passed so SwiftUI pokes the view when the ink or brush changes.
@@ -300,7 +306,9 @@ struct InkstoneCanvas: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> InkstoneView {
-        InkstonePool.acquire(brush: brush, water: water, dish: dish)
+        let view = InkstonePool.acquire(brush: brush, water: water, dish: dish)
+        view.motionPaused = context.environment.vesselPaused
+        return view
     }
 
     static func dismantleUIView(_ view: InkstoneView, coordinator: Coordinator) {
@@ -309,6 +317,7 @@ struct InkstoneCanvas: UIViewRepresentable {
 
     func updateUIView(_ view: InkstoneView, context: Context) {
         let c = context.coordinator
+        view.motionPaused = context.environment.vesselPaused
         view.dish = dish
         if water, c.epoch != epoch {
             c.epoch = epoch
@@ -554,6 +563,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     }
 
     fileprivate func parkForPool() {
+        motionPaused = false
         activeTouch = nil
         if touching { touching = false }
         hovering = false
@@ -562,6 +572,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     }
 
     fileprivate func rebind(brush: BrushState) {
+        motionPaused = false
         self.brush = brush
         activeTouch = nil
         if touching { touching = false }
@@ -597,6 +608,10 @@ final class InkstoneView: MTKView, MTKViewDelegate {
 
     func requestRedraw() {
         needsRedraw = true
+        if motionPaused {
+            dirtyWhilePaused = true
+            return
+        }
         updateFrameRate()
         if isPaused {
             lastFrame = 0
@@ -621,10 +636,36 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         requestRedraw()
     }
 
+    private var dirtyWhilePaused = false
+
+    /// Paused while hidden under another page: stays detached from CoreMotion so hidden vessels
+    /// do not wake and run 60fps fluid simulation in the background.
+    var motionPaused = false {
+        didSet {
+            guard motionPaused != oldValue else { return }
+            if motionPaused {
+                DeskMotion.shared.detach(self)
+                isPaused = true
+            } else if window != nil {
+                DeskMotion.shared.attach(self)
+                if dirtyWhilePaused || needsRedraw || needsSurfRebuild {
+                    dirtyWhilePaused = false
+                    requestRedraw()
+                }
+            }
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
-            DeskMotion.shared.attach(self)
+            if !motionPaused {
+                DeskMotion.shared.attach(self)
+                if dirtyWhilePaused || needsRedraw || needsSurfRebuild {
+                    dirtyWhilePaused = false
+                    requestRedraw()
+                }
+            }
         } else {
             if touching { touching = false }
             DeskMotion.shared.detach(self)
@@ -635,6 +676,7 @@ final class InkstoneView: MTKView, MTKViewDelegate {
     private func swayUV() -> SIMD2<Float> {
         let s = DeskMotion.shared.sway
         if s == .zero { return s }
+        if CMMotionManager.followsScreen { return SIMD2(s.x, -s.y) }
         switch window?.windowScene?.interfaceOrientation {
         case .portraitUpsideDown: return SIMD2(-s.x, s.y)
         case .landscapeRight: return SIMD2(-s.y, -s.x)
@@ -854,7 +896,11 @@ final class InkstoneView: MTKView, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         let now = CACurrentMediaTime()
-        let sway = swayUV()
+        if motionPaused, !needsRedraw, !needsSurfRebuild {
+            isPaused = true
+            return
+        }
+        let sway = motionPaused ? .zero : swayUV()
         let swinging = simd_length_squared(slosh) + simd_length_squared(sloshSpeed) * 0.005 > 0.0004
         if swinging || sway != .zero { rippleUntil = max(rippleUntil, now + 5) }
         let liftActive = tuftVisible && !touching && !hovering
@@ -1144,6 +1190,6 @@ final class InkstoneView: MTKView, MTKViewDelegate {
         let keepAwake = touching || (tuftVisible && !hovering)
             || now < flowUntil || (poolDye > 0 && now < dyeUntil) || now < rippleUntil || now < filmUntil
             || swinging || sway != .zero
-        if !keepAwake { isPaused = true }
+        if motionPaused || !keepAwake { isPaused = true }
     }
 }

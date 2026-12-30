@@ -37,6 +37,7 @@ struct GalleryView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @CurrentDesk private var desk
     private var cream: Color { desk.textColor }
+    @Environment(\.underPage) private var underPage
     private var scheme: ColorScheme { desk.isLight ? .light : .dark }
 
     private var folder: WorkFolder? { store.folders.first { $0.id == folderID } }
@@ -54,7 +55,7 @@ struct GalleryView: View {
                 .toolbar { toolbar }
                 // Told outright: left to itself the system goes by how light the desk is under the bar, and
                 // on one of a middle tone gives the title and the status bar the other colour than ours.
-                .toolbarColorScheme(desk.isLight ? .light : .dark, for: .navigationBar)
+                .toolbarColorScheme(underPage ?? scheme, for: .navigationBar)
                 .tint(cream)
         }
         // The bar takes its tone from the desk: light on a dark desk. Not the sheets below.
@@ -1084,9 +1085,11 @@ struct HomeTabs: View {
 
 /// The tray with the three dishes in it, full, as they stand on the desk, and as they are
 /// used there: the ink and the water are stirred, and a seal pressed into the paste.
-private struct TrayPreview: View {
+struct TrayPreview: View {
     let vertical: Bool
     let dish: CGFloat
+    /// Told where each dish lies, in the window.
+    var placed: ((Dish.Place, CGRect) -> Void)?
     @AppStorage(Dish.Place.ink.key) private var ink = Dish.Place.ink.standard
     @AppStorage(Dish.Place.water.key) private var water = Dish.Place.water.standard
     @AppStorage(Dish.Place.paste.key) private var paste = Dish.Place.paste.standard
@@ -1104,6 +1107,7 @@ private struct TrayPreview: View {
             vessel(water: true, water)
             SealDish(hand: hand, dish: Dish.find(paste)).frame(width: dish, height: dish)
                 .onAppear { hand.recall() }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { placed?(.paste, $0) }
         }
         .padding(vertical ? .horizontal : .top, 20)
         .padding(.bottom, vertical ? 0 : 12)
@@ -1119,6 +1123,7 @@ private struct TrayPreview: View {
             .id(visit)
             .dishShade()
             .frame(width: dish, height: dish)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { placed?(water ? .water : .ink, $0) }
     }
 }
 

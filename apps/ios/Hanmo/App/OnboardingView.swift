@@ -1,13 +1,20 @@
 import CoreMotion
 import SwiftUI
 
-/// The first thing a new user sees: "Hanmo" written across a white page with a brush, begun
+/// The first thing a new user sees: "Hanmo" written across a bare page with a brush, begun
 /// close up and drawn back from as it goes, the word kept in the middle of the screen all the
-/// while. When it is written the sample works come up in grey across the top, behind a white
-/// rise, with a line about the app and the way on along the foot. Starting leads on to
-/// a sheet to try the brush and the seal on, then to what 翰墨 Pro is, for someone who has not
-/// bought it, and from there into the app.
+/// while. When it is written the sample works come up in grey across the top, behind a rise of
+/// the page's own colour, with a line about the app and the way on along the foot. Starting leads on to the
+/// desk, to choose what it is made of, then to a sheet on that desk to try the brush and the
+/// seal on, and then to that sheet being written again, to be watched and shared. Those are its
+/// four steps, the last of them only where there is something to watch; after them someone who has not bought 翰墨 Pro is shown
+/// what it is, and from there it is into the app.
+///
+/// The page is white by day, written on in black, and black in the dark theme, written on in white.
 struct OnboardingView: View {
+    /// Told whether the page that is up is a bare one, or the desk itself: the clock and battery
+    /// go by the bar of the home underneath, which is as light as the desk is.
+    let onBare: (Bool) -> Void
     let done: () -> Void
 
     /// The sample works have come up behind the word: before it is all written.
@@ -22,10 +29,35 @@ struct OnboardingView: View {
     /// while the page is being worked out, which asks the window to lay itself out in the
     /// middle of that.
     @State private var safe = EdgeInsets()
-    /// The second page: a sheet to try the brush and the seal on.
-    @State private var trying = false
-    /// The last page: what Pro is, with a way past it.
-    @State private var offering = false
+    /// The pages, in the order they are come to.
+    private enum Page: Int {
+        /// The word being written.
+        case word
+        /// What the desk is made of.
+        case desk
+        /// A sheet to try the brush and the seal on.
+        case trial
+        /// What was written there, written again.
+        case replay
+        /// What Pro is, with a way past it: no step of the welcome's own.
+        case pro
+
+        /// The desk itself is what is seen.
+        var onDesk: Bool { self == .desk || self == .trial }
+    }
+    @State private var page = Page.word
+    /// What takes the things on the desk over from that page to the next.
+    @StateObject private var stage = CrossingStage()
+    /// They have been taken over, and lie on the page they went to.
+    @State private var landed = false
+    /// On the way back to the desk's page, which is not to be seen before its things are there.
+    @State private var returning = false
+    /// The page after the desk's is up already, unseen under it.
+    @State private var under = false
+    /// What was written on the sheet, from when that is left until it is in the library.
+    @State private var written: OnboardingTrial.Written?
+    /// The desk's page has been left, or is about to be.
+    @State private var setting = false
     /// The last page has come up: it follows the one before it out by a moment.
     @State private var offered = false
     /// The stone is over its place, about to be pressed.
@@ -33,26 +65,50 @@ struct OnboardingView: View {
     /// The sample works' thumbnails, put together off to one side: not needed until the
     /// word is written.
     @State private var strip: UIImage?
-    /// The first page is being left: what stands on it goes.
-    private var away: Bool { trying || offering }
-    /// The first page has been left: another is in its place.
-    private var gone: Bool { trying || offering }
+    /// The first page has been left, or is being: what stands on it goes.
+    private var away: Bool { page != .word }
     @State private var leaving = false
     /// One page is being taken up off the next: a picture of it as it was, and the corner
     /// it is taken up by.
     @State private var peel: (page: UIImage, corner: Int)?
+    /// The hinge part way open.
+    @State private var bent = false
+    /// The size the page was last laid out at, for those who ask later.
+    @State private var laid = Laid()
+    @State private var fitting: Task<Void, Never>?
+    private final class Laid { var size = CGSize.zero }
     @EnvironmentObject private var pro: ProStore
+    @EnvironmentObject private var store: ArtworkStore
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.colorScheme) private var scheme
 
     static let ink = Color(red: 0.035, green: 0.035, blue: 0.04)
+    /// The bare page, by day and by night; what is filled on it, and what is written on that.
+    static let ground = tone(.white, .black)
+    static let fill = tone(UIColor(ink), UIColor(white: 0.96, alpha: 1))
+    static let onFill = tone(.white, UIColor(ink))
+    /// What lies over the desk, the choices and the marks of the way through.
+    static let panel = tone(.white, UIColor(red: 0.11, green: 0.11, blue: 0.118, alpha: 1))
+
+    private static func tone(_ day: UIColor, _ night: UIColor) -> Color {
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? night : day })
+    }
+
+    /// How far down the marks of the way through are: in the middle of the bar the last step has
+    /// across the top. On an iPhone Duo that bar is a column down the side, and they lie higher.
+    static func marks(_ safe: EdgeInsets) -> CGFloat {
+        max(safe.top, 20) + (Device.isPhone && safe.trailing > 0 ? 16 : 22)
+    }
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
+            // Bent open like a book, every page of two sides has them meet at the crease.
+            let crease = bent && Device.isPhone && size.width > size.height ? size.width / 2 : nil
             ZStack {
-                Color.white
+                Self.ground
 
-                page(size: size)
+                opening(size: size)
 
                 Group {
                     VStack(spacing: 22) {
@@ -64,10 +120,10 @@ struct OnboardingView: View {
                         Button(action: start) {
                             Text("开始书写")
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Self.onFill)
                                 .frame(minWidth: 220, minHeight: 54)
                                 .padding(.horizontal, 28)
-                                .background(Capsule().fill(Self.ink))
+                                .background(Capsule().fill(Self.fill))
                         }
                         .buttonStyle(.plain)
                     }
@@ -86,62 +142,63 @@ struct OnboardingView: View {
                 .offset(y: away ? -size.height * 0.05 : 0)
                 .allowsHitTesting(!away)
 
-                if trying {
-                    OnboardingTrial(safe: safe, next: offer)
-                        .transition(.opacity)
-                }
+                onDesk
+                Crossing(stage: stage).allowsHitTesting(false).zIndex(2)
+                replay
+                what(size)
 
-                if offering {
-                    PaywallView(notNow: leave)
-                        // Clear of the marks and the way past, which lie across the top: where
-                        // the screen is too short to keep the page in the middle, as on the
-                        // outside of a Duo, its heading would otherwise run under them.
-                        .padding(.top, max(safe.top, 20) + 34)
-                        .padding(.bottom, safe.bottom)
-                        .opacity(offered ? 1 : 0)
-                        .scaleEffect(offered ? 1 : 0.97)
-                        .offset(y: offered ? 0 : size.height * 0.06)
-                        .allowsHitTesting(offered)
-                }
-
-                // The way past the second page, in the corner of the screen.
-                if offering {
-                    Button(action: leave) {
-                        Text("跳过")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .position(x: size.width - max(safe.trailing, 8) - 40,
-                              y: max(safe.top, 20) + 30)
-                    .opacity(offered ? 1 : 0)
-                    .allowsHitTesting(offered)
-                }
-
-                // Where one is on the way through, over every page of it.
-                StepDots(count: pro.isPro ? 2 : 3, at: offering ? 2 : trying ? 1 : 0)
-                    .position(x: size.width / 2, y: max(safe.top, 20) + 16)
-                    .opacity(shown ? 1 : 0)
-                    .allowsHitTesting(false)
+                // Where one is on the way through, over each of its four steps.
+                StepDots(count: 4, at: min(page.rawValue, 3), back: back)
+                    // Not across the crease, but over the side that is looked at.
+                    .position(x: page == .word ? size.width / 2 : (crease ?? size.width) / 2, y: Self.marks(safe))
+                    .opacity(shown && page != .pro ? 1 : 0)
+                    .accessibilityHidden(page == .pro || peel != nil)
+                    .allowsHitTesting(page != .word && page != .pro && peel == nil)
+                    .zIndex(4)
             }
+            // On a tall, narrow phone the tray is rounder, nearer to the screen's own corners.
+            .environment(\.trayCorner, Device.isPhone && size.height > size.width * 1.7 ? 30 : TraySurface.radius)
+            .environment(\.crease, crease)
             .frame(width: size.width, height: size.height)
-            .onChanged(of: size) { _ in safe = Self.safeArea() }
+            .animation(still ? nil : .spring(duration: 0.45, bounce: 0), value: crease)
+            .background { HingeReader(partlyOpen: $bent).allowsHitTesting(false) }
+            .onChanged(of: crease) { _ in
+                if stage.flying {
+                    if stage.goingBack || returning { returned() } else { landed = true; setting = false }
+                }
+                stage.clear()
+            }
+            .onChanged(of: size) { now in
+                safe = Self.safeArea()
+                if stage.flying {
+                    if stage.goingBack || returning { returned() } else { landed = true; setting = false }
+                }
+                // What it keeps for going back lies where things were before the change.
+                stage.clear()
+                laid.size = now
+                fitting?.cancel()
+                fitting = Task {
+                    Self.fit(laid.size)
+                    for delay in [0.1, 0.2, 0.3] {
+                        try? await Task.sleep(for: .seconds(delay))
+                        guard !Task.isCancelled, !leaving else { return }
+                        Self.fit(laid.size)
+                    }
+                    // Unfolded or turned, the window has its new safe area only once it has settled.
+                    safe = Self.safeArea()
+                }
+            }
         }
         .ignoresSafeArea()
-        // The page is white whatever the system is set to.
         // The status bar is left alone. Hidden for this page, it comes back as the page goes,
         // and the gallery underneath, laid out without it, drops by its height as it is shown.
-        .environment(\.colorScheme, .light)
         // Faded out as one picture. Left to itself the fade is given to every layer on its
-        // own, and the works show through the white that is meant to be thinning them.
+        // own, and the works show through the cover that is meant to be thinning them.
         .compositingGroup()
         .opacity(leaving ? 0 : 1)
         .overlay {
             if let peel {
-                PagePeel(page: peel.page, corner: peel.corner)
+                PagePeel(page: peel.page, corner: peel.corner, night: scheme == .dark)
                     .ignoresSafeArea()
             }
         }
@@ -153,9 +210,19 @@ struct OnboardingView: View {
                 return SampleWall.strip()
             }.value
         }
+        .onChanged(of: page) { onBare(!$0.onDesk) }
+        // The swatches of the page that follows are drawn while this one is looked at, and not
+        // while the word is being written.
+        .onChanged(of: shown) { if $0 { DeskWarmup.start(shouldPoolVessels: { false }) } }
+        .onDisappear {
+            fitting?.cancel()
+            fitting = nil
+            stage.clear()
+            stage.tools = nil
+        }
         .onAppear {
             safe = Self.safeArea()
-            Self.light(true)
+            onBare(true)
             // The rest of the page waits for the word, which says when it is written.
             if still {
                 printed = HeroStamp.print != nil
@@ -167,20 +234,102 @@ struct OnboardingView: View {
         }
     }
 
+    /// The two pages on the desk: the choosing of it, and the sheet.
+    @ViewBuilder
+    private var onDesk: some View {
+        // Under the desk's page: it is laid out and drawn there already, for what is on the desk to
+        // go straight to its places on it.
+        if page == .trial || page == .replay || under {
+            OnboardingTrial(safe: safe, stage: stage, up: page == .trial, landed: landed, next: watch)
+                .environment(\.vesselPaused, page != .trial)
+                .allowsHitTesting(landed && page == .trial && written == nil && peel == nil)
+                // Kept, with what is written on it, for as long as one goes back and forth.
+                .opacity(page == .word || page == .replay ? 0 : 1)
+                .accessibilityHidden(page != .trial || peel != nil)
+                .transition(.opacity)
+        }
+
+        // Kept under the sheet's page too, as it was left, to be gone back to.
+        if page == .desk || page == .trial || page == .replay {
+            OnboardingDesk(safe: safe, stage: stage, next: write)
+                .environment(\.vesselPaused, page != .desk)
+                .opacity(page == .desk && !returning ? 1 : 0)
+                .allowsHitTesting(page == .desk && !setting && !stage.flying && peel == nil)
+                .accessibilityHidden(page != .desk || peel != nil)
+                .transition(.opacity)
+                // Told outright, as what is over it is too: a page on its way out is
+                // otherwise put under the one it uncovers, and is gone at once.
+                .zIndex(1)
+        }
+    }
+
+    /// What Pro is, and the way past that.
+    @ViewBuilder
+    private func what(_ size: CGSize) -> some View {
+        if page == .pro {
+            PaywallView(notNow: leave)
+                // Clear of the marks and the way past, which lie across the top: where
+                // the screen is too short to keep the page in the middle, as on the
+                // outside of a Duo, its heading would otherwise run under them.
+                .padding(.top, max(safe.top, 20) + 34)
+                .padding(.bottom, safe.bottom)
+                .opacity(offered ? 1 : 0)
+                .scaleEffect(offered ? 1 : 0.97)
+                .offset(y: offered ? 0 : size.height * 0.06)
+                .allowsHitTesting(offered && peel == nil)
+                .accessibilityHidden(page != .pro || peel != nil)
+                .zIndex(3)
+        }
+
+        // The way past what Pro is, in the corner of the screen.
+        if page == .pro {
+            Button(action: leave) {
+                Text("跳过")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .position(x: size.width - max(safe.trailing, 8) - 40,
+                      y: max(safe.top, 20) + 30)
+            .opacity(offered ? 1 : 0)
+            .allowsHitTesting(offered && peel == nil)
+            .accessibilityHidden(page != .pro || peel != nil)
+            .zIndex(4)
+        }
+    }
+
+    /// What was written, written again. Made ready under the sheet's page before it is gone over to.
+    @ViewBuilder
+    private var replay: some View {
+        if let written, let recording = written.export.recording, page == .trial || page == .replay {
+            let step = ShareStep(marks: Self.marks(safe) + 22, up: page == .replay && peel == nil, ready: turnToReplay, next: offer)
+            PlaybackView(artwork: written.artwork, recording: recording, step: step) {
+                TrayThings(trial: OnboardingTrial.fresh(written.ink), ink: written.ink, load: written.load, paste: written.paste, paper: written.artwork.paper)
+            }
+            .opacity(page == .replay ? 1 : 0)
+            .allowsHitTesting(page == .replay && peel == nil)
+            .accessibilityHidden(page != .replay || peel != nil)
+        }
+    }
+
     /// The page itself: the sample works in grey
-    /// across the top behind a white rise, the word, and the seal's print under the end of
+    /// across the top behind a rise of the page's colour, the word, and the seal's print under the end of
     /// it. Over that, and no part of the picture, the stone while it is being set.
-    private func page(size: CGSize) -> some View {
-        // The top of the white rise, where it is half way to solid, and how soft its edge is.
+    private func opening(size: CGSize) -> some View {
+        // The top of the rise, where it is half way to solid, and how soft its edge is.
         let crest = size.height * 0.27
         let soft = size.height * 0.34
         let radius0 = max(size.width, size.height) * 1.25
         let seal = HeroWriting.place(HeroGlyphs.word.seal, in: size)
         let height = 0.92 * seal.scale
+        let ground = Self.ground, night = scheme == .dark
         return ZStack {
             do {
                 ZStack {
-                    Color.white
+                    ground
                     // Come up from a little larger, its columns settling one after another.
                     SampleWall(strip: strip, settled: walled)
                         .scaleEffect(walled ? 1 : 1.14)
@@ -188,24 +337,26 @@ struct OnboardingView: View {
                         // Lifted too: without their colour the red and gold sheets go dark.
                         .saturation(0)
                         .brightness(0.1)
-                    // Thinned with white: they are behind the page, not on it.
-                    Color.white.opacity(0.5)
+                        // White on black by night, as the word is: their paper would glare.
+                        .modifier(Inverted(on: night))
+                    // Thinned with the page's colour: they are behind the page, not on it.
+                    ground.opacity(night ? 0.6 : 0.5)
                     // Eased at both ends, not a straight ramp: a ramp's two corners read as lines.
-                    RadialGradient(stops: [.init(color: .white, location: 0)] + (0...8).map { i in
+                    RadialGradient(stops: [.init(color: ground, location: 0)] + (0...8).map { i in
                                        let t = CGFloat(i) / 8
-                                       return .init(color: .white.opacity(1 - t * t * (3 - 2 * t)),
+                                       return .init(color: ground.opacity(1 - t * t * (3 - 2 * t)),
                                                     location: (radius0 - soft * (1 - t)) / radius0)
                                    },
                                    center: UnitPoint(x: 0.5, y: (crest + radius0 - soft / 2) / max(size.height, 1)),
                                    startRadius: 0, endRadius: radius0)
-                    // The works are shown and hidden by a white cover over the lot. Fading the
-                    // stack itself fades each layer of it on its own, the white that thins the
+                    // The works are shown and hidden by a cover over the lot. Fading the
+                    // stack itself fades each layer of it on its own, the colour that thins the
                     // works with them, and for a moment the works stand there at full strength.
-                    Color.white.opacity(walled && !gone ? 0 : 1)
-                        .animation(.easeInOut(duration: 0.6), value: gone)
+                    ground.opacity(walled && !away ? 0 : 1)
+                        .animation(.easeInOut(duration: 0.6), value: away)
 
                     Group {
-                        HeroWriting(size: size, still: still, early: {
+                        HeroWriting(size: size, still: still, night: night, left: away, early: {
                             withAnimation(.easeOut(duration: 1.5)) { walled = true }
                         }, written: {
                             // Sealed, and then the rest; or the rest at once, where there is no seal.
@@ -258,19 +409,109 @@ struct OnboardingView: View {
 
     private func start() {
         guard shown, !away, !leaving else { return }
-        turn { trying = true }
+        let took = turn { page = .desk }
+        DispatchQueue.main.asyncAfter(deadline: .now() + took + 0.3) {
+            if page == .desk { under = true }
+        }
     }
 
-    /// From the sheet: someone who has Pro already goes straight in; anyone else is shown
-    /// what it is first.
+    /// From the desk to a sheet on it. It is the same desk: no page is turned, the felt, the
+    /// sheet and the tray go from where they lie to where they are written at.
+    private func write() {
+        guard page == .desk, !setting, !stage.flying, peel == nil, !leaving else { return }
+        guard !still else { return fadeOver() }
+        setting = true
+        // Where it is not up yet, long enough for it to be drawn, still covered by this one.
+        let wait = under ? 0 : 0.5
+        under = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard page == .desk, !leaving, setting else { return }
+            guard stage.cover() else { return fadeOver() }
+            stage.fly { landed = true }
+            // The pages change places under it once it is on its way.
+            DispatchQueue.main.async {
+                guard page == .desk, !leaving else { return }
+                page = .trial
+            }
+        }
+    }
+
+    /// Without the things going over: where motion is kept down, or they cannot.
+    private func fadeOver() {
+        setting = true
+        // It lies there finished before the one over it goes.
+        let wait = under ? 0.05 : 0.5
+        under = true
+        landed = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            guard page == .desk, !leaving else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { page = .trial }
+        }
+    }
+
+    /// To the step before, never past where one is: from the sheet everything goes back to where
+    /// it was set out, and any other page is taken up off the one before it.
+    private func back() {
+        guard peel == nil, !leaving, !setting || page != .desk, !stage.flying else { return }
+        switch page {
+        case .trial where landed && written == nil:
+            setting = true
+            if !still, stage.back(covered: { landed = false }, there: returned) {
+                returning = true
+                page = .desk
+            } else {
+                withAnimation(.easeInOut(duration: 0.3)) { page = .desk }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { returned() }
+            }
+        case .desk:
+            turn { page = .word }
+        case .replay:
+            turn {
+                page = .trial
+                written = nil
+            }
+        default:
+            break
+        }
+    }
+
+    private func returned() {
+        returning = false
+        landed = false
+        setting = false
+    }
+
+    /// From the sheet to its being written again, once that can be seen. A sheet left blank, or
+    /// with nothing but a seal on it, has nothing to watch.
+    private func watch(_ sheet: OnboardingTrial.Written?) {
+        guard page == .trial, peel == nil, !leaving, written == nil else { return }
+        written = sheet
+        guard sheet?.export.recording?.isReplayable == true else { return offer() }
+    }
+
+    private func turnToReplay() {
+        guard page == .trial, written != nil, !leaving else { return }
+        // A moment for it to be drawn under this one.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            guard page == .trial, written != nil else { return }
+            turn { page = .replay }
+        }
+    }
+
+    /// Past the sheet: what was written on it is the first work in the library. Someone who has
+    /// Pro already goes straight in; anyone else is shown what it is first.
     private func offer() {
-        guard !offering, !leaving else { return }
+        guard page == .trial || page == .replay, peel == nil, !leaving else { return }
+        written?.keep(in: store)
+        under = false
+        stage.clear()
+        stage.tools = nil
         if pro.isPro {
             leave()
         } else {
             turn {
-                trying = false
-                offering = true
+                page = .pro
+                written = nil
                 offered = true
             }
         }
@@ -278,9 +519,9 @@ struct OnboardingView: View {
 
     private func leave() {
         guard !leaving else { return }
-        // Before the page goes, not with it: the gallery underneath has turned dark, if dark
-        // is what the system is set to, by the first frame in which any of it shows.
-        Self.light(false)
+        fitting?.cancel()
+        fitting = nil
+        onBare(false)
         let took = turn { leaving = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + took, execute: done)
     }
@@ -326,11 +567,18 @@ struct OnboardingView: View {
         return EdgeInsets()
     }
 
-    /// While the page is up the whole window is light, so that the clock and battery are dark
-    /// on its white; it is given back to the chosen theme after.
-    private static func light(_ on: Bool) {
+    /// An iPhone Duo folded shut while the app was started open gives the window its new size, but
+    /// everything in it is left laid out at the old one less its safe area, until something
+    /// about that area changes. So where the two differ it is changed, and put back.
+    private static func fit(_ laid: CGSize) {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            for window in scene.windows { window.overrideUserInterfaceStyle = on ? .light : Theme.current.style }
+            guard let window = scene.windows.first(where: \.isKeyWindow) ?? scene.windows.first,
+                  let root = window.rootViewController, let view = root.view,
+                  abs(view.bounds.width - laid.width) > 1 || abs(view.bounds.height - laid.height) > 1 else { continue }
+            let own = root.additionalSafeAreaInsets
+            root.additionalSafeAreaInsets.top = own.top + 1
+            view.layoutIfNeeded()
+            root.additionalSafeAreaInsets = own
         }
     }
 
@@ -345,27 +593,89 @@ struct OnboardingView: View {
     }()
 }
 
+private struct Inverted: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.colorInvert() } else { content }
+    }
+}
+
 /// How far through the welcome one is: a mark for every page, the one being looked at drawn
-/// out long.
+/// out long. Drawn to the right, as a page is to go back, it gives way to the mark before it and
+/// the welcome goes a step back; the other way it only gives a little.
 private struct StepDots: View {
     let count: Int
     let at: Int
+    let back: () -> Void
+    /// How far the long mark has been pulled: 1 is all the way to the one before, and a little
+    /// under nothing is against its stop the other way.
+    @GestureState private var pull: CGFloat = 0
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(0..<count, id: \.self) { i in
-                Capsule()
-                    .fill(OnboardingView.ink.opacity(i == at ? 0.85 : 0.16))
-                    .frame(width: i == at ? 20 : 6, height: 6)
+        Marks(count: count, at: at, pull: pull)
+            .frame(width: CGFloat(count) * 12 + 8, height: 6)
+            // On a ground of its own: the first page has the sample works behind it up here.
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(OnboardingView.panel.opacity(0.82)))
+            // More to take hold of than is seen.
+            .padding(12)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 6)
+                .updating($pull) { drag, state, _ in
+                    guard at > 0 else { return }
+                    let x = drag.translation.width
+                    let now = x > 0 ? min(1, x / 44) : max(-0.2, x / 200)
+                    if (now > 0.5) != (state > 0.5) { UISelectionFeedbackGenerator().selectionChanged() }
+                    state = now
+                }
+                .onEnded { drag in
+                    guard at > 0 else { return }
+                    let x = drag.translation.width
+                    let now = x > 0 ? min(1, x / 44) : max(-0.2, x / 200)
+                    if now > 0.5 || (now > 0 && drag.predictedEndTranslation.width > 60) { back() }
+                })
+            .accessibilityElement()
+            .accessibilityValue(Text(verbatim: "\(at + 1) / \(count)"))
+            .accessibilityAdjustableAction { if $0 == .decrement { back() } }
+    }
+
+    /// Moved by the system, as everything else is that moves while the page is changed.
+    private struct Marks: UIViewRepresentable {
+        let count: Int
+        let at: Int
+        let pull: CGFloat
+
+        func makeUIView(context: Context) -> UIView {
+            let view = UIView()
+            for _ in 0..<count {
+                let mark = UIView()
+                mark.backgroundColor = UIColor(OnboardingView.fill)
+                mark.layer.cornerRadius = 3
+                view.addSubview(mark)
+            }
+            lay(view)
+            return view
+        }
+
+        func updateUIView(_ view: UIView, context: Context) {
+            // Under the finger as it goes, and by itself once let go.
+            if pull != 0 { lay(view) } else { UIView.animate(springDuration: 0.45, bounce: 0.15) { lay(view) } }
+        }
+
+        private func lay(_ view: UIView) {
+            let part = max(0, pull)
+            var x: CGFloat = min(0, pull) * -15
+            for (i, mark) in view.subviews.enumerated() {
+                // How much of the long mark this one is.
+                let long: CGFloat = i == at ? 1 - part : i == at - 1 ? part : 0
+                let wide = 6 + 14 * long
+                mark.frame = CGRect(x: x, y: 0, width: wide, height: 6)
+                mark.alpha = 0.16 + 0.69 * long
+                x += wide + 6
             }
         }
-        // On white of its own: the first page has the sample works behind it up here.
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Capsule().fill(.white.opacity(0.82)))
-        .animation(.spring(duration: 0.45, bounce: 0.15), value: at)
-        .accessibilityElement()
-        .accessibilityValue(Text(verbatim: "\(at + 1) / \(count)"))
     }
 }
 
@@ -376,6 +686,10 @@ private struct StepDots: View {
 private struct HeroWriting: View {
     let size: CGSize
     let still: Bool
+    /// Written in white, on a black page.
+    let night: Bool
+    /// The page is no longer looked at: the ink that is still running is let be.
+    let left: Bool
     /// The word is getting on for half written, and the page has been drawn back from.
     let early: () -> Void
     /// The word is written.
@@ -422,7 +736,7 @@ private struct HeroWriting: View {
 
     var body: some View {
         let track = Track.over(size)
-        TimelineView(.animation(paused: done || still)) { line in
+        TimelineView(.animation(paused: done || still || left)) { line in
             let time = still ? .infinity : clock.tick(line.date)
             let _ = tell(time)
             // The ink that runs, runs down the page as it is held.
@@ -438,7 +752,7 @@ private struct HeroWriting: View {
             }
             // Ink on paper is made of the flat drawing: cockled, grainy, shining where wet.
             .layerEffect(ShaderLibrary.heroInk(.float2(size.width / 2, size.height * 0.46), .float(view.scale),
-                                               .float2(view.middle.x, view.middle.y)),
+                                               .float2(view.middle.x, view.middle.y), .float(night ? 1 : 0)),
                          maxSampleOffset: CGSize(width: 24, height: 24))
         }
         .accessibilityElement()
@@ -447,7 +761,7 @@ private struct HeroWriting: View {
         .allowsHitTesting(false)
         .onAppear { if !still { gravity.start() } }
         .onDisappear { gravity.stop() }
-        .onChanged(of: done) { if $0 { gravity.stop() } }
+        .onChanged(of: done || left) { if $0 { gravity.stop() } }
     }
 
     /// Says when the word is written, and stops the page being drawn again once the last of
@@ -606,12 +920,14 @@ private struct SampleWall: View {
 /// Which way is down on the screen, from how the device is held.
 private final class HeroGravity {
     private let manager = CMMotionManager()
-    /// In the device's own axes, x to its right and y to its top, in g. Upright until told.
-    private var pull = SIMD2<Double>(0, -1)
+    /// x to the right and y to the top, in g: of the screen as it is turned, or before iOS 27 of
+    /// the device. Nothing until told.
+    private var pull: SIMD2<Double>?
 
     func start() {
         guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
         manager.deviceMotionUpdateInterval = 1.0 / 30
+        manager.followScreen()
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let motion else { return }
             self?.pull = SIMD2(motion.gravity.x, motion.gravity.y)
@@ -624,6 +940,9 @@ private final class HeroGravity {
 
     /// On the screen as it is turned: x to the right, y down.
     var down: CGPoint {
+        // Down the page, where there is nothing to tell how it is held.
+        guard let pull else { return CGPoint(x: 0, y: 1) }
+        if CMMotionManager.followsScreen { return CGPoint(x: pull.x, y: -pull.y) }
         var turned = UIInterfaceOrientation.portrait
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             turned = scene.interfaceOrientation
@@ -643,6 +962,8 @@ private struct PagePeel: View {
     let page: UIImage
     /// 0 top left, 1 top right, 2 bottom left, 3 bottom right.
     let corner: Int
+    /// Its back is dark, as its face is.
+    let night: Bool
     @State private var began = Date()
 
     static let takes = 1.05
@@ -655,14 +976,14 @@ private struct PagePeel: View {
                 // Slow to come away, then quicker, and easing off as it goes over the edge.
                 let progress = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
                 Rectangle()
-                    .fill(.white)
+                    .fill(night ? Color(red: 0.2, green: 0.2, blue: 0.21) : Color(red: 0.972, green: 0.966, blue: 0.952))
                     .frame(width: size.width, height: size.height)
                     .colorEffect(ShaderLibrary.pagePeel(.float2(size.width, size.height),
                                                         .float2(corner % 2 == 0 ? 0 : size.width, corner < 2 ? 0 : size.height),
                                                         .float(progress), .image(Image(uiImage: page))))
             }
         }
-        .allowsHitTesting(false)
+        .contentShape(Rectangle())
         .onAppear { began = Date() }
     }
 }

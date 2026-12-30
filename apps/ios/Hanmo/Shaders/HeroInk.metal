@@ -8,6 +8,8 @@ using namespace metal;
 //
 // Everything is worked out in the writing's own measure (the height of a small letter), not
 // in points on the screen, so that it stays on the paper as the page is drawn back from.
+//
+// `night` 1 makes it white ink on a black page: what shines there is lighter than the ink about it.
 
 static float heroHash(float2 p) {
     float3 q = fract(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
@@ -28,7 +30,7 @@ static float heroInkAt(SwiftUI::Layer layer, float2 at) {
     return clamp(float(c.a) - dot(float3(c.rgb), float3(0.299, 0.587, 0.114)), 0.0, 1.0);
 }
 
-[[ stitchable ]] half4 heroInk(float2 position, SwiftUI::Layer layer, float2 centre, float scale, float2 middle) {
+[[ stitchable ]] half4 heroInk(float2 position, SwiftUI::Layer layer, float2 centre, float scale, float2 middle, float night) {
     float2 p = (position - centre) / scale + middle;
 
     // The paper is not flat: broad cockles, and the fibres under them.
@@ -56,8 +58,9 @@ static float heroInkAt(SwiftUI::Layer layer, float2 at) {
     float speck = smoothstep(0.8, 0.9, heroNoise(p * 110.0 + 17.0));
     float thin = 1.0 - ink;
     float grain = (0.06 + 0.55 * thin) * fine + speck * (0.07 + 0.45 * thin);
-    float amount = clamp(ink * (1.0 - grain) * (1.0 - shine), 0.0, 1.0);
+    float amount = clamp(ink * (1.0 - grain) * (1.0 - shine * (1.0 - night)), 0.0, 1.0);
 
-    float3 colour = float3(0.035, 0.035, 0.04);
+    float3 white = float3(0.9, 0.9, 0.89) + shine * 0.35;
+    float3 colour = mix(float3(0.035, 0.035, 0.04), min(white, 1.0), night);
     return half4(half3(colour * amount), half(amount));
 }

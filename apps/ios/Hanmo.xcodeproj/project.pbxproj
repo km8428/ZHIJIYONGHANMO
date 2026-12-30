@@ -41,6 +41,7 @@
 		64DE4404CB4B200D9D6C0B78 /* IconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBA3A9803DFCCD0E0281DFE5 /* IconView.swift */; };
 		70CB8E45E8722535C41ECFD5 /* InkstoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 194EAEE2C6DFF5866FE50291 /* InkstoneView.swift */; };
 		710E0304EDF0F7CFF32CACC4 /* SealMaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 187062C72127EDDFD73FF9FB /* SealMaker.swift */; };
+		73CC690A407188355E17A7B8 /* FootBlur.metal in Sources */ = {isa = PBXBuildFile; fileRef = 1C91D20694C45D54ABC734A2 /* FootBlur.metal */; };
 		7691C0416F00339BBE9B82DD /* Perf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 349BC33F903093B6D9B3CB37 /* Perf.swift */; };
 		776907284A29648B501373E7 /* CoupletShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767271640C70B92D488A5F0F /* CoupletShare.swift */; };
 		77D0E1CC5CB8C674446CDD1B /* ReplayPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33E49D82403D911080FC9E80 /* ReplayPlayer.swift */; };
@@ -68,6 +69,8 @@
 		C3DB1026FFE0EBBC7966C4F5 /* OnboardingScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65167A35995288065E9A08E3 /* OnboardingScript.swift */; };
 		C9129CFAA677356CEB3F38C9 /* Snow.metal in Sources */ = {isa = PBXBuildFile; fileRef = A31153FF643D4D81EAF4A947 /* Snow.metal */; };
 		CC186DA41B254795B4B3CC92 /* PagePeel.metal in Sources */ = {isa = PBXBuildFile; fileRef = 7A1B9E6D6874F089868C7708 /* PagePeel.metal */; };
+		CEA639BD62B9CD1799B6B165 /* OnboardingCrossing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18CFAC53FB287321540B8A0 /* OnboardingCrossing.swift */; };
+		D344C5E6DFB01F1E74A9296E /* OnboardingDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 960058B07B822F58C10BDA5A /* OnboardingDesk.swift */; };
 		D5C8B0543F06D999205E7141 /* CoverStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A02CAE3B2403535C396739 /* CoverStrip.swift */; };
 		E1107CD3C0C19387254CEB34 /* SnowLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FECA99E25FFE8556DCB2304 /* SnowLayer.swift */; };
 		E23F52465BEB958CAE8168F6 /* MadeWithAirBuild.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0167D732F67C6E054E5780ED /* MadeWithAirBuild.swift */; };
@@ -95,6 +98,7 @@
 		194EAEE2C6DFF5866FE50291 /* InkstoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkstoneView.swift; sourceTree = "<group>"; };
 		1AAB55941B7D39D0C8797F0D /* chongxi_seal.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = chongxi_seal.otf; sourceTree = "<group>"; };
 		1B2C8DB29F6F86268F3D1536 /* DemoScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoScript.swift; sourceTree = "<group>"; };
+		1C91D20694C45D54ABC734A2 /* FootBlur.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = FootBlur.metal; sourceTree = "<group>"; };
 		1E333D4CCB3BE0A9311C141C /* PaperSwap.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = PaperSwap.metal; sourceTree = "<group>"; };
 		29FB93BCB9D368CCFF5FFD0C /* SavedToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedToast.swift; sourceTree = "<group>"; };
 		2E666C46B69E38D26576DE28 /* SharePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharePanel.swift; sourceTree = "<group>"; };
@@ -133,10 +137,12 @@
 		906171B8197800249332F22C /* SampleBaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleBaker.swift; sourceTree = "<group>"; };
 		9193A86ACE0FD2F679211920 /* PaperSwap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperSwap.swift; sourceTree = "<group>"; };
 		95A192A67E2167D5E60A4F0C /* HeroInk.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = HeroInk.metal; sourceTree = "<group>"; };
+		960058B07B822F58C10BDA5A /* OnboardingDesk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingDesk.swift; sourceTree = "<group>"; };
 		9691B170D4136DF3423ACA32 /* Inkstone.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Inkstone.metal; sourceTree = "<group>"; };
 		98C4666E1A449BD6F06418AE /* OnboardingStamp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingStamp.swift; sourceTree = "<group>"; };
 		9A525DF8BBF5BA80BFB9AC91 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		9D9B13386D146A15B4CAE148 /* WritingStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WritingStage.swift; sourceTree = "<group>"; };
+		A18CFAC53FB287321540B8A0 /* OnboardingCrossing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingCrossing.swift; sourceTree = "<group>"; };
 		A31153FF643D4D81EAF4A947 /* Snow.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Snow.metal; sourceTree = "<group>"; };
 		A55B5F1AEC0D733D5078A647 /* SheetEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SheetEditor.swift; sourceTree = "<group>"; };
 		A5BFDFFE8970149E7CDF9116 /* Surfaces.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Surfaces.metal; sourceTree = "<group>"; };
@@ -220,6 +226,7 @@
 		43A996C54178B88506FDC379 /* Shaders */ = {
 			isa = PBXGroup;
 			children = (
+				1C91D20694C45D54ABC734A2 /* FootBlur.metal */,
 				95A192A67E2167D5E60A4F0C /* HeroInk.metal */,
 				9691B170D4136DF3423ACA32 /* Inkstone.metal */,
 				7A1B9E6D6874F089868C7708 /* PagePeel.metal */,
@@ -327,6 +334,8 @@
 				EF42493A12CEF16F9E647804 /* Compat.swift */,
 				BDEF695C7C1FDD84ECB1B270 /* Device.swift */,
 				420FBFFADB3A33F8004F8A93 /* HanmoApp.swift */,
+				A18CFAC53FB287321540B8A0 /* OnboardingCrossing.swift */,
+				960058B07B822F58C10BDA5A /* OnboardingDesk.swift */,
 				CB260D0EBB6EF8656E199ACA /* OnboardingGlyphs-NOTICE.txt */,
 				384441B0D33A53EDB814DBAC /* OnboardingGlyphs.swift */,
 				65167A35995288065E9A08E3 /* OnboardingScript.swift */,
@@ -474,6 +483,7 @@
 				C10C74D51DAAA04BC70D8B4E /* DeskView.swift in Sources */,
 				55F9D92F82AAF3C93B3F1989 /* Device.swift in Sources */,
 				1F8F466C19C4A87B91DAB394 /* ExportTray.swift in Sources */,
+				73CC690A407188355E17A7B8 /* FootBlur.metal in Sources */,
 				A05B49466645D914671D0D2F /* GalleryView.swift in Sources */,
 				6192D4801B54A91B71D0D733 /* Glass.swift in Sources */,
 				EF8841EAA6BFC3E61715D724 /* GroupDial.swift in Sources */,
@@ -487,6 +497,8 @@
 				70CB8E45E8722535C41ECFD5 /* InkstoneView.swift in Sources */,
 				E23F52465BEB958CAE8168F6 /* MadeWithAirBuild.swift in Sources */,
 				626FD03F1BD263A04769B394 /* Models.swift in Sources */,
+				CEA639BD62B9CD1799B6B165 /* OnboardingCrossing.swift in Sources */,
+				D344C5E6DFB01F1E74A9296E /* OnboardingDesk.swift in Sources */,
 				36FA79E0A0FC6FFC86B6167E /* OnboardingGlyphs.swift in Sources */,
 				C3DB1026FFE0EBBC7966C4F5 /* OnboardingScript.swift in Sources */,
 				3327C41F95136A85889C2952 /* OnboardingStamp.swift in Sources */,
