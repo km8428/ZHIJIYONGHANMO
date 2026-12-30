@@ -152,7 +152,7 @@ struct GalleryView: View {
                 Text(folder == nil ? "案上无纸" : "文件夹是空的")
                     .font(.system(size: 26, weight: .semibold, design: .serif))
                     .foregroundStyle(onFelt.opacity(0.85))
-                Text(folder == nil ? "点下方的「+」，开始第一幅字。" : "把作品拖到文件夹上，或在这里铺一张新纸。")
+                Text(folder == nil ? (asked.inBar ? "点上方的「+」，开始第一幅字。" : "点下方的「+」，开始第一幅字。") : "把作品拖到文件夹上，或在这里铺一张新纸。")
                     .font(.system(size: 15, design: .serif))
                     .foregroundStyle(onFelt.opacity(0.7))
             }
@@ -188,7 +188,8 @@ struct GalleryView: View {
     /// runs on past the last work, off the foot of the screen, however few there are.
     private var mat: some View {
         LongFeltMat(radius: 28)
-            .padding(.horizontal, compact ? 5 : 20)
+            // Out to the screen's edge but for a little: the bar's buttons stand on it whole.
+            .padding(.horizontal, compact || asked.wide ? 5 : 20)
             .padding(.top, matTop)
             .padding(.bottom, -1100)
     }
@@ -230,7 +231,7 @@ struct GalleryView: View {
         .frame(height: headingHeight)
         .padding(.leading, (compact ? 16 : 40) + back)
         // Clear of the bar's buttons on the right.
-        .padding(.trailing, 76)
+        .padding(.trailing, asked.wide && asked.inBar ? 136 : 76)
         .offset(y: headingTop)
         .allowsHitTesting(false)
     }
@@ -302,7 +303,7 @@ struct GalleryView: View {
                 }
             }
         } else {
-            // One button: the rest is under it. A new sheet is the tab bar's to lay. It is the
+            // One button: the rest is under it. A new sheet has a button of its own. It is the
             // system's own button, glass and all, as the tab bar under it is the system's.
             if !(shownWorks.isEmpty && shownFolders.isEmpty) || folder == nil {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -325,7 +326,7 @@ struct GalleryView: View {
                     .onBar(over: scheme)
                 }
             }
-            NewSheetBarItem()
+            NewSheetBarItem(over: scheme)
         }
     }
 
@@ -1102,6 +1103,7 @@ struct HomeTabs: View {
     @CurrentTray private var tray
     @CurrentFelt private var felt
     @State private var width: CGFloat = 0
+    @Environment(\.horizontalSizeClass) private var sizeClass
     /// Whether the tabs stand on something light: the desk, or where a page fills the screen to
     /// its foot, what lies there: the felt under the works, the tray on the desk's own page, the
     /// sheet of paper on the settings'.
@@ -1150,11 +1152,18 @@ struct HomeTabs: View {
 
     var body: some View {
         tabs
+            // Over the tabs' own pages, and under whatever comes up over them.
+            .overlay {
+                if asked.wide, !asked.adrift {
+                    BesideTabs(light: tab == .home ? felt.isLight : desk.isLight, lost: { asked.adrift = true }) { layNew() }
+                }
+            }
             // The bar takes its tone from what it stands on, as the navigation bar does.
             .environment(\.colorScheme, light ? .light : .dark)
             .environmentObject(asked)
             .onChanged(of: asked.count) { _ in layNew() }
             .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.trailing > 0 } action: { asked.columned = Device.isPhone && $0 }
+            .onChange(of: sizeClass, initial: true) { asked.wide = !Device.isPhone && sizeClass != .compact }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
@@ -1165,14 +1174,14 @@ struct HomeTabs: View {
                 Tab(value: HomeTab.home) { works } label: { label(.home) }
                 Tab(value: HomeTab.desk) { deskPage } label: { label(.desk) }
                 Tab(value: HomeTab.settings) { settings } label: { label(.settings) }
-                if !columned { Tab(value: HomeTab.new, role: newRole) { Color.clear } label: { label(.new) } }
+                if asked.isTab { Tab(value: HomeTab.new, role: newRole) { Color.clear } label: { label(.new) } }
             }
         } else {
             TabView(selection: shown) {
                 works.tabItem { label(.home) }.tag(HomeTab.home)
                 deskPage.tabItem { label(.desk) }.tag(HomeTab.desk)
                 settings.tabItem { label(.settings) }.tag(HomeTab.settings)
-                if !columned { Color.clear.tabItem { label(.new) }.tag(HomeTab.new) }
+                if asked.isTab { Color.clear.tabItem { label(.new) }.tag(HomeTab.new) }
             }
         }
     }
@@ -1207,6 +1216,121 @@ struct HomeTabs: View {
     private func label(_ item: HomeTab) -> some View {
         Label { Text(item.title) } icon: {
             Image(uiImage: IconStore.flat(item.icon(shown: item == tab, waterfall: waterfall), size: 26, scale: scale))
+        }
+    }
+}
+
+/// The button for a new sheet on an iPad, in a glass of its own just past the end of the tabs, as
+/// on a phone. Along the top the system sets every tab in the one capsule, whatever its role, so
+/// the button is ours, and stands where the capsule is found to end.
+private struct BesideTabs: View {
+    /// Whether what lies under it is light.
+    let light: Bool
+    /// The tabs are not where they were looked for.
+    let lost: () -> Void
+    let action: () -> Void
+
+    /// The capsule the tabs are in, in the window.
+    @State private var capsule: CGRect?
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        GeometryReader { geo in
+            let origin = geo.frame(in: .global).origin
+            if let capsule {
+                Button(action: action) {
+                    Label { Text(HomeTab.new.title) } icon: {
+                        Image(uiImage: IconStore.flat(.plus, size: 24, scale: scale))
+                    }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.primary)
+                    .frame(width: capsule.height, height: capsule.height)
+                    .contentShape(Circle())
+                    .deskGlass(in: Circle())
+                }
+                .buttonStyle(.plain)
+                .environment(\.colorScheme, light ? .light : .dark)
+                .position(x: capsule.maxX + 8 + capsule.height / 2 - origin.x, y: capsule.midY - origin.y)
+            }
+        }
+        .background { TabCapsuleReader(capsule: $capsule, lost: lost) }
+        .ignoresSafeArea()
+    }
+}
+
+/// Finds the capsule an iPad's tabs are in along the top of the window, and follows it.
+private struct TabCapsuleReader: UIViewRepresentable {
+    @Binding var capsule: CGRect?
+    let lost: () -> Void
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        probe.found = { if capsule != $0 { capsule = $0 } }
+        probe.lost = lost
+    }
+
+    final class Probe: UIView {
+        var found: (CGRect) -> Void = { _ in }
+        var lost: () -> Void = {}
+        private weak var row: UICollectionView?
+        private var watch: [NSKeyValueObservation] = []
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            // Once the tabs are laid out too.
+            DispatchQueue.main.async { [weak self] in self?.look(tries: 20) }
+        }
+
+        private func look(tries: Int) {
+            guard let window else { return }
+            if row?.window == nil {
+                row = Self.tabs(under: window.rootViewController).flatMap { Self.row(in: $0.view, but: $0.selectedViewController?.view) }
+                watch = row.map { row in
+                    [row.observe(\.contentSize) { [weak self] _, _ in DispatchQueue.main.async { self?.measure() } },
+                     row.observe(\.bounds) { [weak self] _, _ in DispatchQueue.main.async { self?.measure() } }]
+                } ?? []
+            }
+            if row != nil {
+                measure()
+            } else if tries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.look(tries: tries - 1) }
+            } else {
+                lost()
+            }
+        }
+
+        private func measure() {
+            guard let row, row.window != nil, row.bounds.width > 0 else { return }
+            // The row of tabs lies a little in from the capsule's ends.
+            found(row.convert(row.bounds, to: nil).insetBy(dx: -4, dy: 0))
+        }
+
+        private static func tabs(under controller: UIViewController?) -> UITabBarController? {
+            guard let controller else { return nil }
+            if let tabs = controller as? UITabBarController { return tabs }
+            for child in controller.children {
+                if let tabs = tabs(under: child) { return tabs }
+            }
+            return nil
+        }
+
+        /// The row the tabs are in: a list no taller than a bar, at the head of the window, that is
+        /// no part of the page shown.
+        private static func row(in view: UIView, but page: UIView?) -> UICollectionView? {
+            if view === page || view.isHidden { return nil }
+            if let list = view as? UICollectionView {
+                let frame = list.convert(list.bounds, to: nil)
+                return frame.width > 0 && (30...70).contains(frame.height) && frame.minY < 120 ? list : nil
+            }
+            for sub in view.subviews {
+                if let row = row(in: sub, but: page) { return row }
+            }
+            return nil
         }
     }
 }
@@ -1339,10 +1463,10 @@ private struct DeskStylePage: View {
             .background { WoodSurface().ignoresSafeArea() }
             .galleryBarEdge()
             // No title: the tab says which page it is, and the sheet begins at the top. The bar
-            // is there only for the button that stands in the system's column.
+            // is there only for the button for a new sheet.
             .toolbarTitleDisplayMode(.inline)
             .toolbar { NewSheetBarItem() }
-            .toolbar(asked.columned ? .automatic : .hidden, for: .navigationBar)
+            .toolbar(asked.inBar ? .automatic : .hidden, for: .navigationBar)
         }
         .environment(\.colorScheme, desk.isLight ? .light : .dark)
         .environment(\.systemScheme, system)

@@ -469,19 +469,21 @@ struct BarGroup<Content: View>: ToolbarContent {
     }
 }
 
-/// The button for a new sheet, on a screen with the system's column down the right: there the
-/// tabs are a column too, and the system sets a tab that is a button in among them. It is a
-/// bar's button instead, which the system stands in the column by itself.
+/// The button for a new sheet, where the system would set a tab that is a button in among the
+/// tabs: in the column down the right of an iPhone Duo's screen. It is a bar's button instead,
+/// which the system stands by itself. On an iPad it is beside the tabs: see `BesideTabs`.
 struct NewSheetBarItem: ToolbarContent {
     @EnvironmentObject private var asked: NewSheetAsk
     @CurrentDesk private var desk
+    /// What the bar lies over, where that is not the desk.
+    var over: ColorScheme?
 
     var body: some ToolbarContent {
-        if asked.columned {
+        if asked.inBar {
             if #available(iOS 26, *) { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { asked.count += 1 } label: { Label("铺纸", icon: .plus) }
-                    .onDeskBar(desk)
+                    .onBar(over: over ?? (desk.isLight ? .light : .dark))
             }
         }
     }
@@ -493,6 +495,15 @@ final class NewSheetAsk: ObservableObject {
     /// The screen has the system's column down the right, and the button stands in it. Kept here
     /// for the bars to follow as the screen is turned or opened out.
     @Published var columned = BarGroup<EmptyView>.columned
+    /// An iPad's window wide enough for the system to have the tabs along its top.
+    @Published var wide = !Device.isPhone
+    /// The tabs along the top are not to be found, for the button to stand beside them: before
+    /// iOS 18 they are at the foot.
+    @Published var adrift = if #available(iOS 18, *) { false } else { true }
+    /// The button is one of the bar's, and not beside the tabs.
+    var inBar: Bool { columned || (wide && adrift) }
+    /// It is a tab to the system, which stands it beside the others at the foot of the screen.
+    var isTab: Bool { !columned && !wide }
 }
 
 /// A button of the bar where the bar's glass is our own: as wide as the system makes its own.

@@ -36,10 +36,10 @@ struct SettingsView: View {
             // back, where each device has them.
             page
                 // As a page of the home it has no title, as the desk's has none: the tab says
-                // which page it is. The bar is there only for the button in the system's column.
+                // which page it is. The bar is there only for the button for a new sheet.
                 .navigationTitle(embedded ? Text(verbatim: "") : Text("设置"))
                 .toolbarTitleDisplayMode(embedded ? .inline : .large)
-                .toolbar(embedded && !asked.columned ? .hidden : .automatic, for: .navigationBar)
+                .toolbar(embedded && !asked.inBar ? .hidden : .automatic, for: .navigationBar)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 // Told outright, as the gallery's is: the bar would be late to follow a change of theme.
                 .toolbarColorScheme(embedded ? (underPage ?? (desk.isLight ? .light : .dark)) : nil, for: .navigationBar)
