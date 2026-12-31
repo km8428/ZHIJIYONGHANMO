@@ -17,7 +17,6 @@ struct PlaybackView: View {
     @Environment(\.colorScheme) private var shown
     /// What felt set to 自动 goes by: the system's appearance, not the desk's.
     @Environment(\.systemScheme) private var system
-    @Environment(\.accessibilityReduceMotion) private var still
 
     // What is in the picture is set as for sharing one.
     @AppStorage("shareHideGuides") private var hideGuides = false
@@ -44,11 +43,7 @@ struct PlaybackView: View {
     @State private var copybookImage: UIImage?
     /// The bare sheet, and what the picture is made up of about it.
     @State private var blank: UIImage?
-    @State private var around: UIImage?
-    @State private var laid: ExportScene.Layout?
     @State private var tools: TrayThings?
-    @State private var stood: ShapeChange.Side?
-    @State private var change: ShapeChange?
     @State private var apron: CGFloat = 0
 
     @State private var anchor = ShareAnchor.Box()
@@ -154,10 +149,12 @@ struct PlaybackView: View {
     // MARK: The page
 
     var body: some View {
-        SharePage(preview: around, working: job != nil, progress: progress,
+        let layout = layout
+        SharePage(preview: blank, working: job != nil, progress: progress,
                   cancel: job.map { job in { job.cancel() } }, failed: failed,
-                  change: change, motion: motion,
-                  live: laid.map { LiveSheet(player: player, layout: $0, apron: apron) },
+                  scene: PreviewScene(layout: layout, desk: wood, things: tools, marked: marked, scheme: scheme, apron: apron, player: player),
+                  motion: ClipMotion(light: lit, snow: nil, seconds: 1, fps: 30, sheet: layout.size, canvas: layout.canvas,
+                                     alone: !onSomething, endless: true, sample: step != nil),
                   transport: ReplayBar(player: player, clock: player.clock),
                   ratio: onSomething ? shaped : nil, step: step, shared: shared, anchor: anchor, share: share) {
             ShareCard {
@@ -225,14 +222,12 @@ struct PlaybackView: View {
         .onChanged(of: effect) { player.set(effect: $0) }
         .onChanged(of: hideGuides) { _ in player.show(guides: !hideGuides, copybook: !hideCopybook) }
         .onChanged(of: hideCopybook) { _ in player.show(guides: !hideGuides, copybook: !hideCopybook) }
-        .onChanged(of: showFelt) { _ in refresh() }
-        .onChanged(of: showDesk) { _ in refresh() }
+        .onChanged(of: onSomething) { _ in refresh() }
         .onChanged(of: tornEdge) { _ in refresh() }
         .onChanged(of: marked) { _ in refresh() }
         // Left with nothing to lie on, the tray is put away, and does not come back by itself.
         .onChanged(of: onSomething) { if !$0 { showTray = false } }
-        .onChanged(of: tray) { _ in reshape() }
-        .onChanged(of: ratio) { _ in reshape() }
+        .onChanged(of: tray) { _ in prepareTray() }
         .onChanged(of: waits) { player.paused = $0 }
         .animation(.easeOut(duration: 0.2), value: onSomething)
         .animation(.easeOut(duration: 0.2), value: tray == nil)
@@ -242,11 +237,6 @@ struct PlaybackView: View {
 
     /// Nothing goes on in it while a clip is made, or before it has been come to.
     private var waits: Bool { job != nil || step?.up == false }
-
-    /// The light, going as it does on the desk.
-    private var motion: ClipMotion? {
-        laid.map { ClipMotion(light: lit, snow: nil, seconds: 1, fps: 30, sheet: $0.size, canvas: $0.canvas, alone: !onSomething, endless: true, sample: step != nil) }
-    }
 
     private func open() async {
         guard player.stage == nil else { return }
@@ -275,30 +265,21 @@ struct PlaybackView: View {
         player.set(speed: speed)
         player.set(effect: effect)
         refresh()
-        if around == nil {
-            player.close()
-            failed = true
-        }
         step?.ready()
+    }
+
+    private func prepareTray() {
+        if tray != nil, tools == nil { tools = things() }
     }
 
     private func refresh() {
         guard let blank else { return }
-        change = nil
-        stood = nil
-        if tray != nil, tools == nil { tools = things() }
+        prepareTray()
         let layout = layout
         let pair = onSomething ? ExportScene.edges(blank, layout.size, edge: edge, scale: 1.5) : nil
         player.set(edge: player.stage.flatMap { stage in pair?.textures(stage.renderer.device) })
         player.set(mark: mark(layout, scale: 1.5))
         apron = pair == nil ? 0 : ExportSheet.apron
-        around = pictured(layout)
-        laid = layout
-    }
-
-    /// The picture without the sheet, or the bare sheet where there is nothing else.
-    private func pictured(_ layout: ExportScene.Layout) -> UIImage? {
-        onSomething ? ExportScene.empty(layout, desk: wood, things: tools, marked: marked, scale: 1.5, scheme: scheme) : blank
     }
 
     /// 水印 for the sheet itself, which is written on under it: only where nothing lies round it.
@@ -308,25 +289,6 @@ struct PlaybackView: View {
         let (picture, at) = ExportMark.overlay(on: ExportMark.Sheet(artwork), size)
         return .init(picture: picture, place: SIMD4(Float(at.minX / size.width), Float(at.minY / size.height),
                                                     Float(at.width / size.width), Float(at.height / size.height)))
-    }
-
-    /// Goes over to another shape, or to the tray elsewhere, from the one it has.
-    private func reshape() {
-        if tray != nil, tools == nil { tools = things() }
-        let next = layout
-        guard onSomething, !still, let blank, let laid, laid.felt == next.felt, laid.desk == next.desk, let after = pictured(next),
-              let before = stood ?? ExportScene.side(laid, desk: wood, things: tools, marked: marked, scheme: scheme),
-              let end = ExportScene.side(next, desk: wood, things: tools, marked: marked, scheme: scheme) else { return refresh() }
-        let start = change.map { ($0.size(at: Date()), $0.middle(at: Date())) } ?? (laid.canvas, laid.middle)
-        let going = ShapeChange(from: before, to: end, start: start, picture: blank, sheet: next.size, apron: apron)
-        change = going
-        stood = end
-        around = after
-        self.laid = next
-        Task {
-            while change?.clock === going.clock, !going.clock.over { try? await Task.sleep(for: .milliseconds(100)) }
-            if change?.clock === going.clock { change = nil }
-        }
     }
 
     // MARK: Taking it away
