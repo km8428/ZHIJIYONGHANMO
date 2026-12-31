@@ -125,7 +125,7 @@ struct RootView: View {
                 .zIndex(2)
             if welcoming {
                 OnboardingView(onBare: { welcomeBare = $0 }) {
-                    UserDefaults.standard.set(true, forKey: "onboarded")
+                    UserDefaults.standard.set(true, forKey: OnboardingView.seenKey)
                     welcoming = false
                     store.welcomed()
                     DeskWarmup.start(shouldPoolVessels: { open == nil })
