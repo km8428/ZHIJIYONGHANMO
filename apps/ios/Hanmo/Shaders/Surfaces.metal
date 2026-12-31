@@ -392,6 +392,7 @@ static float lightThere(float2 pos, float2 size, float4 move, float4 shape, floa
 
 // What the shade laid on the desk multiplies it by, and how much brighter the sun on it is than
 // the desk, for a light so bright (`g`) and so strong (`power`, 0…1).
+// Keep the coefficients (0.84, 1.0, 0.5, 1.1) in sync with `DeskLight.lifts(power:)` in DeskObjects.swift.
 static float3 lightShade(float g, float power, float3 lit, float3 shade) {
     float deep = max(1.0 - (1.0 - g) * (0.45 + 1.1 * power), 0.12);
     // A weak sun leaves the whole desk a little dimmer: without that the sunlit part is never
@@ -406,13 +407,16 @@ static float3 lightGain(float g, float power, float3 lit) {
 
 [[ stitchable ]] half4 deskLight(float2 pos, half4 color, float2 size, float4 move, float4 shape, float loop, half4 lit, half4 shade, texture2d<half> light) {
     float g = lightThere(pos, size, move, shape, loop, light);
-    // How strong the light is: shape.w is 0…1 for the pass that lays the shade (multiplied on
-    // the desk), and -(1 + that) for the pass that lifts what the sun is on (dodged on it,
-    // which is the desk times more than one: a shade can only ever take light away).
+    // The desk is to come out times `k`: under one in the shade, and over it where a strong sun
+    // is. shape.w is 0…1, how strong the light is, for the pass multiplied on the desk, which
+    // takes it as far as its own brightness; and -(1 + that) for the pass that lifts the rest
+    // (dodged on it, which is the desk times more than one: a multiply can only ever take light
+    // away). A light too weak to lift anything needs only the first (`DeskLight.lifts`).
     bool lift = shape.w < 0.0;
     float power = lift ? -shape.w - 1.0 : shape.w;
-    if (lift) return half4(half3(1.0 - 1.0 / lightGain(g, power, float3(lit.rgb))), 1.0h) * color.a;
-    return half4(half3(lightShade(g, power, float3(lit.rgb), float3(shade.rgb))), 1.0h) * color.a;
+    float3 k = lightShade(g, power, float3(lit.rgb), float3(shade.rgb)) * lightGain(g, power, float3(lit.rgb));
+    if (lift) return half4(half3(1.0 - 1.0 / max(k, 1.0)), 1.0h) * color.a;
+    return half4(half3(min(k, 1.0)), 1.0h) * color.a;
 }
 
 // 回放: a picture made up on the GPU a frame at a time, from pieces drawn beforehand.
