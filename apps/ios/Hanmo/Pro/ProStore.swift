@@ -2,7 +2,7 @@ import StoreKit
 import SwiftUI
 
 /// 翰墨 Pro: bought once, kept for good. It lifts the limit on works, exports the writing as a
-/// video, and syncs the library through iCloud.
+/// video, takes the mark off what is shared, and syncs the library through iCloud.
 @MainActor
 final class ProStore: ObservableObject {
     /// The one thing on sale: a non-consumable. Keep in step with App Store Connect and `Hanmo.storekit`.

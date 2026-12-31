@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What brought the user to the paywall, said at the top of it.
 enum PaywallReason: String, Identifiable {
-    case general, works, export, cloud, decor, seal
+    case general, works, export, cloud, decor, seal, mark
     var id: String { rawValue }
 
     var line: LocalizedStringKey {
@@ -13,6 +13,7 @@ enum PaywallReason: String, Identifiable {
         case .cloud: "iCloud 同步是 Pro 功能"
         case .decor: "精致装饰素材是 Pro 功能"
         case .seal: "刻自己的印章是 Pro 功能"
+        case .mark: "去掉导出的水印是 Pro 功能"
         }
     }
 }
@@ -32,6 +33,7 @@ struct PaywallView: View {
         (.film, "导出书写回放", "把一笔一画的书写过程存成视频"),
         (.cloud, "iCloud 同步", "作品在你的各台设备之间保持一致"),
         (.seal, "刻自己的印章", "打上名号或闲章，朱文白文、方印长印"),
+        (.share, "导出不带水印", "分享的图片和视频里可以不留翰墨的名字"),
     ]
 
     /// The system has been asked whether Pro was bought already, as after a reinstall. Until
