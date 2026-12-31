@@ -30,6 +30,8 @@ enum Icon: String, CaseIterable {
     /// The app's theme: as the system's, and dark; the sun is the light one.
     case halfDisc, moon
     case mail
+    /// An offer code, as the ticket it stands for.
+    case ticket
     case snowflake, cloudSnow, sprout, sproutLush, sunMin, sunMax, sunHorizon, zoomOut, zoomIn, wind
     // The two ends of a slider: thin ink and thick, a fine line and a broad one, a touch that
     // needs weight and one that answers to anything, a hand that shakes and one held steady.
@@ -348,6 +350,12 @@ enum IconArt {
         case .mail:
             p.body(rr(6, 17, 88, 66, 15))
             p.mark(line([pt(23, 36), pt(50, 57), pt(77, 36)], w))
+        case .ticket:
+            p.body(rr(6, 19, 88, 62, 13))
+            // Notched at both ends, and perforated where the stub tears off.
+            p.mark(disc(6, 50, 11))
+            p.mark(disc(94, 50, 11))
+            for y in [34, 50, 66] as [CGFloat] { p.mark(disc(64, y, 4.5)) }
         case .duplicate:
             p.deep(rr(30, 6, 64, 64, 15))
             p.body(rr(6, 30, 64, 64, 15))

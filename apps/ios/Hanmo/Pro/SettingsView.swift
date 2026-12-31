@@ -15,6 +15,8 @@ struct SettingsView: View {
     var embedded = false
 
     @State private var paywall: PaywallReason?
+    /// The App Store's own sheet for typing in an offer code is up.
+    @State private var redeeming = false
     /// How the gallery lays its works out: the row that counts them shows it.
     @AppStorage("galleryWaterfall") private var waterfall = true
 
@@ -60,6 +62,10 @@ struct SettingsView: View {
         .environment(\.colorScheme, desk.isLight ? .light : .dark)
         .tint(.primary)
         .onAppear { pro.problem = nil }
+        // Here and not on its row, which goes away once a code has unlocked Pro.
+        .offerCodeRedemption(isPresented: $redeeming) { result in
+            Task { await pro.redeemed(result) }
+        }
         .sheet(item: $paywall, onDismiss: { pro.problem = nil }) { reason in
             PaywallView(reason: reason)
                 // Bought on the way to switching syncing on: switch it on.
@@ -73,6 +79,23 @@ struct SettingsView: View {
                 proCard
                 if let problem = pro.problem, paywall == nil {
                     SettingsFootnote(text: Text(problem).foregroundStyle(.red))
+                }
+
+                // Straight to the App Store's sheet. A code buys Pro: with it, there is no use for one.
+                if !pro.isPro {
+                    SettingsCard {
+                        Button {
+                            pro.problem = nil
+                            redeeming = true
+                        } label: {
+                            SettingsRow(symbol: .ticket, title: "兑换优惠码") {
+                                IconView(.chevronRight, size: 17)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .buttonStyle(SettingsRowButtonStyle())
+                    }
+                    .padding(.top, 28)
                 }
 
                 SettingsCard {

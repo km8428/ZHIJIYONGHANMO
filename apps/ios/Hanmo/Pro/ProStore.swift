@@ -146,6 +146,19 @@ final class ProStore: ObservableObject {
         }
     }
 
+    /// The App Store's sheet for offer codes has gone away. It does not say whether a code was
+    /// used: what was bought with one comes through `Transaction.updates`, which unlocks Pro and
+    /// reports the sale. This only looks at once, in case it is there already.
+    func redeemed(_ result: Result<Void, Error>) async {
+        if case .failure(let error) = result {
+            // Backing out is not a failure worth a message.
+            if case StoreKitError.userCancelled = error { return }
+            problem = String(localized: "兑换没有完成：\(error.localizedDescription)")
+            return
+        }
+        await refresh()
+    }
+
     /// Asks the App Store again for what this account has bought.
     func restore() async {
         guard !busy else { return }
