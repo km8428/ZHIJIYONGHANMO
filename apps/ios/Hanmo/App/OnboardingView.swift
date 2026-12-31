@@ -585,6 +585,11 @@ struct OnboardingView: View {
         }
     }
 
+    /// Where it is kept that the welcome has been seen through. Raise the number when the welcome
+    /// is made anew and everyone should see it again, those who saw the last one too; that one
+    /// was kept under "onboarded".
+    static let seenKey = "onboarded.v2"
+
     /// Whether this launch starts with the welcome: for anyone who has not been through it,
     /// someone who had the app before there was one as much as someone new to it. Worked out
     /// once, at launch.
@@ -592,7 +597,7 @@ struct OnboardingView: View {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-onboarding") { return true }
         if args.contains("-openDesk") { return false }
-        return !UserDefaults.standard.bool(forKey: "onboarded")
+        return !UserDefaults.standard.bool(forKey: seenKey)
     }()
 }
 
