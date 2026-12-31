@@ -20,7 +20,7 @@ No account, login or sample file is needed; the app works fully offline.
 - The water pot washes the brush; the top bar has undo/redo, eraser, paper and brush settings, and a back button to the Gallery.
 - To replay the writing, use the play button in the desk's top bar or long-press a work in the Gallery.
 - Free version: up to 5 of the user's own works (samples don't count).
-- Hanmo Pro (non-consumable IAP, product ID so.oooo.hanmo.pro) unlocks unlimited works, MP4 export of the replay and iCloud sync. Buy or restore it from the Pro prompt that appears when the limit is reached, or from Settings (gear icon in the Gallery).
+- Hanmo Pro (non-consumable IAP, product ID so.oooo.hanmo.pro) unlocks unlimited works, MP4 export of the replay, iCloud sync and exports without the watermark (shared pictures and videos carry a small "翰墨 Hanmo" mark, which Pro users can turn off on the share page). Buy or restore it from the Pro prompt that appears when the limit is reached, or from Settings (gear icon in the Gallery).
 
 4. EXTERNAL SERVICES
 - Apple StoreKit (In-App Purchase) for Hanmo Pro.
