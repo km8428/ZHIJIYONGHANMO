@@ -163,6 +163,13 @@ final class MossLayer {
 
     /// So many times faster than that clock it grows at the least.
     var haste: Float = 1
+    /// How many times as fast as it was written a playback goes: the moss keeps up with it.
+    var times: Float = 1
+    /// The seconds left until all of it is to be up; nil where there is no hurry.
+    var due: Double?
+    /// Even then it is seen to grow: from bare to full in no less than this, by the playback's
+    /// speed, and where it came up at the last moment.
+    private static let briskest: Float = 1, hurried: Float = 0.4
 
     private let device: MTLDevice
     private let pipes: Pipelines
@@ -401,8 +408,14 @@ final class MossLayer {
         }
 
         // Never slower than whoever plays it back has time for.
-        let rate = max(haste, Self.span / Float(look.span))
+        var rate = max(haste, Self.span / Float(look.span))
+        if times > 1 { rate = max(rate, min(rate * times, Self.span / Self.briskest)) }
         let growing = isGrowing
+        if growing, let due {
+            // What came up last is full in time too: the nearer the end, the faster.
+            let owed = maxBirthClock + Self.span - growthClock
+            rate = max(rate, min(Self.span / Self.hurried, owed / max(0.01, Float(due))))
+        }
         if growing {
             growthClock = min(maxBirthClock + Self.span, growthClock + step * rate)
             invalidateCache()
