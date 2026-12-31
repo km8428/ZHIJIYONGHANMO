@@ -90,7 +90,13 @@ final class SheetEffects {
     /// Still to be drawn.
     var isLive: Bool { snow?.isLive == true || moss?.isLive == true || butterflies?.isLive == true }
     /// How often it wants to be drawn now, in frames a second; nil while nothing of it moves.
-    var pace: Int? { [snow?.isLive == true ? 60 : nil, moss?.pace, butterflies?.pace].compactMap { $0 }.max() }
+    var pace: Int? {
+        var best: Int?
+        if snow?.isLive == true { best = 60 }
+        if let mp = moss?.pace { best = best.map { max($0, mp) } ?? mp }
+        if let bp = butterflies?.pace { best = best.map { max($0, bp) } ?? bp }
+        return best
+    }
     var fill: SheetEffect.Fill {
         .init(snow: snow.flatMap { $0.on ? $0.fill : nil }, moss: moss.flatMap { $0.on ? $0.fill : nil })
     }
@@ -126,22 +132,32 @@ final class SheetEffects {
             moss.dust(to: dust, dt: dt)
             moss.advance(dt: dt, now: now, renderer: renderer, into: cb)
         }
-        butterflies?.advance(dt: dt, visible: visible, short: Float(min(width, height)), perches: moss.map { $0.on ? $0.perches : [] } ?? [])
+        butterflies?.advance(dt: dt, visible: visible, short: Float(min(width, height)), moss: moss)
         if snow?.isLive == false { snow = nil }
         if moss?.isLive == false { moss = nil }
         if butterflies?.isLive == false { butterflies = nil }
     }
 
     /// Draws it over the picture already in `target`; `rect` is where the sheet lies in it.
+    /// All active layers share a single `MTLRenderCommandEncoder` to avoid repeated full-screen tile load/store passes.
     func encode(into cb: MTLCommandBuffer, target: MTLTexture, rect: SIMD4<Float>) {
-        guard moss != nil || butterflies != nil else {
-            snow?.encode(into: cb, target: target, rect: rect)
-            return
+        guard snow != nil || moss != nil || butterflies != nil else { return }
+        let tw = target.width, th = target.height
+        moss?.prepare(into: cb, targetWidth: tw, targetHeight: th, rect: rect)
+        let rp = MTLRenderPassDescriptor()
+        rp.colorAttachments[0].texture = target
+        rp.colorAttachments[0].loadAction = .load
+        rp.colorAttachments[0].storeAction = .store
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+        if moss != nil || butterflies != nil {
+            snow?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect, lying: true, air: false)
+            moss?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect)
+            butterflies?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect, sheet: SIMD2(Float(width), Float(height)))
+            snow?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect, lying: false, air: true)
+        } else {
+            snow?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect)
         }
-        snow?.encode(into: cb, target: target, rect: rect, air: false)
-        moss?.encode(into: cb, target: target, rect: rect)
-        butterflies?.encode(into: cb, target: target, rect: rect, sheet: SIMD2(Float(width), Float(height)))
-        snow?.encode(into: cb, target: target, rect: rect, lying: false)
+        enc.endEncoding()
     }
 
     /// What lies on the sheet, on a clear ground (premultiplied), to be laid over a picture of it.
@@ -154,15 +170,18 @@ final class SheetEffects {
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .shared
         guard let target = device.makeTexture(descriptor: d) else { return fallen }
+        let rect = SIMD4<Float>(0, 0, Float(width), Float(height))
+        moss?.prepare(into: cb, targetWidth: width, targetHeight: height, rect: rect, still: true)
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = target
         rp.colorAttachments[0].loadAction = .clear
         rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         rp.colorAttachments[0].storeAction = .store
-        cb.makeRenderCommandEncoder(descriptor: rp)?.endEncoding()
-        let rect = SIMD4<Float>(0, 0, Float(width), Float(height))
-        moss?.encode(into: cb, target: target, rect: rect, still: true)
-        butterflies?.encode(into: cb, target: target, rect: rect, sheet: SIMD2(Float(self.width), Float(self.height)), still: true)
+        if let enc = cb.makeRenderCommandEncoder(descriptor: rp) {
+            moss?.draw(into: enc, targetWidth: width, targetHeight: height, rect: rect, still: true)
+            butterflies?.draw(into: enc, targetWidth: width, targetHeight: height, rect: rect, sheet: SIMD2(Float(self.width), Float(self.height)), still: true)
+            enc.endEncoding()
+        }
         cb.commit()
         cb.waitUntilCompleted()
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),

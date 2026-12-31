@@ -496,16 +496,16 @@ final class SnowLayer {
         grid?.flush()
     }
 
-    private func uniforms(rect: SIMD4<Float>, target: MTLTexture, opacity: Float) -> Uniforms {
-        Uniforms(rect: rect, view: SIMD4(Float(target.width), Float(target.height), opacity, 0),
+    private func uniforms(rect: SIMD4<Float>, targetWidth: Int, targetHeight: Int, opacity: Float) -> Uniforms {
+        Uniforms(rect: rect, view: SIMD4(Float(targetWidth), Float(targetHeight), opacity, 0),
                  grid: SIMD4(Float(grid?.cols ?? 1), Float(grid?.rows ?? 1), sheetW, sheetH))
     }
 
-    private func drawCaps(_ enc: MTLRenderCommandEncoder, rect: SIMD4<Float>, target: MTLTexture, uniforms u: inout Uniforms) {
+    private func drawCaps(_ enc: MTLRenderCommandEncoder, rect: SIMD4<Float>, targetWidth: Int, targetHeight: Int, uniforms u: inout Uniforms) {
         guard let grid, grid.hasSnow else { return }
         let maskTex = grid.maskTex
         let x0 = max(0, Int(rect.x.rounded(.down))), y0 = max(0, Int(rect.y.rounded(.down)))
-        let x1 = min(target.width, Int((rect.x + rect.z).rounded(.up))), y1 = min(target.height, Int((rect.y + rect.w).rounded(.up)))
+        let x1 = min(targetWidth, Int((rect.x + rect.z).rounded(.up))), y1 = min(targetHeight, Int((rect.y + rect.w).rounded(.up)))
         guard x1 > x0, y1 > y0 else { return }
         enc.setRenderPipelineState(capPSO)
         enc.setScissorRect(MTLScissorRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
@@ -513,22 +513,16 @@ final class SnowLayer {
         enc.setFragmentSamplerState(sampler, index: 0)
         enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: target.width, height: target.height))
+        enc.setScissorRect(MTLScissorRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
     }
 
-    /// Draws the snow over the picture already in `target`; `rect` is where the sheet lies in it.
-    /// What lies and what is in the `air` can be drawn apart, for something to stand between them.
-    func encode(into cb: MTLCommandBuffer, target: MTLTexture, rect: SIMD4<Float>, lying: Bool = true, air: Bool = true) {
+    /// Draws the snow into an already-open `MTLRenderCommandEncoder`.
+    func draw(into enc: MTLRenderCommandEncoder, targetWidth: Int, targetHeight: Int, rect: SIMD4<Float>, lying: Bool = true, air: Bool = true) {
         guard sheetW > 0, opacity > 0 else { return }
         let count = !air ? 0 : min(Self.maxSpecks, flakes.count + drifts.count + clumps.count)
         guard lying && grid?.hasSnow == true || count > 0 else { return }
-        let rp = MTLRenderPassDescriptor()
-        rp.colorAttachments[0].texture = target
-        rp.colorAttachments[0].loadAction = .load
-        rp.colorAttachments[0].storeAction = .store
-        guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
-        var u = uniforms(rect: rect, target: target, opacity: opacity)
-        if lying { drawCaps(enc, rect: rect, target: target, uniforms: &u) }
+        var u = uniforms(rect: rect, targetWidth: targetWidth, targetHeight: targetHeight, opacity: opacity)
+        if lying { drawCaps(enc, rect: rect, targetWidth: targetWidth, targetHeight: targetHeight, uniforms: &u) }
         if count > 0 {
             // The buffers take turns, so one the GPU is still reading is not written over.
             speckTurn = (speckTurn + 1) % speckBuffers.count
@@ -555,6 +549,20 @@ final class SnowLayer {
             enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
             enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: n)
         }
+    }
+
+    /// Draws the snow over the picture already in `target`; `rect` is where the sheet lies in it.
+    /// What lies and what is in the `air` can be drawn apart, for something to stand between them.
+    func encode(into cb: MTLCommandBuffer, target: MTLTexture, rect: SIMD4<Float>, lying: Bool = true, air: Bool = true) {
+        guard sheetW > 0, opacity > 0 else { return }
+        let count = !air ? 0 : min(Self.maxSpecks, flakes.count + drifts.count + clumps.count)
+        guard lying && grid?.hasSnow == true || count > 0 else { return }
+        let rp = MTLRenderPassDescriptor()
+        rp.colorAttachments[0].texture = target
+        rp.colorAttachments[0].loadAction = .load
+        rp.colorAttachments[0].storeAction = .store
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
+        draw(into: enc, targetWidth: target.width, targetHeight: target.height, rect: rect, lying: lying, air: air)
         enc.endEncoding()
     }
 
@@ -573,8 +581,8 @@ final class SnowLayer {
         rp.colorAttachments[0].storeAction = .store
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return nil }
         let rect = SIMD4<Float>(0, 0, Float(width), Float(height))
-        var u = uniforms(rect: rect, target: target, opacity: 1)
-        drawCaps(enc, rect: rect, target: target, uniforms: &u)
+        var u = uniforms(rect: rect, targetWidth: width, targetHeight: height, opacity: 1)
+        drawCaps(enc, rect: rect, targetWidth: width, targetHeight: height, uniforms: &u)
         enc.endEncoding()
         cb.commit()
         cb.waitUntilCompleted()
@@ -675,14 +683,19 @@ private final class SnowGrid {
     }
 
     /// How full the drifts are, taken all together, 0…1; from every `step`th column when a
-    /// rough answer will do.
+    /// rough answer will do. Row-major scan for cache locality.
     func fill(every step: Int = 1) -> Float {
         guard hasSnow else { return 0 }
         var lying: Float = 0, most: Float = 0
-        for x in stride(from: 0, to: cols, by: step) {
-            for y in 0..<rows where isLedge(x, y) {
-                lying += snow[y * cols + x]
-                most += room(x, y)
+        for y in 0..<rows {
+            let rowOff = y * cols
+            var x = 0
+            while x < cols {
+                if isLedge(x, y) {
+                    lying += snow[rowOff + x]
+                    most += room(x, y)
+                }
+                x += step
             }
         }
         return most > 0 ? min(1, lying / most) : 0

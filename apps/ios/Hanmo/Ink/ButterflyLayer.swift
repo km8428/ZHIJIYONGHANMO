@@ -11,10 +11,12 @@ final class ButterflyLayer {
         var b: SIMD4<Float>
     }
 
+    /// Layout must match `MossU` in Moss.metal.
     private struct Uniforms {
         var rect: SIMD4<Float>
         var view: SIMD4<Float>
         var sheet: SIMD4<Float>
+        var timing: SIMD4<Float> = .zero
     }
 
     private enum Doing { case away, coming, resting, leaving }
@@ -116,50 +118,59 @@ final class ButterflyLayer {
         all[i].speed = SIMD2(cos(a), sin(a)) * short * 0.2
     }
 
-    func advance(dt: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>), short: Float, perches: [(id: Int, at: SIMD2<Float>)]) {
+    func advance(dt: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>), short: Float, moss: MossLayer?) {
         let step = Float(min(dt, 0.05))
         self.short = short
         clock += step
         opacity = max(0, min(1, opacity + step / 0.8 * (on ? 1 : -1)))
         let margin = 0.16 * short
         let lo = visible.min - margin, hi = visible.max + margin
+        let activeMoss = moss?.on == true ? moss : nil
+        let minSepSq = (0.12 * short) * (0.12 * short)
         for i in all.indices {
             var f = all[i]
             switch f.doing {
             case .away:
                 f.wait -= step
-                let taken = all.compactMap(\.perch)
-                // Not two on one spot, nor where one is only just off, and only where it can be seen.
-                let free = f.wait > 0 ? [] : perches.filter { p in
-                    !taken.contains(p.id) && p.at.x > visible.min.x && p.at.x < visible.max.x && p.at.y > visible.min.y && p.at.y < visible.max.y
-                        && !all.contains { $0.doing != .away && simd_distance($0.doing == .coming ? $0.goal : $0.at, p.at) < 0.12 * short }
-                }
-                if let perch = free.randomElement() {
-                    f.perch = perch.id
-                    f.goal = perch.at
-                    f.settledHeading = Float.random(in: -0.6...0.6)
-                    if reduced {
-                        f.at = perch.at
-                        f.heading = f.settledHeading
-                        f.height = 0
-                        f.raised = 0.35
-                        f.doing = .resting
-                    } else {
-                        // In from one side, or from above.
-                        let side = Int.random(in: 0..<3)
-                        f.at = side == 0 ? SIMD2(lo.x, .random(in: lo.y...(lo.y + hi.y) / 2)) : side == 1 ? SIMD2(hi.x, .random(in: lo.y...(lo.y + hi.y) / 2))
-                            : SIMD2(.random(in: lo.x...hi.x), lo.y)
-                        f.speed = simd_normalize(f.goal - f.at) * 0.2 * short
-                        f.heading = atan2(f.speed.x, -f.speed.y)
-                        f.height = 1
-                        f.doing = .coming
+                if f.wait <= 0 {
+                    // Not two on one spot, nor where one is only just off, and only where it can be seen.
+                    let picked = activeMoss?.randomPerch(in: visible) { id, at in
+                        for other in all {
+                            if other.perch == id { return false }
+                            if other.doing != .away {
+                                let p = other.doing == .coming ? other.goal : other.at
+                                if simd_distance_squared(p, at) < minSepSq { return false }
+                            }
+                        }
+                        return true
                     }
-                } else if f.wait <= 0 {
-                    f.wait = 1
+                    if let perch = picked {
+                        f.perch = perch.id
+                        f.goal = perch.at
+                        f.settledHeading = Float.random(in: -0.6...0.6)
+                        if reduced {
+                            f.at = perch.at
+                            f.heading = f.settledHeading
+                            f.height = 0
+                            f.raised = 0.35
+                            f.doing = .resting
+                        } else {
+                            // In from one side, or from above.
+                            let side = Int.random(in: 0..<3)
+                            f.at = side == 0 ? SIMD2(lo.x, .random(in: lo.y...(lo.y + hi.y) / 2)) : side == 1 ? SIMD2(hi.x, .random(in: lo.y...(lo.y + hi.y) / 2))
+                                : SIMD2(.random(in: lo.x...hi.x), lo.y)
+                            f.speed = simd_normalize(f.goal - f.at) * 0.2 * short
+                            f.heading = atan2(f.speed.x, -f.speed.y)
+                            f.height = 1
+                            f.doing = .coming
+                        }
+                    } else {
+                        f.wait = 1
+                    }
                 }
             case .coming, .leaving:
                 if f.doing == .coming {
-                    if let perch = perches.first(where: { $0.id == f.perch }) { f.goal = perch.at } else {
+                    if let id = f.perch, let at = activeMoss?.perchPosition(id: id) { f.goal = at } else {
                         all[i] = f
                         depart(i)
                         f = all[i]
@@ -197,7 +208,7 @@ final class ButterflyLayer {
                 }
             case .resting:
                 f.height *= 1 - min(1, step * 6)
-                if let perch = perches.first(where: { $0.id == f.perch }) { f.at = perch.at } else {
+                if let id = f.perch, let at = activeMoss?.perchPosition(id: id) { f.at = at } else {
                     all[i] = f
                     depart(i)
                     f = all[i]
@@ -220,34 +231,48 @@ final class ButterflyLayer {
         }
     }
 
+    /// Draws the butterflies into an already-open `MTLRenderCommandEncoder`.
+    func draw(into enc: MTLRenderCommandEncoder, targetWidth: Int, targetHeight: Int, rect: SIMD4<Float>, sheet: SIMD2<Float>, still: Bool = false) {
+        guard opacity > 0 else { return }
+        // Nine of them at the most: small enough to build on the stack and go along with the commands.
+        withUnsafeTemporaryAllocation(of: Wing.self, capacity: 9) { wings in
+            var count = 0
+            for f in all where f.doing != .away && (!still || f.doing == .resting) {
+                let long = 0.05 * short * f.size
+                let clampedRaised = max(0.02, min(1.42, f.raised))
+                @inline(__always) func part(_ side: Float) -> Wing {
+                    Wing(a: SIMD4(f.at.x, f.at.y, f.heading, long), b: SIMD4(side, clampedRaised, Float(side == 0 ? 3 : f.kind), f.height))
+                }
+                if f.raised > 0.95 {
+                    wings[count] = part(0); wings[count + 1] = part(-1); wings[count + 2] = part(1)
+                } else {
+                    wings[count] = part(-1); wings[count + 1] = part(1); wings[count + 2] = part(0)
+                }
+                count += 3
+            }
+            guard count > 0, let base = wings.baseAddress else { return }
+            enc.setVertexBytes(base, length: count * MemoryLayout<Wing>.stride, index: 0)
+            enc.setFragmentTexture(pipes.atlas, index: 0)
+            enc.setFragmentSamplerState(pipes.sampler, index: 0)
+            for shadow in [true, false] {
+                var u = Uniforms(rect: rect, view: SIMD4(Float(targetWidth), Float(targetHeight), still ? 1 : opacity, shadow ? 1 : 0),
+                                 sheet: SIMD4(sheet.x, sheet.y, 0, 0))
+                enc.setRenderPipelineState(shadow ? pipes.shadow : pipes.wing)
+                enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+            }
+        }
+    }
+
     /// `still` for a picture: only those that sit.
     func encode(into cb: MTLCommandBuffer, target: MTLTexture, rect: SIMD4<Float>, sheet: SIMD2<Float>, still: Bool = false) {
-        guard opacity > 0 else { return }
-        var wings: [Wing] = []
-        for f in all where f.doing != .away && (!still || f.doing == .resting) {
-            let long = 0.05 * short * f.size
-            func part(_ side: Float) -> Wing {
-                Wing(a: SIMD4(f.at.x, f.at.y, f.heading, long), b: SIMD4(side, max(0.02, min(1.42, f.raised)), Float(side == 0 ? 3 : f.kind), f.height))
-            }
-            wings += f.raised > 0.95 ? [part(0), part(-1), part(1)] : [part(-1), part(1), part(0)]
-        }
-        guard !wings.isEmpty else { return }
+        guard opacity > 0, all.contains(where: { $0.doing != .away && (!still || $0.doing == .resting) }) else { return }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = target
         rp.colorAttachments[0].loadAction = .load
         rp.colorAttachments[0].storeAction = .store
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
-        // Nine of them at the most: small enough to go along with the commands.
-        enc.setVertexBytes(wings, length: wings.count * MemoryLayout<Wing>.stride, index: 0)
-        enc.setFragmentTexture(pipes.atlas, index: 0)
-        enc.setFragmentSamplerState(pipes.sampler, index: 0)
-        for shadow in [true, false] {
-            var u = Uniforms(rect: rect, view: SIMD4(Float(target.width), Float(target.height), still ? 1 : opacity, shadow ? 1 : 0),
-                             sheet: SIMD4(sheet.x, sheet.y, 0, 0))
-            enc.setRenderPipelineState(shadow ? pipes.shadow : pipes.wing)
-            enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
-            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: wings.count)
-        }
+        draw(into: enc, targetWidth: target.width, targetHeight: target.height, rect: rect, sheet: sheet, still: still)
         enc.endEncoding()
     }
 }
