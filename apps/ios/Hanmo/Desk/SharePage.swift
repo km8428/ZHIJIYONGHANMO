@@ -546,12 +546,20 @@ private struct PictureBoard: UIViewRepresentable {
             }
         }
 
-        func lay(in rect: CGRect, scale k: CGFloat, move: Move) {
+        func lay(in rect: CGRect, scale k: CGFloat, mask: Bool = false, move: Move) {
             move.place(layer, rect)
             let cap = Self.cap * k
             let xs = [0, cap, rect.width - cap, rect.width], ys = [0, cap, rect.height - cap, rect.height]
             for (i, part) in parts.enumerated() {
                 let x = i % 3, y = i / 3
+                // Separately antialiased tiles leave hairlines even at matching edges.
+                // Felt-mask is solid from pixel 98 at 3×. Cover the joins from 33 pt
+                // inward with its opaque centre, without doubling any of the shade.
+                if mask && x == 1 && y == 1 {
+                    let inset = (RenderedEdge.margin + 3) * k
+                    move.place(part, CGRect(origin: .zero, size: rect.size).insetBy(dx: inset, dy: inset))
+                    continue
+                }
                 let box = CGRect(x: xs[x], y: ys[y], width: xs[x + 1] - xs[x], height: ys[y + 1] - ys[y])
                 move.place(part, box)
                 if (x == 1) != (y == 1) {
@@ -761,7 +769,7 @@ private struct PictureBoard: UIViewRepresentable {
                 move.place(felt, mat)
                 move.place(fibres, sample.offsetBy(dx: -mat.minX, dy: -mat.minY))
                 if felt.mask != nil {
-                    outline?.lay(in: CGRect(origin: .zero, size: mat.size), scale: k, move: move)
+                    outline?.lay(in: CGRect(origin: .zero, size: mat.size), scale: k, mask: true, move: move)
                     shadow?.lay(in: mat, scale: k, move: move)
                 }
             }
