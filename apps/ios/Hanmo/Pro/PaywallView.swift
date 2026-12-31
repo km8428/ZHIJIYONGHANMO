@@ -39,6 +39,8 @@ struct PaywallView: View {
     /// The system has been asked whether Pro was bought already, as after a reinstall. Until
     /// then nothing is offered for sale.
     @State private var checked = false
+    /// The App Store's own sheet for typing in an offer code is up.
+    @State private var redeeming = false
     /// How wide the page is, as a step on the way in.
     @State private var width: CGFloat = 0
     /// The widest a single column of it is, and the least width that takes two.
@@ -94,6 +96,9 @@ struct PaywallView: View {
             pro.problem = nil
             // Whatever comes of it, this is not the visit to ask for a rating in.
             ReviewPrompt.trouble()
+        }
+        .offerCodeRedemption(isPresented: $redeeming) { result in
+            Task { await pro.redeemed(result) }
         }
         // Bought: nothing left to ask.
         .onChanged(of: pro.isPro) { if $0 { close() } }
@@ -264,15 +269,30 @@ struct PaywallView: View {
                     .disabled(pro.busy)
                 }
 
-                Button("恢复购买") { Task { await pro.restore() } }
-                    .font(.system(size: 15))
-                    .disabled(pro.busy)
+                // Side by side, or one over the other where the language runs long.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 28) { already }
+                    VStack(spacing: 12) { already }
+                }
+                .font(.system(size: 15))
+                .disabled(pro.busy)
             }
             Text("一次性购买，不是订阅，不会自动续费。")
                 .font(.system(size: 12))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.tertiary)
         }
+    }
+
+    /// The ways to Pro for someone who has something to show for it: a purchase, or a code.
+    @ViewBuilder private var already: some View {
+        Button("恢复购买") { Task { await pro.restore() } }
+            .lineLimit(1)
+        Button("兑换优惠码") {
+            pro.problem = nil
+            redeeming = true
+        }
+        .lineLimit(1)
     }
 
     private func close() {
