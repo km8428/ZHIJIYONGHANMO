@@ -638,7 +638,10 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
     // The decoration (premultiplied) is printed on the paper, under everything else. It takes a
     // little of the paper's grain, as ink printed on it would.
     if (u.guideGap.z > 0.5 && !bare) {
-        float4 d = decorT.sample(mipSmp, uv);
+        // How far a pixel goes across it is said outright: worked out from the neighbours, it is wrong
+        // in the last row and column of a sheet an odd number of pixels large, whose neighbours are
+        // off the sheet, and the picture's mean colour would be drawn there as a line.
+        float4 d = decorT.sample(mipSmp, uv, gradient2d(float2(1.0 / u.rect.z, 0.0), float2(0.0, 1.0 / u.rect.w)));
         float3 printed = d.rgb * (1.0 - u.tint.a * (0.05 * (pt.g - 0.5)));
         col = col * (1.0 - d.a) + printed;
     }
@@ -648,9 +651,11 @@ fragment float4 composite_frag(FSOut in [[stage_in]],
         float2 p = (uv - u.copy.xy) * float2(1.0, 1.0 / u.misc.z);
         float2 q = float2(p.x * u.copy2.x + p.y * u.copy2.y, p.y * u.copy2.x - p.x * u.copy2.y) / u.copy.zw + 0.5;
         // Its edge, a pixel soft.
-        float2 e = min(q, 1.0 - q) / max(fwidth(q), float2(1e-6));
+        float2 px = float2(1.0, 1.0 / u.misc.z) / u.rect.zw;
+        float2 qx = float2(u.copy2.x, -u.copy2.y) * px.x / u.copy.zw, qy = float2(u.copy2.y, u.copy2.x) * px.y / u.copy.zw;
+        float2 e = min(q, 1.0 - q) / max(abs(qx) + abs(qy), float2(1e-6));
         float k = saturate(min(e.x, e.y) + 0.5) * u.copy2.z;
-        float4 c = copyT.sample(mipSmp, q);
+        float4 c = copyT.sample(mipSmp, q, gradient2d(qx, qy));
         col = col * (1.0 - c.a * k) + c.rgb * k;
     }
 

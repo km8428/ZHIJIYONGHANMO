@@ -17,6 +17,12 @@ final class ReplayScene {
     /// Where the sheet lies in the picture, 0…1 from its top left.
     typealias Place = SIMD4<Float>
 
+    /// A picture that lies on the sheet, over the ink, and where on it.
+    struct Picture {
+        let picture: UIImage
+        let place: Place
+    }
+
     private struct Light {
         var size, move, shape, lit, shade: SIMD4<Float>
     }
@@ -25,6 +31,7 @@ final class ReplayScene {
     /// The sheet is not a rectangle, a 斗方.
     let diamond: Bool
     var edge: Edge?
+    private var mark: (texture: MTLTexture, place: Place)?
     private let plain: MTLRenderPipelineState, sheeted: MTLRenderPipelineState, lit: MTLRenderPipelineState
     /// What the light falls on, before it does.
     private var unlit: MTLTexture?
@@ -79,6 +86,10 @@ final class ReplayScene {
         return texture
     }
 
+    func set(mark: Picture?) {
+        self.mark = mark.flatMap { mark in Self.texture(mark.picture, device: device).map { ($0, mark.place) } }
+    }
+
     private func rectangle(_ encoder: MTLRenderCommandEncoder, _ place: Place) {
         var place = place
         encoder.setVertexBytes(&place, length: MemoryLayout<Place>.stride, index: 0)
@@ -95,6 +106,13 @@ final class ReplayScene {
     }
 
     private func draw(_ sheet: MTLTexture, at place: Place, with encoder: MTLRenderCommandEncoder) {
+        defer {
+            if let mark {
+                encoder.setRenderPipelineState(plain)
+                encoder.setFragmentTexture(mark.texture, index: 0)
+                rectangle(encoder, Place(place.x + mark.place.x * place.z, place.y + mark.place.y * place.w, mark.place.z * place.z, mark.place.w * place.w))
+            }
+        }
         // Without the edge a 斗方 is cut by what its own picture leaves out.
         guard edge != nil || !diamond else {
             encoder.setRenderPipelineState(plain)

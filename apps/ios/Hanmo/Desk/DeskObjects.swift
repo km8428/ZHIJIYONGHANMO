@@ -285,16 +285,16 @@ private struct DrawnSwatch: View {
 /// lifts off the desk and the shadow under it are a render of a mat (design/desk-tools/felt.py)
 /// laid round this one, whatever its size.
 struct FeltMat: View {
-    @AppStorage("feltColor") private var feltID = FeltColor.automaticID
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.systemScheme) private var system
+    @CurrentFelt private var felt
 
     /// How round its corners are cut, where it lies by the corners of a screen that has round
     /// ones; square as the render's otherwise.
     var radii: RectangleCornerRadii?
+    /// How far up the wool's picture is moved: for a mat that carries on another's.
+    var shift: CGFloat = 0
 
     var body: some View {
-        let fill = FeltFill(color: FeltColor.find(feltID, dark: (system ?? scheme) == .dark).rgb)
+        let fill = FeltFill(color: felt.rgb).padding(.top, -shift)
         if #available(iOS 17, *), Compat.shaderEffects, UIImage(named: "Felt-mask") != nil {
             fill
                 // The edge strays a little out past where the mat is taken to end.
@@ -311,6 +311,67 @@ struct FeltMat: View {
                 .compositingGroup()
                 .shadow(color: .black.opacity(0.5), radius: 10, x: 4, y: 8)
                 .shadow(color: .black.opacity(0.5), radius: 1.5, x: 1, y: 2)
+        }
+    }
+}
+
+/// One mat of felt of any height. A layer over some 2700 points tall is not drawn at all, so a
+/// longer mat is laid in lengths, each a mat with its ends cut off where the next takes it up.
+struct LongFeltMat: View {
+    /// How round its two upper corners are cut; square as the render's where 0.
+    var radius: CGFloat = 0
+
+    /// The rendered edge's corner, and what lies between two of them, which is read over and over
+    /// along a side, every other time the other way round (`feltEdge` in Surfaces.metal): two
+    /// lengths meet where both are at the start of it, and the edge runs on without a step.
+    private static let corner: CGFloat = 56
+    private static let between: CGFloat = 260 - 2 * corner
+    private static let run: CGFloat = 8 * between
+    /// Room for the edge's own straying and the shadow it throws.
+    private static let margin: CGFloat = 30
+
+    private struct Length: Identifiable {
+        let id: Int
+        /// Where the mat it is cut from begins and how tall that is, and what is kept of it.
+        var top, height, from, to: CGFloat
+    }
+
+    private func lengths(_ height: CGFloat) -> [Length] {
+        // What the head's corner takes of the side, before the edge begins to repeat.
+        let head = radius > 0 ? radius : Self.corner
+        var cut: CGFloat = 0
+        var all: [Length] = []
+        while height - cut > Self.run * 1.5 {
+            let first = all.isEmpty
+            let next = first ? head + Self.run : cut + Self.run
+            let top = first ? 0 : cut - Self.corner
+            all.append(Length(id: all.count, top: top, height: (first ? head : Self.corner) + Self.run + Self.between + Self.corner,
+                              from: first ? -Self.margin : cut, to: next))
+            cut = next
+        }
+        let top = all.isEmpty ? 0 : cut - Self.corner
+        all.append(Length(id: all.count, top: top, height: height - top,
+                          from: all.isEmpty ? -Self.margin : cut, to: height + Self.margin))
+        return all
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ForEach(lengths(geo.size.height)) { part in
+                FeltMat(radii: part.id == 0 && radius > 0 ? RectangleCornerRadii(topLeading: radius, topTrailing: radius) : nil,
+                        shift: part.top.truncatingRemainder(dividingBy: FeltFill.tile))
+                    .frame(width: geo.size.width, height: part.height)
+                    .clipShape(Band(top: part.from - part.top, bottom: part.to - part.top, out: Self.margin))
+                    .offset(y: part.top)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private struct Band: Shape {
+        let top, bottom, out: CGFloat
+        func path(in rect: CGRect) -> Path {
+            Path(CGRect(x: rect.minX - out, y: rect.minY + top, width: rect.width + 2 * out, height: bottom - top))
         }
     }
 }
@@ -553,7 +614,7 @@ struct FeltFill: View {
     /// colour is divided by it, for the felt to come out the colour chosen.
     private static let light = 0.8
     /// How wide one tile of the picture lies, in points.
-    private static let tile: CGFloat = 460
+    static let tile: CGFloat = 460
 
     var body: some View {
         if UIImage(named: "Felt") != nil {

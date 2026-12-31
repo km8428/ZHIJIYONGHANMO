@@ -11,6 +11,7 @@ struct PlaybackView: View {
     let things: () -> TrayThings
 
     @CurrentDesk private var desk
+    @ExportMarked private var marked
     @EnvironmentObject private var store: ArtworkStore
     @EnvironmentObject private var pro: ProStore
     @Environment(\.colorScheme) private var shown
@@ -189,6 +190,7 @@ struct PlaybackView: View {
                         // The switch stands a little out past its own bounds.
                         .padding(.trailing, 3)
                 }
+                ExportMarkRow()
             }
             ShareCard {
                 Picker("格式", selection: Binding(get: { format }, set: { stored = $0 })) {
@@ -226,6 +228,7 @@ struct PlaybackView: View {
         .onChanged(of: showFelt) { _ in refresh() }
         .onChanged(of: showDesk) { _ in refresh() }
         .onChanged(of: tornEdge) { _ in refresh() }
+        .onChanged(of: marked) { _ in refresh() }
         // Left with nothing to lie on, the tray is put away, and does not come back by itself.
         .onChanged(of: onSomething) { if !$0 { showTray = false } }
         .onChanged(of: tray) { _ in reshape() }
@@ -287,6 +290,7 @@ struct PlaybackView: View {
         let layout = layout
         let pair = onSomething ? ExportScene.edges(blank, layout.size, edge: edge, scale: 1.5) : nil
         player.set(edge: player.stage.flatMap { stage in pair?.textures(stage.renderer.device) })
+        player.set(mark: mark(layout, scale: 1.5))
         apron = pair == nil ? 0 : ExportSheet.apron
         around = pictured(layout)
         laid = layout
@@ -294,7 +298,16 @@ struct PlaybackView: View {
 
     /// The picture without the sheet, or the bare sheet where there is nothing else.
     private func pictured(_ layout: ExportScene.Layout) -> UIImage? {
-        onSomething ? ExportScene.empty(layout, desk: wood, things: tools, scale: 1.5, scheme: scheme) : blank
+        onSomething ? ExportScene.empty(layout, desk: wood, things: tools, marked: marked, scale: 1.5, scheme: scheme) : blank
+    }
+
+    /// 水印 for the sheet itself, which is written on under it: only where nothing lies round it.
+    private func mark(_ layout: ExportScene.Layout, scale: CGFloat) -> ReplayScene.Picture? {
+        guard marked, !onSomething else { return nil }
+        let size = CGSize(width: layout.size.width * scale, height: layout.size.height * scale)
+        let (picture, at) = ExportMark.overlay(on: ExportMark.Sheet(artwork), size)
+        return .init(picture: picture, place: SIMD4(Float(at.minX / size.width), Float(at.minY / size.height),
+                                                    Float(at.width / size.width), Float(at.height / size.height)))
     }
 
     /// Goes over to another shape, or to the tray elsewhere, from the one it has.
@@ -302,8 +315,8 @@ struct PlaybackView: View {
         if tray != nil, tools == nil { tools = things() }
         let next = layout
         guard onSomething, !still, let blank, let laid, laid.felt == next.felt, laid.desk == next.desk, let after = pictured(next),
-              let before = stood ?? ExportScene.side(laid, desk: wood, things: tools, scheme: scheme),
-              let end = ExportScene.side(next, desk: wood, things: tools, scheme: scheme) else { return refresh() }
+              let before = stood ?? ExportScene.side(laid, desk: wood, things: tools, marked: marked, scheme: scheme),
+              let end = ExportScene.side(next, desk: wood, things: tools, marked: marked, scheme: scheme) else { return refresh() }
         let start = change.map { ($0.size(at: Date()), $0.middle(at: Date())) } ?? (laid.canvas, laid.middle)
         let going = ShapeChange(from: before, to: end, start: start, picture: blank, sheet: next.size, apron: apron)
         change = going
@@ -337,7 +350,8 @@ struct PlaybackView: View {
             let clip = ReplayClip(artwork: artwork, recording: recording, copybookImage: copybookImage, speed: speed, seconds: length(format),
                                   fps: size.fps, cover: cover < 1 ? cover * duration / speed : nil, width: size.width, height: size.height, guides: !hideGuides, copybook: !hideCopybook,
                                   effect: effect, light: !lit ? nil : step == nil ? DeskLight.Setting() : DeskLight.Setting(trial: DeskLight.sample), layout: layout,
-                                  ground: ExportScene.empty(layout, desk: wood, things: tools, scale: scale, scheme: scheme),
+                                  ground: ExportScene.empty(layout, desk: wood, things: tools, marked: marked, scale: scale, scheme: scheme),
+                                  mark: mark(layout, scale: scale),
                                   edge: onSomething ? ExportScene.edges(blank, layout.size, edge: edge, scale: scale) : nil)
             let made = await clip.make(format, in: folder) { progress = $0 }
             // Given up, or the page gone: nothing more of it is shown or handed on.

@@ -360,7 +360,12 @@ final class CrossingStage: UIView, ObservableObject {
         UIView.animate(withDuration: 0.14, delay: 0, options: .curveEaseOut) { self.alpha = 1 } completion: { _ in
             guard self.flight == mine, self.flying else { return }
             covered()
-            self.run(self.backs, there: there) { self.resetLayers() }
+            self.run(self.backs, there: there) {
+                // The desk's page takes no touches while this is under way, and has to be told
+                // that it is over: `there` was a moment ago, and nothing else changes after it.
+                self.objectWillChange.send()
+                self.resetLayers()
+            }
         }
         return true
     }

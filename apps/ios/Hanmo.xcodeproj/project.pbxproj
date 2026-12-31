@@ -48,6 +48,7 @@
 		776907284A29648B501373E7 /* CoupletShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767271640C70B92D488A5F0F /* CoupletShare.swift */; };
 		77D0E1CC5CB8C674446CDD1B /* ReplayPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33E49D82403D911080FC9E80 /* ReplayPlayer.swift */; };
 		820F7D3166D2A833267F25A8 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = EA4B5D875DA5525EE6433CE6 /* Localizable.xcstrings */; };
+		880F331342A332DA48D91738 /* ExportMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85AAB755F10B07546D34A4D9 /* ExportMark.swift */; };
 		88AE323D784DAC1505907C87 /* PaperSwap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9193A86ACE0FD2F679211920 /* PaperSwap.swift */; };
 		8BA40F8FFD68EC046DD5E3BB /* ReviewPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7121BE110A712848BA7ED90 /* ReviewPrompt.swift */; };
 		8BC3EE2577749D72290C5D9D /* OnboardingTrial.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC162F741C912C4FC1DFC767 /* OnboardingTrial.swift */; };
@@ -139,6 +140,7 @@
 		795F24F1A215E39DC1EA6603 /* Hanmo.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Hanmo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A1B9E6D6874F089868C7708 /* PagePeel.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = PagePeel.metal; sourceTree = "<group>"; };
 		81F0D9B41DD28C0C003687D9 /* DeskMaterial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeskMaterial.swift; sourceTree = "<group>"; };
+		85AAB755F10B07546D34A4D9 /* ExportMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportMark.swift; sourceTree = "<group>"; };
 		86228868D2A85012740FC94E /* Decor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Decor.swift; sourceTree = "<group>"; };
 		8804885D73311D71E4515BE4 /* MossLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MossLayer.swift; sourceTree = "<group>"; };
 		8FECA99E25FFE8556DCB2304 /* SnowLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowLayer.swift; sourceTree = "<group>"; };
@@ -191,6 +193,7 @@
 				81F0D9B41DD28C0C003687D9 /* DeskMaterial.swift */,
 				73E7100B3E836BB080BB13B0 /* DeskObjects.swift */,
 				4BB045AE0E8E3C311F852523 /* DeskView.swift */,
+				85AAB755F10B07546D34A4D9 /* ExportMark.swift */,
 				F1D4E585218BD29E777D8C24 /* ExportTray.swift */,
 				6EC1B1FAE8DF2AF7DFE1E761 /* Glass.swift */,
 				A7654DCFDF7F6856A798409F /* GroupDial.swift */,
@@ -495,6 +498,7 @@
 				8D6260270A5A53FE07D43C5E /* DeskSession.swift in Sources */,
 				C10C74D51DAAA04BC70D8B4E /* DeskView.swift in Sources */,
 				55F9D92F82AAF3C93B3F1989 /* Device.swift in Sources */,
+				880F331342A332DA48D91738 /* ExportMark.swift in Sources */,
 				1F8F466C19C4A87B91DAB394 /* ExportTray.swift in Sources */,
 				73CC690A407188355E17A7B8 /* FootBlur.metal in Sources */,
 				A05B49466645D914671D0D2F /* GalleryView.swift in Sources */,

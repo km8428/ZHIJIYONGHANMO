@@ -713,7 +713,7 @@ struct DeskView: View {
             SharePanel(canvas: canvas, title: artwork.title, hasGuides: artwork.guide.style != .none,
                        hasCopybook: artwork.copybook?.isHidden == false && canvas.hasCopybookImage,
                        snowSize: artwork.snow?.size, mossy: artwork.moss != nil, desk: desk, session: session, paper: artwork.paper,
-                       diamond: artwork.couplet?.spec.single == true)
+                       sheet: ExportMark.Sheet(artwork))
         }
     }
 

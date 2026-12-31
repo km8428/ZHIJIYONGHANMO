@@ -41,6 +41,7 @@ struct ReplayClip {
     let layout: ExportScene.Layout
     /// What lies round the sheet, and the sheet's edge, drawn for this size.
     let ground: UIImage?
+    let mark: ReplayScene.Picture?
     let edge: ExportScene.EdgePair?
 
     var count: Int { max(2, Int((seconds * Double(fps)).rounded())) }
@@ -74,6 +75,7 @@ struct ReplayClip {
         stage.resize(width: w, height: h)
         stage.setEffect(effect)
         scene.edge = edge?.textures(device)
+        scene.set(mark: mark)
         let ground = ReplayScene.texture(ground, device: device)
         let place = layout.place
         let sheet = SIMD2(Float(made.renderer.width) / place.z, Float(made.renderer.height) / place.w)
