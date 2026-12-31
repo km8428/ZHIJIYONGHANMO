@@ -786,13 +786,22 @@ struct DeskLight: View {
         }
     }
 
+    /// Whether a light so strong leaves the desk brighter anywhere than it is without it (above
+    /// power ≈ 0.124): where the sun falls full, by `lightShade` and `lightGain` in Surfaces.metal.
+    /// Keep the coefficients (0.84, 0.16, 0.5, 1.1) in sync with Surfaces.metal.
+    static func lifts(power: Double) -> Bool {
+        (0.84 + 0.16 * min(1, max(0, power / 0.5))) * (1 + 1.1 * power) > 1
+    }
+
     @available(iOS 17, *)
     private func lit(_ picture: UIImage, window: Bool, drift: Double, flutter: Double, wind: Double, loop: Double = 0) -> some View {
         let tints = Self.tints(kelvin: warmth)
         func colour(_ c: SIMD3<Double>) -> Color { Color(red: c.x, green: c.y, blue: c.z) }
         return GeometryReader { geo in
-            // Twice over: the shade laid on the desk, then the sun's own light lifted off it.
-            ForEach([false, true], id: \.self) { lift in
+            // The light laid on the desk, shade and sun in one; and over it, only where the sun
+            // is strong enough to leave the desk brighter than it is, what lifts it that far.
+            // Each is a whole screen drawn again every frame, so the second is not laid for nothing.
+            ForEach(Self.lifts(power: power) ? [false, true] : [false], id: \.self) { lift in
                 Rectangle()
                     .fill(.white)
                     .colorEffect(ShaderLibrary.deskLight(
