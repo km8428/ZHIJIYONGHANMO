@@ -11,7 +11,124 @@ struct BrushSample {
     /// Direction the back of the Pencil leans towards, in sheet space.
     var azimuth: SIMD2<Float>
     var time: TimeInterval
+    /// Whether `force` is to be believed: a Pencil that feels pressure. A finger does not, nor
+    /// does a Pencil without the sensor; that one still tells how it leans.
     var isPencil: Bool
+}
+
+/// Tells a Pencil that feels pressure from one that does not. Nothing in a touch says which it
+/// is, so it is learnt from how force behaves across strokes:
+/// - `maximumPossibleForce <= 0` means no sensor on the very first touch.
+/// - `estimatedPropertiesExpectingUpdates` containing `.force` means UIKit expects hardware force
+///   refinements, so a sensor is present.
+/// - Otherwise, moving samples after the landing settle window (~20 ms) accumulate travel distance
+///   and active duration across strokes. Only when force stays constant across >= 3 cm and >= 0.4 s
+///   (so short strokes still accumulate, while a real Pencil briefly holding constant or saturated
+///   pressure is never misread) do we conclude there is no sensor.
+/// - Flipping back from flat to having a sensor requires >= 2 distinct force changes (> 0.004)
+///   after the settle window, so a single stray sample cannot flap the saved state.
+struct PencilForceSense {
+    static let savedKey = "pencilWithoutForce"
+    static var savedIsFlat: Bool { UserDefaults.standard.bool(forKey: savedKey) }
+
+    /// The Pencil last written with has no force sensor.
+    private(set) var isFlat: Bool
+
+    private var strokeStart: TimeInterval = 0
+    private var lastPos: SIMD2<Float>?
+    private var lastTime: TimeInterval = 0
+    private var strokeMaxForce: Float = 0
+    /// Reference force for the current flat run; reset whenever real variation is seen.
+    private var refForce: Float?
+    /// Last force observed in the current stroke, used to count distinct changes.
+    private var lastForce: Float?
+    private var strokeChanges = 0
+    /// Accumulated travel (cm) and active moving time (s) with constant force across strokes.
+    private var flatCM: Float = 0
+    private var flatSeconds: TimeInterval = 0
+
+    private static let settleTime: TimeInterval = 0.02
+    private static let forceDelta: Float = 0.004
+    private static let enoughCM: Float = 3.0
+    private static let enoughSeconds: TimeInterval = 0.4
+    private static let minChangesToClear = 2
+
+    init(isFlat: Bool = false) { self.isFlat = isFlat }
+
+    mutating func begin(time: TimeInterval, maxForce: Float, expectsForceUpdates: Bool) {
+        strokeStart = time
+        lastPos = nil
+        lastTime = time
+        strokeMaxForce = maxForce
+        lastForce = nil
+        strokeChanges = 0
+        if maxForce <= 0 {
+            isFlat = true
+            return
+        }
+        if expectsForceUpdates {
+            isFlat = false
+            refForce = nil
+            flatCM = 0
+            flatSeconds = 0
+        }
+    }
+
+    /// Feeds each `touchesMoved` reading of a Pencil stroke.
+    mutating func feed(force: Float, position: SIMD2<Float>, time: TimeInterval, pxPerCM: Float, expectsForceUpdates: Bool) {
+        if expectsForceUpdates {
+            isFlat = false
+            refForce = nil
+            flatCM = 0
+            flatSeconds = 0
+            return
+        }
+        let prevPos = lastPos
+        let dt = min(0.05, max(0, time - lastTime))
+        lastPos = position
+        if time > lastTime { lastTime = time }
+
+        // Skip the first ~20 ms after landing: even a sensor-less Pencil may report a transient.
+        guard time - strokeStart >= Self.settleTime else { return }
+
+        guard let ref = refForce else {
+            refForce = force
+            lastForce = force
+            return
+        }
+
+        if abs(force - ref) > Self.forceDelta {
+            if let prev = lastForce, abs(force - prev) > Self.forceDelta {
+                strokeChanges += 1
+            } else if strokeChanges == 0 {
+                strokeChanges = 1
+            }
+            lastForce = force
+            flatCM = 0
+            flatSeconds = 0
+            if !isFlat {
+                refForce = force
+            } else if strokeChanges >= Self.minChangesToClear {
+                isFlat = false
+                refForce = force
+            }
+            return
+        }
+
+        lastForce = force
+        // A pressure-capable Pencil (maximumPossibleForce ≈ 4.17) pressed to physical saturation
+        // clamps at 1.0; never mistake that for a sensor-less Pencil (whose maxForce is <= 1 or
+        // whose constant force is well below 1).
+        if strokeMaxForce > 1.5, force >= 0.995 { return }
+        guard !isFlat, let prevPos, pxPerCM > 0 else { return }
+        let distCM = simd_distance(position, prevPos) / pxPerCM
+        guard distCM > 0.005 else { return }
+        flatCM += distCM
+        flatSeconds += dt
+        if flatCM >= Self.enoughCM, flatSeconds >= Self.enoughSeconds {
+            isFlat = true
+        }
+    }
 }
 
 /// Turns Pencil readings into brush footprints.
@@ -48,6 +165,9 @@ final class StrokeEngine {
     /// Random phase of the bristle pattern for the current stroke.
     private(set) var seed: Float = 0
     private var isPencil = false
+    /// Whether any sample in the current stroke carried a pen azimuth; distinguishes an upright
+    /// sensor-less Pencil (whose azimuth can momentarily drop to zero) from a finger.
+    private var hasAzimuth = false
     private var lastSample: BrushSample?
 
     /// The speed the hand had a moment ago: what carries the brush on as it lifts.
@@ -125,7 +245,8 @@ final class StrokeEngine {
 
     /// How far the Pencil is laid over: 0 at a normal writing angle, 1 when nearly flat.
     private func tilt(_ s: BrushSample) -> Float {
-        guard s.isPencil else { return 0 }
+        // A finger has no lean to tell of. A Pencil does, with or without a force sensor.
+        guard simd_length(s.azimuth) > 0.1 else { return 0 }
         return min(1, max(0, (cos(s.altitude) - 0.55) / 0.4))
     }
 
@@ -140,6 +261,14 @@ final class StrokeEngine {
         return e * (2 - e)
     }
 
+    /// Entry ramp for water deposition: both a pressure Pencil and a sensor-less brush land on the
+    /// point of the hairs and bring the belly's water in over the first stretch.
+    private var waterEntry: Float {
+        if isPencil { return entry }
+        let e = min(1, max(0, max(Float(lastTime - startTime) / Self.entryTime, distance / (Self.entryLength * maxWidth))))
+        return e * (2 - e)
+    }
+
     // MARK: Stroke lifecycle
 
     /// `seed` repeats a recorded stroke's bristle pattern; nil picks a fresh one.
@@ -147,6 +276,7 @@ final class StrokeEngine {
         isActive = true
         lastSample = s
         isPencil = s.isPencil
+        hasAzimuth = simd_length(s.azimuth) > 0.1
         root = s.position
         aim = s.position
         tip = s.position
@@ -200,12 +330,14 @@ final class StrokeEngine {
         let back = newTip - newRoot
         let backLength = simd_length(back)
         if backLength > leash { newTip = newRoot + back / backLength * leash }
+        let azLen = simd_length(s.azimuth)
+        if azLen > 0.1 { hasAzimuth = true }
         // …and a tilted brush lays its hairs out away from the handle.
-        if tiltAmount > 0.01, simd_length(s.azimuth) > 0.1 {
+        if tiltAmount > 0.01, azLen > 0.1 {
             let rest = newRoot - simd_normalize(s.azimuth) * leash
             newTip += (rest - newTip) * tiltAmount * (1 - exp(-dt / 0.05))
         }
-        if !isPencil {
+        if !isPencil, !hasAzimuth {
             // No telling how the brush is held: the hairs drift to where a right hand rests them,
             // which cuts the head of a stroke at a slant and turns its end over when the hand pauses.
             newTip += (newRoot + Self.lean * leash * 0.9 - newTip) * 0.35 * (1 - exp(-dt / 0.05))
@@ -331,12 +463,12 @@ final class StrokeEngine {
             deposit(root: root, tip: tip, width: width, stepLength: pendingStep)
             pendingStep = 0
         }
-        // The stabiliser runs behind the hand: let the line arrive where the Pencil left.
-        if var held = lastSample, isPencil, simd_distance(aim, held.position) > 1.5 {
+        // The stabiliser runs behind the hand: let the line arrive where the brush left.
+        if var held = lastSample, simd_distance(aim, held.position) > 1.5 {
             for _ in 0..<10 where simd_distance(aim, held.position) > 0.75 {
                 held.time = lastTime + 1.0 / 120.0
-                // Lifting off: the pressure is on its way to nothing.
-                held.force *= 0.8
+                // Lifting off: a pressure Pencil's force is on its way to nothing.
+                if isPencil { held.force *= 0.8 }
                 move(held)
             }
         }
@@ -388,7 +520,7 @@ final class StrokeEngine {
         // Past about three-quarters full the brush is dripping wet and floods the paper (涨墨).
         // The point of the hairs, the first to land, carries less water than the belly.
         let inkWater = (0.06 + 1.4 * load * load + 3.2 * max(0, load - 0.75)) * (0.7 + 0.5 * absorb) * thin
-            * (0.35 + 0.65 * entry) / (1 + 0.5 * speedN)
+            * (0.35 + 0.65 * waterEntry) / (1 + 0.5 * speedN)
         // Gold carries just enough water to glisten until it dries: less than the fibres hold,
         // so it never runs.
         let body = brush.body

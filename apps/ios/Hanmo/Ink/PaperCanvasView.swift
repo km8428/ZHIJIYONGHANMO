@@ -1256,14 +1256,27 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
 
     // MARK: Touches
 
+    /// Whether the Pencil in hand feels pressure, learnt from how it writes and kept between
+    /// launches, so only the first stroke with a new kind of Pencil is taken for the other.
+    private var forceSense = PencilForceSense(isFlat: PencilForceSense.savedIsFlat) {
+        didSet {
+            guard forceSense.isFlat != oldValue.isFlat else { return }
+            UserDefaults.standard.set(forceSense.isFlat, forKey: PencilForceSense.savedKey)
+        }
+    }
+    /// How the stroke in progress takes its Pencil: one stroke is written one way throughout.
+    private var strokeFeelsForce = true
+
     private func sample(_ touch: UITouch) -> BrushSample {
         let isPencil = touch.type == .pencil
         let p = sheetPoint(touch.preciseLocation(in: self))
         let az = touch.azimuthUnitVector(in: self)
         let force = touch.maximumPossibleForce > 0 ? Float(touch.force / touch.maximumPossibleForce) : 0
+        // A Pencil with no force sensor is written with like a finger, by speed and by
+        // lingering, but still leans as a Pencil does.
         return BrushSample(position: p, force: force, altitude: Float(touch.altitudeAngle),
                            azimuth: isPencil ? SIMD2(Float(az.dx), Float(az.dy)) : .zero,
-                           time: touch.timestamp, isPencil: isPencil)
+                           time: touch.timestamp, isPencil: isPencil && strokeFeelsForce)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1296,7 +1309,13 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             return
         }
         guard let touch = touches.first(where: { $0.type == .pencil }) ?? (pencilSeen ? nil : touches.first) else { return }
-        if touch.type == .pencil { pencilSeen = true }
+        if touch.type == .pencil {
+            pencilSeen = true
+            forceSense.begin(time: touch.timestamp,
+                             maxForce: Float(touch.maximumPossibleForce),
+                             expectsForceUpdates: touch.estimatedPropertiesExpectingUpdates.contains(.force))
+            strokeFeelsForce = !forceSense.isFlat
+        }
         // Fingers only write when they are alone on the sheet; two fingers zoom.
         if touch.type != .pencil, (event?.allTouches?.count ?? 1) > 1 { return }
         let first = sample(touch)
@@ -1457,6 +1476,11 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         }
         for t in event?.coalescedTouches(for: touch) ?? [touch] {
             let s = sample(t)
+            if t.type == .pencil {
+                forceSense.feed(force: s.force, position: s.position, time: s.time,
+                                pxPerCM: engine.pxPerCM,
+                                expectsForceUpdates: t.estimatedPropertiesExpectingUpdates.contains(.force))
+            }
             engine.move(s)
             if strokeHasSnapshot { recorder.add(s) }
         }

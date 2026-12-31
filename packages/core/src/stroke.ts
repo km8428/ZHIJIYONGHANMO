@@ -17,6 +17,10 @@ export interface BrushSample {
   azimuth: Vec2;
   /** Seconds. */
   time: number;
+  /**
+   * Whether `force` is to be believed: a pen that feels pressure. A finger does not, nor does a
+   * pen without the sensor; that one still tells how it leans.
+   */
   isPencil: boolean;
 }
 
@@ -113,6 +117,9 @@ export class StrokeEngine {
   private distance = 0;
   private _seed = 0;
   private isPencil = false;
+  /** Whether any sample in the current stroke carried a pen azimuth; distinguishes an upright
+   * sensor-less pen (whose azimuth can momentarily drop to zero) from a finger. */
+  private hasAzimuth = false;
   private lastSample: BrushSample | null = null;
   private scratch = new Float32Array(STAMP_FLOATS);
   /** The speed the hand had a moment ago: what carries the brush on as it lifts. */
@@ -189,7 +196,8 @@ export class StrokeEngine {
 
   /** How far the pen is laid over: 0 at a normal writing angle, 1 when nearly flat. */
   private tilt(s: BrushSample) {
-    if (!s.isPencil) return 0;
+    // A finger has no lean to tell of. A pen does, with or without a force sensor.
+    if (len(s.azimuth[0], s.azimuth[1]) <= 0.1) return 0;
     return clamp((Math.cos(s.altitude) - 0.55) / 0.4, 0, 1);
   }
 
@@ -201,6 +209,14 @@ export class StrokeEngine {
   private entryAt(time: number) {
     if (!this.isPencil) return 1;
     const e = clamp(Math.max((time - this.startTime) / ENTRY_TIME, this.distance / (ENTRY_LENGTH * this.maxWidth)), 0, 1);
+    return e * (2 - e);
+  }
+
+  /** Entry ramp for water deposition: both a pressure pen and a sensor-less brush land on the
+   * point of the hairs and bring the belly's water in over the first stretch. */
+  private get waterEntry() {
+    if (this.isPencil) return this.entry;
+    const e = clamp(Math.max((this.lastTime - this.startTime) / ENTRY_TIME, this.distance / (ENTRY_LENGTH * this.maxWidth)), 0, 1);
     return e * (2 - e);
   }
 
@@ -226,6 +242,8 @@ export class StrokeEngine {
     this.isActive = true;
     this.lastSample = { ...s, position: [...s.position], azimuth: [...s.azimuth] };
     this.isPencil = s.isPencil;
+    const al0 = len(s.azimuth[0], s.azimuth[1]);
+    this.hasAzimuth = al0 > 0.1;
     this.root = [...s.position];
     this.aim = [...s.position];
     this.tip = [...s.position];
@@ -286,12 +304,13 @@ export class StrokeEngine {
     if (bl > leash) newTip = [newRoot[0] + (bx / bl) * leash, newRoot[1] + (by / bl) * leash];
     // …and a tilted brush lays its hairs out away from the handle.
     const al = len(s.azimuth[0], s.azimuth[1]);
+    if (al > 0.1) this.hasAzimuth = true;
     if (tiltAmount > 0.01 && al > 0.1) {
       const rest: Vec2 = [newRoot[0] - (s.azimuth[0] / al) * leash, newRoot[1] - (s.azimuth[1] / al) * leash];
       const k = tiltAmount * (1 - Math.exp(-dt / 0.05));
       newTip = [newTip[0] + (rest[0] - newTip[0]) * k, newTip[1] + (rest[1] - newTip[1]) * k];
     }
-    if (!this.isPencil) {
+    if (!this.isPencil && !this.hasAzimuth) {
       // No telling how the brush is held: the hairs drift to where a right hand rests them, which
       // cuts the head of a stroke at a slant and turns its end over when the hand pauses.
       const k = 0.35 * (1 - Math.exp(-dt / 0.05));
@@ -423,14 +442,14 @@ export class StrokeEngine {
       this.deposit(this.root, this.tip, this.width, this.pendingStep);
       this.pendingStep = 0;
     }
-    // The stabiliser runs behind the hand: let the line arrive where the pen left.
+    // The stabiliser runs behind the hand: let the line arrive where the brush left.
     const held = this.lastSample;
-    if (held && this.isPencil && len(this.aim[0] - held.position[0], this.aim[1] - held.position[1]) > 1.5) {
+    if (held && len(this.aim[0] - held.position[0], this.aim[1] - held.position[1]) > 1.5) {
       const h = { ...held, position: [...held.position] as Vec2, azimuth: [...held.azimuth] as Vec2 };
       for (let i = 0; i < 10 && len(this.aim[0] - h.position[0], this.aim[1] - h.position[1]) > 0.75; i++) {
         h.time = this.lastTime + 1 / 120;
-        // Lifting off: the pressure is on its way to nothing.
-        h.force *= 0.8;
+        // Lifting off: a pressure pen's force is on its way to nothing.
+        if (this.isPencil) h.force *= 0.8;
         this.move(h);
       }
     }
@@ -480,7 +499,7 @@ export class StrokeEngine {
     const pigment = 2.6 * (0.55 + 0.45 * Math.min(1, load / 0.3));
     // Past about three-quarters full the brush is dripping wet and floods the paper (涨墨).
     // The point of the hairs, the first to land, carries less water than the belly.
-    const inkWater = ((0.06 + 1.4 * load * load + 3.2 * Math.max(0, load - 0.75)) * (0.7 + 0.5 * absorb) * thin * (0.35 + 0.65 * this.entry)) / (1 + 0.5 * this.speedN);
+    const inkWater = ((0.06 + 1.4 * load * load + 3.2 * Math.max(0, load - 0.75)) * (0.7 + 0.5 * absorb) * thin * (0.35 + 0.65 * this.waterEntry)) / (1 + 0.5 * this.speedN);
     // Gold carries just enough water to glisten until it dries: less than the fibres hold, so
     // it never runs.
     const body = this.brush.body;
