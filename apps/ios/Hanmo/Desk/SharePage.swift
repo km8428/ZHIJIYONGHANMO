@@ -741,7 +741,7 @@ private struct PictureBoard: UIViewRepresentable {
                               Float((-area.minY - layout.size.height / 2) / area.height),
                               Float(layout.size.width / area.width), Float(layout.size.height / area.height))
             let scale = CGAffineTransform(scaleX: pixels, y: pixels)
-            player.fit(sheet: layout.size.applying(scale), picture: area.size.applying(scale), place: place)
+            player.fit(sheet: layout.size.applying(scale), picture: area.size.applying(scale), place: place, inFrame: layout.place)
         }
 
         private func effects(_ now: PictureBoard, move: Move, relayout: Bool) {
