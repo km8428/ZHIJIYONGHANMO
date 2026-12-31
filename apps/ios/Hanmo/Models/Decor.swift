@@ -312,6 +312,8 @@ enum DecorPainter {
 
     /// How far in from the paper's edge a border reaches, as a part of the short side.
     static let edgeReach = 0.035 + 0.06 * 1.15
+    /// How far along each side from a corner of the paper its corner piece reaches, likewise.
+    static func cornerReach(edge: Bool) -> Double { 0.035 + (edge ? 0.06 * 2.6 : 0.2) }
 
     /// Where the year's mark lies at the foot of a long sheet, as parts of the short side (of
     /// what the border leaves): its top, up from the foot, and its height.

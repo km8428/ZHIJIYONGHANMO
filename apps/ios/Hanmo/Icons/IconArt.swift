@@ -26,7 +26,7 @@ enum Icon: String, CaseIterable {
     case lock, lockOpen, grid, waterfall, inkDrop
     // The home's tabs: in outline at rest, solid for the one shown.
     case tabHome, tabHomeFill, tabFlow, tabFlowFill, tabDesk, tabDeskFill, tabGear, tabGearFill
-    case cloud, cloudCheck, star, font, film, seal, proBadge
+    case cloud, cloudCheck, star, font, film, seal, noMark, proBadge
     /// The app's theme: as the system's, and dark; the sun is the light one.
     case halfDisc, moon
     case mail
@@ -549,6 +549,16 @@ enum IconArt {
             p.deep(rr(38, 50, 24, 12, 2))
             p.body(rr(15, 58, 70, 25, 9))
             p.body(rr(19, 86, 62, 8, 4))
+        case .noMark:
+            // The water of a watermark, struck through.
+            let drop = CGMutablePath()
+            drop.move(to: pt(50, 10))
+            drop.addCurve(to: pt(79, 61), control1: pt(57, 24), control2: pt(79, 42))
+            drop.addArc(center: pt(50, 61), radius: 29, startAngle: 0, endAngle: .pi, clockwise: false)
+            drop.addCurve(to: pt(50, 10), control1: pt(21, 42), control2: pt(43, 24))
+            drop.closeSubpath()
+            let strike = [pt(14, 20), pt(86, 92)]
+            p.body(drop.union(stroked(drop, 6)).subtracting(line(strike, 20)).union(line(strike, 8.5)))
         case .proBadge:
             let path = CGMutablePath()
             path.addPath(disc(50, 50, 35))

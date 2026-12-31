@@ -134,6 +134,11 @@ final class ReplayPlayer: NSObject, ObservableObject {
         redraw()
     }
 
+    func set(mark: ReplayScene.Picture?) {
+        scene?.set(mark: mark)
+        redraw()
+    }
+
     func show(guides: Bool, copybook: Bool) {
         stage?.guides = guides
         stage?.copybook = copybook

@@ -30,8 +30,9 @@ enum CoupletPictures {
     }
 
     /// The sheets hung as they will be on the door, `maxSide` pixels along the longer side.
+    /// `marked` has 水印 pressed into the wall at the foot of the doorway, where both lines hang.
     static func hanging(_ pictures: [CoupletRole: UIImage], spec: CoupletSpec, sizes: [CoupletRole: CGSize],
-                        paper: Bool, maxSide: CGFloat) -> UIImage? {
+                        paper: Bool, marked: Bool = false, maxSide: CGFloat) -> UIImage? {
         let line = sizes[.upper] ?? sizes[.lower] ?? CGSize(width: spec.sheet(.upper).widthCM, height: spec.sheet(.upper).heightCM)
         let banner = sizes[.banner] ?? CGSize(width: spec.sheet(.banner).widthCM, height: spec.sheet(.banner).heightCM)
         let hanging = CoupletHanging(banner: banner, line: line, rightToLeft: spec.rightToLeft)
@@ -54,6 +55,11 @@ enum CoupletPictures {
                 let r = place.rect.offsetBy(dx: -box.minX, dy: -box.minY)
                 pictures[place.role]?.draw(in: CGRect(x: r.minX * k, y: r.minY * k, width: r.width * k, height: r.height * k))
             }
+            guard marked, pictures[.upper] != nil, pictures[.lower] != nil else { return }
+            let door = hanging.door.offsetBy(dx: -box.minX, dy: -box.minY)
+            let mark = ExportMark.size(within: door.width * k * 0.6, tall: max(box.width, box.height) * k * 0.03)
+            let rect = CGRect(x: door.midX * k - mark.width / 2, y: door.maxY * k - mark.height, width: mark.width, height: mark.height)
+            if paper { ExportMark.draw(.paper(lightness: 1), in: rect) } else { ExportMark.drawPlain(in: rect, ctx.cgContext) }
         }
     }
 }
@@ -69,6 +75,7 @@ struct CoupletSharePanel: View {
     @AppStorage("shareHideGuides") private var hideGuides = false
     @AppStorage("shareHidePaper") private var hidePaper = false
     @AppStorage("coupletShareTogether") private var together = true
+    @ExportMarked private var marked
     @State private var chosen: Set<CoupletRole> = Set(CoupletRole.allCases)
     @State private var working = false
     @State private var failed = false
@@ -91,6 +98,7 @@ struct CoupletSharePanel: View {
                     ShareSwitch("背景", icon: .paper, on: Binding(get: { !hidePaper }, set: { hidePaper = !$0 }))
                         .frame(width: 56, height: 56)
                 }
+                ExportMarkRow()
             }
             ShareCard {
                 Picker("导出方式", selection: $together) {
@@ -126,6 +134,7 @@ struct CoupletSharePanel: View {
         .onChanged(of: hideGuides) { _ in refresh() }
         .onChanged(of: hidePaper) { _ in refresh() }
         .onChanged(of: together) { _ in refresh() }
+        .onChanged(of: marked) { _ in refresh() }
         .onChanged(of: chosen) { _ in refresh() }
     }
 
@@ -142,14 +151,28 @@ struct CoupletSharePanel: View {
         }
         drawn[look] = pictures
         // Each for itself, they are shown where they hang, with nothing drawn behind them.
-        preview = CoupletPictures.hanging(pictures.filter { chosen.contains($0.key) }, spec: spec, sizes: sizes,
-                                          paper: look.paper && together, maxSide: 1400)
+        var hung = pictures.filter { chosen.contains($0.key) }
+        if marked { hung = signed(hung, paper: look.paper) }
+        preview = CoupletPictures.hanging(hung, spec: spec, sizes: sizes, paper: look.paper && together, marked: marked && together, maxSide: 1400)
+    }
+
+    /// The sheets with 水印 on them: each on its own, or the last of those hung together, where the
+    /// doorway does not have it.
+    private func signed(_ pictures: [CoupletRole: UIImage], paper: Bool) -> [CoupletRole: UIImage] {
+        var signed = pictures
+        if together, pictures[.upper] != nil, pictures[.lower] != nil { return pictures }
+        let last = [CoupletRole.lower, .upper, .banner].first { pictures[$0] != nil }
+        for sheet in sheets {
+            guard let role = sheet.couplet?.role, !together || role == last, let picture = pictures[role] else { continue }
+            signed[role] = ExportMark.signed(picture, ExportMark.Sheet(sheet), clear: !paper)
+        }
+        return signed
     }
 
     private func share() {
         failed = false
         working = true
-        let guides = !hideGuides, paper = !hidePaper, together = together, title = current.title
+        let guides = !hideGuides, paper = !hidePaper, together = together, marked = marked, title = current.title
         let roles = [CoupletRole.banner, .upper, .lower].filter(chosen.contains)
         Task {
             try? await Task.sleep(for: .milliseconds(30))
@@ -165,8 +188,9 @@ struct CoupletSharePanel: View {
                 await Task.yield()
             }
             var files: [(String, UIImage)] = []
+            if marked { pictures = signed(pictures, paper: paper) }
             if together {
-                if let image = CoupletPictures.hanging(pictures, spec: spec, sizes: sizes, paper: paper, maxSide: 6000) {
+                if let image = CoupletPictures.hanging(pictures, spec: spec, sizes: sizes, paper: paper, marked: marked, maxSide: 6000) {
                     files.append((title, image))
                 }
             } else {
