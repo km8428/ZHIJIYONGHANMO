@@ -175,10 +175,14 @@ struct OnboardingTrial: View {
                                 .padding(.top, OnboardingView.marks(safe) + 24)
                                 .padding(.horizontal, max(60, safe.leading, safe.trailing))
                             sheetSlot
-                            dock(width: geo.size.width, stacked: false).padding(.top, 14)
-                            proceed(inTray: false)
-                                .padding(.top, 16)
-                                .padding(.bottom, max(safe.bottom, 20) + 8)
+                            if OnboardingView.isTall(geo.size) {
+                                footTray(width: geo.size.width).padding(.top, 14)
+                            } else {
+                                dock(width: geo.size.width, stacked: false).padding(.top, 14)
+                                proceed(inTray: false)
+                                    .padding(.top, 16)
+                                    .padding(.bottom, max(safe.bottom, 20) + 8)
+                            }
                         }
                     }
                 }
@@ -273,6 +277,9 @@ struct OnboardingTrial: View {
             look.feltCorners = feltCorners
             look.trayCorners = RectangleCornerRadii(topLeading: trayCorner, bottomLeading: trayCorner,
                                                     bottomTrailing: max(trayCorner, corners.bottomRight), topTrailing: max(trayCorner, corners.topRight))
+        } else if OnboardingView.isTall(canvasFrame.size), let corners {
+            look.trayCorners = RectangleCornerRadii(topLeading: trayCorner, bottomLeading: max(trayCorner, corners.bottomLeft),
+                                                    bottomTrailing: max(trayCorner, corners.bottomRight), topTrailing: trayCorner)
         }
         return look
     }
@@ -505,6 +512,23 @@ struct OnboardingTrial: View {
             .traySurface(reach: EdgeInsets(), against: [], screen: nil)
             .placed { stage.to.tray = $0 }
             .opacity(landed ? 1 : 0)
+    }
+
+    /// The tray as all of the foot of a tall, narrow phone, up against its edges: the things to write
+    /// with, and under them, as wide as they are, the way on.
+    private func footTray(width: CGFloat) -> some View {
+        VStack(spacing: 18) {
+            things(width: width, stacked: false)
+            // `things` leaves as much at either side.
+            proceed(inTray: true).padding(.horizontal, 24)
+        }
+        .padding(.top, 22)
+        // The line along the foot of the screen lies in what is left under the button.
+        .padding(.bottom, max(safe.bottom - 6, 20))
+        .frame(width: width)
+        .traySurface(reach: EdgeInsets(), against: [.leading, .bottom, .trailing], screen: corners)
+        .placed { stage.to.tray = $0 }
+        .opacity(landed ? 1 : 0)
     }
 
     /// The tray as all of the screen's side, up against its edges: what the page says at its head,
