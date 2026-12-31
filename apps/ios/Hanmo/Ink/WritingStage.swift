@@ -12,8 +12,8 @@ final class WritingStage {
 
     let renderer: PaperRenderer
     let player: InkPlayer
-    /// 特效：雪, settling on what is written.
-    private(set) var snow: SnowLayer?
+    /// 特效, on what is written: snow settling, moss growing.
+    private(set) var effect: SheetEffects?
     /// The sheet as it is now, as large as it was asked for.
     private(set) var sheet: MTLTexture?
     var guides = true { didSet { if guides != oldValue { whole = true } } }
@@ -26,6 +26,8 @@ final class WritingStage {
     private var now = 0.0
     /// Where the sheet has changed since it was last drawn.
     private var boxes: [Box] = []
+    /// Those of them where the hand itself has been, and not only the ink gone dry.
+    private var touched: [Box] = []
     private var whole = true
     private var painted = 0
     /// So many steps are handed to the GPU ahead of what it has done, and no more.
@@ -59,15 +61,15 @@ final class WritingStage {
         whole = true
     }
 
-    /// `size` 0…1 is how large the snow is set, nil for none.
-    func setSnow(_ size: Double?) {
-        guard let size else { return snow = nil }
-        if let snow {
-            snow.size = size
-        } else {
-            snow = SnowLayer(device: renderer.device, size: size)
-            snow?.layOut(width: renderer.width, height: renderer.height)
+    func setEffect(_ wanted: SheetEffect?) {
+        guard let wanted else { return effect = nil }
+        if effect == nil {
+            effect = SheetEffects(device: renderer.device)
+            // A playback is over in seconds: at the desk's pace the moss would hardly be up by then.
+            effect?.haste = 7
+            effect?.layOut(width: renderer.width, height: renderer.height)
         }
+        effect?.set(wanted)
     }
 
     var isOver: Bool { player.isFinished && player.clock >= player.duration }
@@ -80,6 +82,7 @@ final class WritingStage {
         if !isOver {
             let changed = player.advance(dt: dt * speed, engine: engine, renderer: renderer, now: now)
             boxes += changed.rubbed
+            touched += changed.rubbed
             if changed.cleared { whole = true }
         }
         guard let cb = renderer.queue.makeCommandBuffer() else { return }
@@ -88,7 +91,10 @@ final class WritingStage {
             renderer.encodeStamps(contact: pending.contact, seep: pending.seep, bounds: (pending.min, pending.max), into: cb, now: now)
             return (Int(pending.min.x) - 24, Int(pending.min.y) - 24, Int(pending.max.x) + 24, Int(pending.max.y) + 24)
         }
-        if let box { boxes.append(box) }
+        if let box {
+            boxes.append(box)
+            touched.append(box)
+        }
         renderer.encodeSimulation(into: cb, dt: dt, now: now)
         boxes += renderer.retiredRects
         ahead.wait()
@@ -126,30 +132,31 @@ final class WritingStage {
             renderer.forgetHistory()
             renderer.clear()
             player.jump(to: nil)
-            if clock <= 0 { snow?.layOut(width: renderer.width, height: renderer.height) }
+            if clock <= 0 { effect?.layOut(width: renderer.width, height: renderer.height) }
         }
         whole = true
-        snow?.inkChanged()
+        effect?.inkChanged()
     }
 
     // MARK: Pictures
 
-    /// Moves the snow on by `dt` seconds. `visible` is what is seen of the sheet's plane, in sheet pixels.
-    func snowfall(_ dt: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>), into cb: MTLCommandBuffer) {
-        guard let snow else { return }
-        for box in boxes { snow.inkChanged(box) }
-        if whole { snow.inkChanged() }
-        if painted % 15 == 0 { for box in renderer.wetRects { snow.inkChanged(box) } }
-        snowClock += dt
+    /// Moves the effect on by `dt` seconds. `visible` is what is seen of the sheet's plane, in sheet pixels.
+    func advanceEffect(_ dt: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>), into cb: MTLCommandBuffer) {
+        guard let effect else { return }
+        for box in boxes { effect.inkChanged(box) }
+        for box in touched { effect.inkChanged(box, byHand: true) }
+        if whole { effect.inkChanged() }
+        if painted % 15 == 0 { for box in renderer.wetRects { effect.inkChanged(box) } }
+        effectClock += dt
         var left = dt
         while left > 1e-6 {
-            // The snow takes no longer steps than this.
+            // It takes no longer steps than this.
             let step = min(0.05, left)
-            snow.advance(dt: step, now: snowClock, visible: visible, renderer: renderer, into: cb)
+            effect.advance(dt: step, now: effectClock, visible: visible, renderer: renderer, into: cb)
             left -= step
         }
     }
-    private var snowClock = 0.0
+    private var effectClock = 0.0
 
     /// Draws `sheet` where it has changed. Returns whether it has.
     @discardableResult
@@ -159,6 +166,7 @@ final class WritingStage {
         var boxes = boxes
         if drying { boxes += renderer.wetRects }
         self.boxes.removeAll(keepingCapacity: true)
+        touched.removeAll(keepingCapacity: true)
         guard whole || !boxes.isEmpty else { return false }
         let sx = Float(sheet.width) / Float(renderer.width), sy = Float(sheet.height) / Float(renderer.height)
         var scissors: [MTLScissorRect]? = boxes.compactMap { b in

@@ -17,6 +17,8 @@ struct SharePanel: View {
     var hasCopybook = false
     /// 特效：雪, as large as it is set to on the sheet: nil when it does not snow on it.
     var snowSize: Double?
+    /// 特效：青苔 grows on it. It is in the picture, and stands still in a clip.
+    var mossy = false
     /// The desk the sheet lies on: what 桌面 draws.
     var desk: DeskMaterial?
     /// The brush in use and the ink: what 托盘 draws. And the paper the pile in it has on top.
@@ -68,7 +70,7 @@ struct SharePanel: View {
     /// The clip being made. It is stopped when the panel goes, or at a touch of the button.
     @State private var job: Task<Void, Never>?
 
-    private var hasEffects: Bool { snowSize != nil }
+    private var hasEffects: Bool { snowSize != nil || mossy }
     private var guides: Bool { hasGuides && !hideGuides }
     /// The copybook lies on the paper, and goes with it.
     private var copybook: Bool { hasCopybook && !hideCopybook && !hidePaper }
@@ -82,7 +84,7 @@ struct SharePanel: View {
     private var tray: TraySide? { showTray && (felt || onDesk) ? traySide : nil }
     /// The light across the sheet, and the snow on it, are in the picture.
     private var shadow: Bool { effects && !light.isEmpty && !hidePaper }
-    private var snowing: Bool { effects && hasEffects }
+    private var snowing: Bool { effects && snowSize != nil }
     /// The light is not set to stand still.
     private var moving: Bool { shadow && DeskLight.moves(light, speed: lightSpeed, wind: lightWind) }
     /// Something in the picture moves: it can be shared as a clip. On paper only.

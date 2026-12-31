@@ -84,10 +84,10 @@ struct PlaybackView: View {
     private var diamond: Bool { artwork.couplet?.spec.single == true }
     private var hasGuides: Bool { artwork.guide.style != .none }
     private var hasCopybook: Bool { artwork.copybook?.isHidden == false && copybookImage != nil }
-    private var hasEffects: Bool { artwork.snow != nil || hasLight }
+    private var hasEffects: Bool { artwork.effect != nil || hasLight }
     /// On the welcome's page there is one to try: none has been set yet.
     private var hasLight: Bool { step != nil || !light.isEmpty }
-    private var snow: Double? { hideEffects ? nil : artwork.snow?.size }
+    private var effect: SheetEffect? { hideEffects ? nil : artwork.effect }
     private var lit: Bool { !hideEffects && hasLight }
     private var onSomething: Bool { showFelt || showDesk }
     private var tray: TraySide? { showTray && onSomething ? traySide : nil }
@@ -222,7 +222,7 @@ struct PlaybackView: View {
             player.close()
         }
         .onChanged(of: speed) { player.set(speed: $0) }
-        .onChanged(of: snow) { player.set(snow: $0) }
+        .onChanged(of: effect) { player.set(effect: $0) }
         .onChanged(of: hideGuides) { _ in player.show(guides: !hideGuides, copybook: !hideCopybook) }
         .onChanged(of: hideCopybook) { _ in player.show(guides: !hideGuides, copybook: !hideCopybook) }
         .onChanged(of: showFelt) { _ in refresh() }
@@ -273,7 +273,7 @@ struct PlaybackView: View {
         player.open(stage, scene: scene)
         player.show(guides: !hideGuides, copybook: !hideCopybook)
         player.set(speed: speed)
-        player.set(snow: snow)
+        player.set(effect: effect)
         refresh()
         if around == nil {
             player.close()
@@ -349,7 +349,7 @@ struct PlaybackView: View {
             let folder = Clip.folder()
             let clip = ReplayClip(artwork: artwork, recording: recording, copybookImage: copybookImage, speed: speed, seconds: length(format),
                                   fps: size.fps, cover: cover < 1 ? cover * duration / speed : nil, width: size.width, height: size.height, guides: !hideGuides, copybook: !hideCopybook,
-                                  snow: snow, light: !lit ? nil : step == nil ? DeskLight.Setting() : DeskLight.Setting(trial: DeskLight.sample), layout: layout,
+                                  effect: effect, light: !lit ? nil : step == nil ? DeskLight.Setting() : DeskLight.Setting(trial: DeskLight.sample), layout: layout,
                                   ground: ExportScene.empty(layout, desk: wood, things: tools, marked: marked, scale: scale, scheme: scheme),
                                   mark: mark(layout, scale: scale),
                                   edge: onSomething ? ExportScene.edges(blank, layout.size, edge: edge, scale: scale) : nil)

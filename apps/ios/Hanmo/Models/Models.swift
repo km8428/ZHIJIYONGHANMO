@@ -429,6 +429,38 @@ struct SnowEffect: Codable, Hashable {
     var fill: Double?
 }
 
+/// 特效：青苔, on a work: how thick it grows (0…1) and how far it had grown (0…1) when the work was
+/// last put away. Where it stands follows from the strokes.
+struct MossEffect: Codable, Hashable {
+    var size = 0.5
+    var fill: Double?
+    /// 小花 in among it.
+    var flowers = true
+    /// 露水 on it, as in the morning.
+    var dew = false
+    /// 蝴蝶 come to it.
+    var butterflies = false
+    /// How fast it grows, 0…1.
+    var speed = 0.5
+
+    /// How long it takes to grow all it will, in seconds: from the better part of a minute to a moment.
+    var span: Double { 45 * pow(3.0 / 45, min(1, max(0, speed))) }
+}
+
+extension MossEffect {
+    /// What a work was saved without is as it is for new moss.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        size = try c.decodeIfPresent(Double.self, forKey: .size) ?? size
+        fill = try c.decodeIfPresent(Double.self, forKey: .fill)
+        flowers = try c.decodeIfPresent(Bool.self, forKey: .flowers) ?? flowers
+        dew = try c.decodeIfPresent(Bool.self, forKey: .dew) ?? dew
+        butterflies = try c.decodeIfPresent(Bool.self, forKey: .butterflies) ?? butterflies
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? speed
+    }
+}
+
 // MARK: - Artwork
 
 struct Artwork: Identifiable, Codable, Hashable {
@@ -460,12 +492,24 @@ struct Artwork: Identifiable, Codable, Hashable {
     var copybook: Copybook?
     /// 特效：雪 falls on the sheet. It shows in the work's thumbnail too.
     var snow: SnowEffect?
+    /// 特效：青苔 grows on the strokes, and shows in the thumbnail. With `snow`, the snow dusts it.
+    var moss: MossEffect?
     /// 对联: this sheet is one of three that make one work.
     var couplet: CoupletPart?
     /// 装饰 of a sheet on its own; a couplet's is its spec's, the same on all its sheets.
     var decor: Decor?
 
     var paper: PaperKind { PaperKind.find(paperID) }
+    /// What there is on the strokes: snow, moss, or both; nil for neither.
+    var effect: SheetEffect? { SheetEffect(snow: snow?.size, moss: moss) }
+    /// How far it had come when the work was last put away.
+    var effectFill: SheetEffect.Fill {
+        get { SheetEffect.Fill(snow: snow?.fill, moss: moss?.fill) }
+        set {
+            snow?.fill = newValue.snow
+            moss?.fill = newValue.moss
+        }
+    }
     /// The decoration printed on this sheet.
     var printedDecor: Decor? { couplet.map { $0.spec.decor } ?? decor }
     var stamp: Date { changedAt ?? updatedAt }

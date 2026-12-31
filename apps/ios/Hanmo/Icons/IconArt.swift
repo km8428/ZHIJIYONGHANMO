@@ -30,7 +30,7 @@ enum Icon: String, CaseIterable {
     /// The app's theme: as the system's, and dark; the sun is the light one.
     case halfDisc, moon
     case mail
-    case snowflake, cloudSnow, sunMin, sunMax, sunHorizon, zoomOut, zoomIn, wind
+    case snowflake, cloudSnow, sprout, sproutLush, sunMin, sunMax, sunHorizon, zoomOut, zoomIn, wind
     // The two ends of a slider: thin ink and thick, a fine line and a broad one, a touch that
     // needs weight and one that answers to anything, a hand that shakes and one held steady.
     case dropOutline, dotSmall, dotLarge, touchFirm, touchLight, lineShaky, lineSteady
@@ -578,6 +578,25 @@ enum IconArt {
         case .cloudSnow:
             p.body(cloud(dy: -16))
             for x in [30, 50, 70] as [CGFloat] { p.body(disc(x, 80, 6.5)) }
+        case .sprout, .sproutLush:
+            // A seedling of two leaves, and one with a pair more.
+            func leaf(_ x: CGFloat, _ y: CGFloat, _ long: CGFloat, _ side: CGFloat) -> CGPath {
+                let path = CGMutablePath(), tip = pt(x + side * long, y - long * 0.62)
+                path.move(to: pt(x, y))
+                path.addQuadCurve(to: tip, control: pt(x + side * long * 0.12, y - long * 0.78))
+                path.addQuadCurve(to: pt(x, y), control: pt(x + side * long * 0.94, y + long * 0.16))
+                path.closeSubpath()
+                return path
+            }
+            let lush = icon == .sproutLush, path = CGMutablePath()
+            path.addPath(line([pt(50, 86), pt(50, lush ? 34 : 52)], 7.5))
+            path.addPath(leaf(50, lush ? 76 : 62, lush ? 36 : 32, -1))
+            path.addPath(leaf(50, lush ? 76 : 62, lush ? 36 : 32, 1))
+            if lush {
+                path.addPath(leaf(50, 46, 32, -1))
+                path.addPath(leaf(50, 46, 32, 1))
+            }
+            p.body(path)
         case .sunMin:
             p.body(sun(pt(50, 50), disc: 15, rays: 31, 32, 9))
         case .sunMax:

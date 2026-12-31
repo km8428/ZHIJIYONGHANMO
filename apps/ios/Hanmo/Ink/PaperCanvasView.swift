@@ -74,23 +74,22 @@ final class CanvasController: ObservableObject {
     func setDeskUp(_ up: Bool) { view?.setDeskUp(up) }
     /// Shows what the seal would print, at the size it now has, while that size is being set.
     func previewSeal(_ on: Bool) { view?.previewSeal(on) }
-    /// 特效：雪. Snow falls on the sheet and settles on the strokes; `size` 0…1 is how big the
-    /// flakes are and how deep it can lie, nil stops it. It is never part of the work.
-    /// `settled` 0…1 is how full the drifts start, where it starts to snow on a sheet that
-    /// had been snowed on before.
-    func setSnow(_ size: Double?, settled: Double = 0) { view?.setSnow(size, settled: settled) }
-    /// How full the drifts on the sheet are, 0…1; nil when it does not snow.
-    var snowFill: Double? { view?.snow.flatMap { $0.on ? $0.fill : nil } }
-    /// The sheet as the gallery shows it: with its snow, if it snows.
+    /// 特效 of the work: snow settles on the strokes, or moss grows on them; nil stops it. It is
+    /// never part of the ink. `settled` is how far it had come when the sheet was put away.
+    func setEffect(_ effect: SheetEffect?, settled: SheetEffect.Fill = .init()) { view?.setEffect(effect, settled: settled) }
+    /// How deep the snow lies and how far the moss has grown.
+    var effectFill: SheetEffect.Fill { view?.effect?.fill ?? .init() }
+    /// The sheet as the gallery shows it: with the snow or the moss on it.
     func thumbnail() -> UIImage? { picture(guides: true, effects: true, maxSide: 900) }
     /// `recording` is how the ink being loaded was written, if it was recorded.
-    func layOut(widthCM: Double, heightCM: Double, ink: Data?, fine: Data? = nil, recording: InkRecording? = nil) {
-        view?.layOut(widthCM: widthCM, heightCM: heightCM, ink: ink, fine: fine, recording: recording)
+    func layOut(widthCM: Double, heightCM: Double, ink: Data?, fine: Data? = nil, recording: InkRecording? = nil,
+                settled: SheetEffect.Fill = .init()) {
+        view?.layOut(widthCM: widthCM, heightCM: heightCM, ink: ink, fine: fine, recording: recording, settled: settled)
     }
     func adopt(renderer: PaperRenderer, pxPerCM: Float, recording: InkRecording?, blank: Bool,
-               snow: Double?, settled: Double) {
+               effect: SheetEffect?, settled: SheetEffect.Fill) {
         view?.adopt(renderer: renderer, pxPerCM: pxPerCM, recording: recording, blank: blank,
-                    snowSize: snow, snowSettled: settled)
+                    effect: effect, settled: settled)
     }
 
     /// Settled ink layers, how they were written, and a thumbnail, for saving.
@@ -113,15 +112,15 @@ final class CanvasController: ObservableObject {
 
     /// The sheet as a picture, by default at the full resolution it was written in.
     /// `paper: false` gives the ink alone on a transparent ground.
-    /// `effects` lays whatever lies on the strokes (snow) over it, as it lies now.
+    /// `effects` lays whatever lies on the strokes (snow, moss) over it, as it lies now.
     /// `lying` gives the sheet as it is seen on the desk, its edge torn and clear past that.
     func picture(guides: Bool, paper: Bool = true, copybook: Bool = true, effects: Bool = false, lying: Bool = false, maxSide: Int = 6000) -> UIImage? {
         guard let view, let renderer = view.renderer,
               let image = renderer.image(maxSide: maxSide, guides: guides, bare: !paper, copybook: copybook, lying: lying) else { return nil }
         guard effects, let base = image.cgImage,
-              let layer = view.snow, layer.on,
-              let snow = layer.still(width: base.width, height: base.height, queue: renderer.queue) else { return image }
-        // The sheet without its paper is straight alpha and the snow premultiplied: they are
+              let layer = view.effect,
+              let laid = layer.still(width: base.width, height: base.height, queue: renderer.queue) else { return image }
+        // The sheet without its paper is straight alpha and what lies on it premultiplied: they are
         // put together here rather than blended on the GPU.
         let space = CGColorSpaceCreateDeviceRGB()
         let info = CGBitmapInfo.byteOrder32Little.rawValue | (paper && !lying ? CGImageAlphaInfo.noneSkipFirst : CGImageAlphaInfo.premultipliedFirst).rawValue
@@ -130,7 +129,7 @@ final class CanvasController: ObservableObject {
         let all = CGRect(x: 0, y: 0, width: base.width, height: base.height)
         ctx.interpolationQuality = .none
         ctx.draw(base, in: all)
-        ctx.draw(snow, in: all)
+        ctx.draw(laid, in: all)
         return ctx.makeImage().map { UIImage(cgImage: $0) } ?? image
     }
 }
@@ -231,8 +230,10 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
     private var rubbedCell: PaperRenderer.Box?
     /// Areas rubbed out since the last frame.
     private var rubbedBoxes: [PaperRenderer.Box] = []
-    /// 特效：雪, while it snows and until it has melted away after.
-    private(set) var snow: SnowLayer?
+    /// 特效 on the strokes, while it is on and until it has gone after.
+    private(set) var effect: SheetEffects?
+    /// It was there, and it moved, when the view was last drawn.
+    private var hadEffect = false, effectMoved = false
     /// Outline of the rubber under the pen.
     private let cursor = CAShapeLayer()
 
@@ -403,7 +404,8 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
 
     // MARK: Sheet configuration
 
-    func layOut(widthCM: Double, heightCM: Double, ink: Data?, fine: Data? = nil, recording: InkRecording? = nil) {
+    func layOut(widthCM: Double, heightCM: Double, ink: Data?, fine: Data? = nil, recording: InkRecording? = nil,
+                settled: SheetEffect.Fill = .init()) {
         guard let renderer else { return }
         let size = simulationSize(widthCM: widthCM, heightCM: heightCM)
         // An iPad shows 132 points to the inch: at life size a centimetre is this many pixels.
@@ -412,7 +414,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         if let ink { renderer.loadInk(ink) }
         if let fine { renderer.loadFine(fine) }
         recorder.reset(width: size.width, height: size.height, continuing: recording, blank: ink == nil)
-        snow?.layOut(width: size.width, height: size.height)
+        effect?.layOut(width: size.width, height: size.height, settled: settled)
         engine.pxPerCM = Float(size.pxPerCM)
         renderer.pxPerCM = Float(size.pxPerCM)
         zoomBack = nil
@@ -427,23 +429,14 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
 
     /// Takes a `PaperRenderer` that was already allocated and populated off the main thread.
     func adopt(renderer newRenderer: PaperRenderer, pxPerCM: Float, recording: InkRecording?, blank: Bool,
-               snowSize: Double?, snowSettled: Double) {
+               effect wanted: SheetEffect?, settled: SheetEffect.Fill) {
         renderer = newRenderer
         engine.paper = newRenderer.paper
         engine.pxPerCM = pxPerCM
         recorder.reset(width: newRenderer.width, height: newRenderer.height, continuing: recording, blank: blank)
-        if let snowSize {
-            if let snow {
-                snow.on = true
-                snow.size = snowSize
-                snow.layOut(width: newRenderer.width, height: newRenderer.height, settled: Float(snowSettled))
-            } else if let layer = SnowLayer(device: newRenderer.device, size: snowSize) {
-                layer.layOut(width: newRenderer.width, height: newRenderer.height, settled: Float(snowSettled))
-                snow = layer
-            }
-        } else {
-            snow = nil
-        }
+        effect = wanted.map { _ in SheetEffects(device: newRenderer.device) }
+        effect?.layOut(width: newRenderer.width, height: newRenderer.height)
+        effect?.set(wanted, settled: settled)
         zoomBack = nil
         zoom = 1
         pan = .zero
@@ -619,7 +612,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         takeBack()
         flushStamps()
         if let tag = renderer?.undo(now: CACurrentMediaTime()) { recorder.undid(tag) }
-        snow?.inkChanged()
+        effect?.inkChanged()
         syncController()
         wake()
     }
@@ -628,7 +621,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         takeBack()
         flushStamps()
         if let tag = renderer?.redo(now: CACurrentMediaTime()) { recorder.redid(tag) }
-        snow?.inkChanged()
+        effect?.inkChanged()
         syncController()
         wake()
     }
@@ -641,26 +634,19 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         flushStamps()
         renderer?.beginUndoStep(wholeSheet: true, tag: recorder.clear())
         renderer?.clear()
-        // The snow on the old sheet goes with it, rather than drop onto the new one.
-        if let renderer { snow?.layOut(width: renderer.width, height: renderer.height) }
+        // What lies on the old sheet goes with it, rather than drop onto the new one.
+        if let renderer { effect?.layOut(width: renderer.width, height: renderer.height) }
         syncController()
         wake()
     }
 
-    func setSnow(_ size: Double?, settled: Double = 0) {
-        guard let size else {
-            // It melts over the next few frames, then the layer goes.
-            snow?.on = false
-            wake(full: false)
-            return
+    func setEffect(_ wanted: SheetEffect?, settled: SheetEffect.Fill = .init()) {
+        if effect == nil, wanted != nil, let renderer {
+            effect = SheetEffects(device: renderer.device)
+            if renderer.width > 0 { effect?.layOut(width: renderer.width, height: renderer.height) }
         }
-        if let snow {
-            snow.on = true
-            snow.size = size
-        } else if let renderer, let layer = SnowLayer(device: renderer.device, size: size) {
-            if renderer.width > 0 { layer.layOut(width: renderer.width, height: renderer.height, settled: Float(settled)) }
-            snow = layer
-        }
+        // What is no longer wanted goes over the next few frames.
+        effect?.set(wanted, settled: settled)
         wake(full: false)
     }
 
@@ -993,7 +979,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             rubbedBoxes.append(box)
         }
         sealHaptics.end(printed: true, at: job.at)
-        snow?.inkChanged()
+        effect?.inkChanged()
         syncController()
         controller?.onStrokeEnd?()
         wake(full: false)
@@ -1421,7 +1407,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             recorder.abandon()
             if strokeHasSnapshot { renderer?.abandonStep(now: CACurrentMediaTime()) }
         }
-        snow?.inkChanged()
+        effect?.inkChanged()
         syncController()
         wake()
     }
@@ -1625,8 +1611,11 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             return bounds
         }
         if !Perf.noSim { renderer.encodeSimulation(into: cb, dt: dt, now: now) }
-        if let fallen = self.snow, !fallen.isLive { self.snow = nil }
-        let snow = self.snow
+        if let gone = self.effect, !gone.isLive { self.effect = nil }
+        let effect = self.effect
+        // What is taken off for good is drawn over once more, by nothing.
+        let cleared = hadEffect && effect == nil
+        hadEffect = effect != nil
 
         let scale = drawableSize.width / max(bounds.width, 1)
         let r = sheetRect
@@ -1666,15 +1655,16 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
             }
         }
         drawnHover = renderer.hover
-        if let snow {
-            // Where the ink changed, the snow looks again at what it lies on. Wet ink creeps,
+        if let effect {
+            // Where the ink changed, the effect looks again at what it lies on. Wet ink creeps,
             // slowly: a few looks a second do.
-            if let b = stampBounds { snow.inkChanged((Int(b.min.x) - 24, Int(b.min.y) - 24, Int(b.max.x) + 24, Int(b.max.y) + 24)) }
-            for box in rubbedBoxes + renderer.retiredRects { snow.inkChanged(box) }
-            if frameCount % 20 == 0 { for box in renderer.wetRects { snow.inkChanged(box) } }
+            if let b = stampBounds { effect.inkChanged((Int(b.min.x) - 24, Int(b.min.y) - 24, Int(b.max.x) + 24, Int(b.max.y) + 24), byHand: true) }
+            for box in rubbedBoxes { effect.inkChanged(box, byHand: true) }
+            for box in renderer.retiredRects { effect.inkChanged(box) }
+            if frameCount % 20 == 0 { for box in renderer.wetRects { effect.inkChanged(box) } }
             let r = sheetRect
             let kx = CGFloat(renderer.width) / max(r.width, 1), ky = CGFloat(renderer.height) / max(r.height, 1)
-            snow.advance(dt: dt, now: now,
+            effect.advance(dt: dt, now: now,
                          visible: (SIMD2(Float(-r.minX * kx), Float(-r.minY * ky)),
                                    SIMD2(Float((bounds.width - r.minX) * kx), Float((bounds.height - r.minY) * ky))),
                          renderer: renderer, into: cb)
@@ -1689,8 +1679,10 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         // Nothing on screen changed: the simulation still moves on, but there is no picture to
         // draw or present, and what is on screen stays.
         let repainted = needsFull || !scissors.isEmpty
-        // The snow is drawn over the kept picture each frame, which itself stays as it was.
-        let changed = repainted || snow != nil
+        // The effect is drawn over the kept picture, which itself stays as it was, whenever
+        // something of it moves.
+        let changed = repainted || cleared || effect?.pace != nil || effectMoved
+        effectMoved = effect?.pace != nil
         if repainted {
             let cp = MTLRenderPassDescriptor()
             cp.colorAttachments[0].texture = cache
@@ -1707,7 +1699,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
                 blit.copy(from: cache, to: drawable.texture)
                 blit.endEncoding()
             }
-            snow?.encode(into: cb, target: drawable.texture, rect: rect)
+            effect?.encode(into: cb, target: drawable.texture, rect: rect)
             cb.present(drawable)
         } else if repainted {
             // No drawable this time: draw it all again on the next frame.
@@ -1721,10 +1713,9 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         // Full rate only while the brush is down; drying ink does not need it.
         // Full rate while something is being moved by hand; drying alone gets by on 30.
         var rate = engine.isActive || renderer.hover.w > 0 || now - lastInput < 0.3 ? 120 : 30
-        if snow != nil {
-            // Falling snow keeps the view drawing, at a rate that shows it falling smoothly.
+        if let pace = effect?.pace {
             lastActivity = now
-            rate = max(rate, 60)
+            rate = max(rate, pace)
         }
         if preferredFramesPerSecond != rate { preferredFramesPerSecond = rate }
         if now - lastActivity > 0.4, !Perf.awake { isPaused = true }
