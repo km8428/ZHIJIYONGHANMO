@@ -160,10 +160,11 @@ struct DeskView: View {
                 .toolbarColorScheme(desk.isLight ? .light : .dark, for: .navigationBar)
                 .tint(desk.textColor)
                 .environment(\.colorScheme, desk.isLight ? .light : .dark)
-                // What follows the system (felt and a tray set to 自动) still can.
-                .environment(\.systemScheme, systemScheme)
         }
         .overlay { dockLayer }
+        // Panels opened from the tray need the window's appearance too: the tray has its
+        // own colours, but a sheet takes its background from the window as it expands.
+        .environment(\.systemScheme, systemScheme)
         // Over the tray as well: the old sheet is lifted clear of it all.
         .overlay { if let swap { PaperSwapOverlay(swap: swap).id(swap.id) } }
         // 特效：光影 falls on everything on the desk, the tray and what lies in it too.
