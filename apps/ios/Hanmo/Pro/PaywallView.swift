@@ -33,7 +33,7 @@ struct PaywallView: View {
         (.film, "导出书写回放", "把一笔一画的书写过程存成视频"),
         (.cloud, "iCloud 同步", "作品在你的各台设备之间保持一致"),
         (.seal, "刻自己的印章", "打上名号或闲章，朱文白文、方印长印"),
-        (.share, "导出不带水印", "分享的图片和视频里可以不留翰墨的名字"),
+        (.noMark, "导出不带水印", "分享的图片和视频里可以不留翰墨的名字"),
     ]
 
     /// The system has been asked whether Pro was bought already, as after a reinstall. Until
