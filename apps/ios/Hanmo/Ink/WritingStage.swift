@@ -6,7 +6,8 @@ import QuartzCore
 /// preview and the clip each have one.
 ///
 /// The writing goes by the recording's clock, as many times faster as it is asked to. The ink's
-/// drying, and the snow, go by the time of whoever watches, however fast the hand moves.
+/// drying goes by the time of whoever watches, however fast the hand moves. The effects keep up
+/// with the hand, and are all there soon after its last stroke.
 final class WritingStage {
     typealias Box = PaperRenderer.Box
 
@@ -24,6 +25,13 @@ final class WritingStage {
     private let canGoBack: Bool
     /// Seconds that went by for whoever watches.
     private var now = 0.0
+    /// How many times as fast as it was written it was last played.
+    private var speed = 1.0
+    /// The effects have come all the way this long after the writing is over: the finished sheet
+    /// is seen for `ReplayPlayer.hold`, and most of that is to be with them full.
+    private static let settling = 1.2
+    /// Seconds since the writing was over.
+    private var over = 0.0
     /// Where the sheet has changed since it was last drawn.
     private var boxes: [Box] = []
     /// Those of them where the hand itself has been, and not only the ink gone dry.
@@ -68,6 +76,7 @@ final class WritingStage {
             // A playback is over in seconds: at the desk's pace the moss would hardly be up by then.
             effect?.haste = 7
             effect?.layOut(width: renderer.width, height: renderer.height)
+            over = 0
         }
         effect?.set(wanted)
     }
@@ -79,6 +88,7 @@ final class WritingStage {
     /// `dt` seconds go by, in which the hand writes `speed` times as much.
     func step(_ dt: Double, speed: Double) {
         now += dt
+        self.speed = speed
         if !isOver {
             let changed = player.advance(dt: dt * speed, engine: engine, renderer: renderer, now: now)
             boxes += changed.rubbed
@@ -152,6 +162,9 @@ final class WritingStage {
         while left > 1e-6 {
             // It takes no longer steps than this.
             let step = min(0.05, left)
+            over = isOver ? over + step : 0
+            effect.times = Float(speed)
+            effect.due = max(0, player.duration - player.clock) / speed + max(0, Self.settling - over)
             effect.advance(dt: step, now: effectClock, visible: visible, renderer: renderer, into: cb)
             left -= step
         }

@@ -114,6 +114,15 @@ final class SnowLayer {
     /// Fine snow too small to see falling, owed to the sheet.
     private var dust: Float = 0
 
+    /// How many times as fast as it was written a playback goes: the snow keeps up with it.
+    var times: Float = 1
+    /// The seconds left until the drifts are to be full; nil where they take their time.
+    var due: Double?
+    /// The drifts are raised a strip of the sheet at a time, in turns.
+    private static let strips = 8
+    private var strip = 0
+    private var sinceRaised: Float = 0
+
     /// Sheet pixels whose ink may have changed since it was last read.
     private var inkDirty: Box?
     private var sensing = false
@@ -352,6 +361,8 @@ final class SnowLayer {
                  renderer: PaperRenderer, into cb: MTLCommandBuffer) {
         guard sheetW > 0, sheetH > 0 else { return }
         let step = Float(min(dt, 0.05))
+        // What is in the air hurries less than what lies: at a playback's full speed it would be a blur.
+        let airy = step * min(2.5, max(1, times).squareRoot())
         if !building {
             if let settled = awaiting {
                 awaiting = nil
@@ -398,7 +409,7 @@ final class SnowLayer {
         // The view is all that is visible here: the flakes out of focus fall through it.
         view = visible
         let unit = min(hi.x - lo.x, hi.y - lo.y)
-        drift(step: step, now: now, w: (hi.x - lo.x) / unit, h: (hi.y - lo.y) / unit)
+        drift(step: airy, now: now, w: (hi.x - lo.x) / unit, h: (hi.y - lo.y) / unit)
 
         if on {
             let wanted = SnowLook.count(size: size)
@@ -414,7 +425,7 @@ final class SnowLayer {
             // Past the bottom it comes round to the top again: none of it is lost while a
             // ledge in its column has room.
             if let g = grid {
-                dust += step * Float(g.cols) * 0.3
+                dust += step * Float(g.cols) * 0.3 * min(4, max(1, times))
                 while dust >= 1 {
                     dust -= 1
                     let x = Int.random(in: 0..<g.cols)
@@ -424,6 +435,7 @@ final class SnowLayer {
                         y = y + 1 == g.rows ? 0 : y + 1
                     }
                 }
+                if let due { raise(g, step: step, due: Float(due)) }
             }
         }
 
@@ -431,9 +443,9 @@ final class SnowLayer {
         var i = 0
         while i < flakes.count {
             var f = flakes[i]
-            f.phase += f.swing * step
-            f.x += (wind + f.reach * sin(f.phase)) * step
-            f.y += f.fall * step
+            f.phase += f.swing * airy
+            f.x += (wind + f.reach * sin(f.phase)) * airy
+            f.y += f.fall * airy
             var gone = f.y - f.radius > hi.y
             // The sheet was slid or zoomed from under it.
             let astray = f.x < lo.x - 0.2 * short || f.x > hi.x + 0.2 * short || f.y < lo.y - 1.3 * (hi.y - lo.y)
@@ -494,6 +506,19 @@ final class SnowLayer {
             }
         }
         grid?.flush()
+    }
+
+    /// Snow lands where it will, and some ledges would never be full: in a playback all of them
+    /// rise besides, by as much as has them full when it is due.
+    private func raise(_ g: SnowGrid, step: Float, due: Float) {
+        sinceRaised += step
+        // A round over the sheet: no more often than there is something to see of it.
+        let round = max(0.1, min(0.8, due / 40))
+        guard sinceRaised * Float(Self.strips) >= round else { return }
+        let share = sinceRaised * Float(Self.strips) / max(0.3, due)
+        sinceRaised = 0
+        g.raise(from: g.cols * strip / Self.strips, to: g.cols * (strip + 1) / Self.strips, by: min(1, share))
+        strip = (strip + 1) % Self.strips
     }
 
     private func uniforms(rect: SIMD4<Float>, targetWidth: Int, targetHeight: Int, opacity: Float) -> Uniforms {
@@ -802,6 +827,26 @@ private final class SnowGrid {
         hasSnow = true
         repaint((x - spread - 2, highest - Int(depth) - 3, x + spread + 3, lowest + 5))
         return true
+    }
+
+    /// Brings the snow on every ledge in the columns `x0..<x1` nearer to full, by `share` of what is missing.
+    func raise(from x0: Int, to x1: Int, by share: Float) {
+        var left = Int.max, right = -1, highest = Int.max, lowest = -1
+        for y in 0..<rows {
+            for x in x0..<x1 where isLedge(x, y) {
+                let i = y * cols + x
+                let full = room(x, y), missing = full - snow[i]
+                guard missing > 0 else { continue }
+                snow[i] = missing < 0.03 * full ? full : snow[i] + missing * share
+                left = min(left, x)
+                right = max(right, x)
+                highest = min(highest, y)
+                lowest = y
+            }
+        }
+        guard lowest >= 0 else { return }
+        hasSnow = true
+        repaint((left - 2, highest - Int(depth) - 3, right + 3, lowest + 5))
     }
 
     /// Draws the snow inside `box` (cells) into the mask again.

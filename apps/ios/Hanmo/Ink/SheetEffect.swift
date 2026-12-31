@@ -44,6 +44,10 @@ final class SheetEffects {
     private var width = 0, height = 0
     /// How many times faster the moss grows than on the desk.
     var haste: Float = 1
+    /// In a playback: how many times as fast as it was written it goes.
+    var times: Float = 1
+    /// In a playback: the seconds left until all of it is to be there. Nil on the desk, where it takes its time.
+    var due: Double?
     private var sinceDusted = 0.0
     private var dust: Float = 0
 
@@ -122,14 +126,19 @@ final class SheetEffects {
     /// Moves it on by `dt` seconds. `visible` is the part of the sheet's plane on screen, in sheet pixels.
     func advance(dt: Double, now: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>), renderer: PaperRenderer, into cb: MTLCommandBuffer) {
         guard width > 0 else { return }
+        snow?.times = times
+        snow?.due = due
+        moss?.times = times
+        moss?.due = due
         snow?.advance(dt: dt, now: now, visible: visible, renderer: renderer, into: cb)
         if let moss {
             sinceDusted += dt
-            if sinceDusted > 0.5 {
+            if sinceDusted > (due == nil ? 0.5 : 0.1) {
                 sinceDusted = 0
                 dust = snow.map { $0.on ? Self.dusting($0.roughFill) : 0 } ?? 0
             }
-            moss.dust(to: dust, dt: dt)
+            // In a playback it is no later than what lies on the ink.
+            moss.dust(to: dust, dt: due == nil ? dt : dt * 4)
             moss.advance(dt: dt, now: now, renderer: renderer, into: cb)
         }
         butterflies?.advance(dt: dt, visible: visible, short: Float(min(width, height)), moss: moss)
