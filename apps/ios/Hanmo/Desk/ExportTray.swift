@@ -134,17 +134,24 @@ struct ExportTray: View {
 
     var body: some View {
         let k = Self.rimScale(size)
-        let plate = CGSize(width: size.width / k, height: size.height / k)
-        ZStack {
+        let span = k < 1 ? CGSize(width: size.width / k, height: size.height / k) : size
+        let plate = ZStack {
             ForEach(pieces.filter { !$0.rect.isEmpty }) { piece in
-                picture(piece).scaleEffect(1 / k).position(x: piece.center.x / k, y: piece.center.y / k)
+                if k < 1 {
+                    picture(piece).scaleEffect(1 / k).position(x: piece.center.x / k, y: piece.center.y / k)
+                } else {
+                    picture(piece).position(piece.center)
+                }
             }
         }
-        .frame(width: plate.width, height: plate.height)
-        .traySurface(reach: EdgeInsets(), against: .all, screen: ScreenCorners(size: plate, topLeft: Self.corner, topRight: Self.corner,
+        .frame(width: span.width, height: span.height)
+        .traySurface(reach: EdgeInsets(), against: .all, screen: ScreenCorners(size: span, topLeft: Self.corner, topRight: Self.corner,
                                                                               bottomLeft: Self.corner, bottomRight: Self.corner))
-        .scaleEffect(k)
-        .frame(width: size.width, height: size.height)
+        if k < 1 {
+            plate.scaleEffect(k).frame(width: size.width, height: size.height)
+        } else {
+            plate
+        }
     }
 
     @ViewBuilder
