@@ -36,7 +36,7 @@ struct ReplayClip {
     let cover: Double?
     let width: Int, height: Int
     let guides: Bool, copybook: Bool
-    let snow: Double?
+    let effect: SheetEffect?
     let light: DeskLight.Setting?
     let layout: ExportScene.Layout
     /// What lies round the sheet, and the sheet's edge, drawn for this size.
@@ -72,7 +72,7 @@ struct ReplayClip {
         stage.guides = guides
         stage.copybook = copybook
         stage.resize(width: w, height: h)
-        stage.setSnow(snow)
+        stage.setEffect(effect)
         scene.edge = edge?.textures(device)
         let ground = ReplayScene.texture(ground, device: device)
         let place = layout.place
@@ -84,10 +84,10 @@ struct ReplayClip {
             guard !Task.isCancelled else { return false }
             if i > 0 { for _ in 0..<steps { stage.step(dt / Double(steps), speed: speed) } }
             guard let texture = await target(device, i), let cb = stage.renderer.queue.makeCommandBuffer() else { return false }
-            stage.snowfall(dt, visible: visible, into: cb)
+            stage.advanceEffect(dt, visible: visible, into: cb)
             stage.paint(into: cb, drying: true)
             guard let picture = stage.sheet else { return false }
-            scene.draw(ground: ground, sheet: picture, at: place, snow: stage.snow, light: light, seconds: Double(i) * dt, into: cb, target: texture)
+            scene.draw(ground: ground, sheet: picture, at: place, effect: stage.effect, light: light, seconds: Double(i) * dt, into: cb, target: texture)
             let drawn = await withCheckedContinuation { next in
                 cb.addCompletedHandler { next.resume(returning: $0.status == .completed) }
                 cb.commit()

@@ -490,6 +490,8 @@ enum DeskWarmup {
                 PaperRenderer.prewarm()
                 InkstoneView.prewarmPipelines()
                 SnowLayer.prewarm()
+                MossLayer.prewarm()
+                ButterflyLayer.prewarm()
                 SealArt.prewarm()
                 for kind in BrushKind.presets {
                     _ = UIImage(named: "Brush-\(kind.id)")?.preparingForDisplay()

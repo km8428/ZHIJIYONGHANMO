@@ -621,13 +621,13 @@ private struct PictureBoard: UIViewRepresentable {
                 // Told by the views they lie under: at the foot of them all they would be under the
                 // layers of the picture too.
                 frame_.insertSubview(player.sheet, belowSubview: snow.view)
-                frame_.insertSubview(player.snow, belowSubview: snow.view)
+                frame_.insertSubview(player.effect, belowSubview: snow.view)
             }
             let size = now.change?.size(part: now.part) ?? layout.canvas, middle = now.change?.middle(part: now.part) ?? layout.middle
             let k = now.rect.width / max(1, size.width)
             player.sheet.frame = CGRect(x: (middle.x - layout.size.width / 2) * k, y: (middle.y - layout.size.height / 2) * k,
                                         width: layout.size.width * k, height: layout.size.height * k).insetBy(dx: -live.apron * k, dy: -live.apron * k)
-            player.snow.frame = CGRect(origin: .zero, size: now.rect.size)
+            player.effect.frame = CGRect(origin: .zero, size: now.rect.size)
             let own = now.end.width / max(1, layout.canvas.width) * traitCollection.displayScale
             player.fit(sheet: CGSize(width: layout.size.width * own, height: layout.size.height * own),
                        picture: CGSize(width: layout.canvas.width * own, height: layout.canvas.height * own), place: layout.place)

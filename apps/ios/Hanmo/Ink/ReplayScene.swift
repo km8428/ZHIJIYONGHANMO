@@ -120,7 +120,7 @@ final class ReplayScene {
     }
 
     /// The whole picture, `seconds` into the clip.
-    func draw(ground: MTLTexture?, sheet: MTLTexture, at place: Place, snow: SnowLayer?, light: DeskLight.Setting?, seconds: Double,
+    func draw(ground: MTLTexture?, sheet: MTLTexture, at place: Place, effect: SheetEffects?, light: DeskLight.Setting?, seconds: Double,
               into cb: MTLCommandBuffer, target: MTLTexture) {
         var light = light
         if light != nil, unlit?.width != target.width || unlit?.height != target.height {
@@ -143,7 +143,7 @@ final class ReplayScene {
         draw(sheet, at: place, with: encoder)
         encoder.endEncoding()
         let w = Float(target.width), h = Float(target.height)
-        snow?.encode(into: cb, target: picture, rect: SIMD4(place.x * w, place.y * h, place.z * w, place.w * h))
+        effect?.encode(into: cb, target: picture, rect: SIMD4(place.x * w, place.y * h, place.z * w, place.w * h))
         guard let light, let shadow, let encoder = cb.makeRenderCommandEncoder(descriptor: Self.pass(target, clear: nil)) else { return }
         // As the desk has it, by the seconds that go by and not by how fast the hand writes.
         let window = DeskLight.isWindow(light.kind), rates = DeskLight.rates(window: window, speed: light.speed, wind: light.wind)

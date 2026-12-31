@@ -12,7 +12,7 @@ final class ReplayClock: ObservableObject {
 }
 
 /// 回放, as it is watched: plays the writing over the picture on the share page, by the
-/// screen's clock. The sheet and the snow are each a layer of their own, for the page to lay
+/// screen's clock. The sheet and the effect on it are each a layer of their own, for the page to lay
 /// over what does not move.
 @MainActor
 final class ReplayPlayer: NSObject, ObservableObject {
@@ -47,7 +47,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var ready = false
     let clock = ReplayClock()
-    let sheet = Pane(), snow = Pane()
+    let sheet = Pane(), effect = Pane()
     /// The picture they lie in, and which one it is of all that were made.
     private weak var board: UIView?
     private var number = 0
@@ -86,7 +86,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
     private func windowChanged() {
         guard stage != nil else { return }
         if sheet.window != nil {
-            if stale || playing || goal != nil || stage?.snow != nil { wake() }
+            if stale || playing || goal != nil || stage?.effect?.pace != nil { wake() }
         } else if paused || !playing || held {
             link?.isPaused = true
         }
@@ -95,7 +95,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
     func open(_ stage: WritingStage, scene: ReplayScene) {
         self.stage = stage
         self.scene = scene
-        for pane in [sheet, snow] { pane.metal.device = stage.renderer.device }
+        for pane in [sheet, effect] { pane.metal.device = stage.renderer.device }
         #if DEBUG
         if let probe = ReplayProbe.make() {
             stage.probe = probe
@@ -123,9 +123,9 @@ final class ReplayPlayer: NSObject, ObservableObject {
         wake()
     }
 
-    func set(snow size: Double?) {
-        stage?.setSnow(size)
-        snow.isHidden = size == nil
+    func set(effect wanted: SheetEffect?) {
+        stage?.setEffect(wanted)
+        effect.isHidden = wanted == nil
         wake()
     }
 
@@ -150,10 +150,10 @@ final class ReplayPlayer: NSObject, ObservableObject {
         let own = CGSize(width: (Double(w) * Double(1 + 2 * past.x)).rounded(), height: (Double(h) * Double(1 + 2 * past.y)).rounded())
         let f = min(1, Self.sharpest / max(picture.width, picture.height))
         let all = CGSize(width: (picture.width * f).rounded(), height: (picture.height * f).rounded())
-        guard stage.sheet?.width != w || stage.sheet?.height != h || sheet.metal.drawableSize != own || snow.metal.drawableSize != all || self.place != place else { return }
+        guard stage.sheet?.width != w || stage.sheet?.height != h || sheet.metal.drawableSize != own || effect.metal.drawableSize != all || self.place != place else { return }
         stage.resize(width: w, height: h)
         sheet.metal.drawableSize = own
-        snow.metal.drawableSize = all
+        effect.metal.drawableSize = all
         self.place = place
         let across = SIMD2(Float(stage.renderer.width) / place.z, Float(stage.renderer.height) / place.w)
         visible = (SIMD2(-place.x, -place.y) * across, SIMD2(1 - place.x, 1 - place.y) * across)
@@ -264,14 +264,14 @@ final class ReplayPlayer: NSObject, ObservableObject {
             tell()
         }
         draw(dt)
-        if goal == nil, !playing || held, stage.snow == nil, !stale || sheet.window == nil, told { link.isPaused = true }
+        if goal == nil, !playing || held, stage.effect?.pace == nil, !stale || sheet.window == nil, told { link.isPaused = true }
     }
 
     private func draw(_ dt: Double) {
         guard let stage, let scene, let cb = stage.renderer.queue.makeCommandBuffer() else { return }
         frames += 1
-        let falling = stage.snow != nil && !snow.isHidden && snow.metal.drawableSize.width > 1
-        if falling { stage.snowfall(dt, visible: visible, into: cb) }
+        let affected = stage.effect != nil && !effect.isHidden && effect.metal.drawableSize.width > 1
+        if affected { stage.advanceEffect(dt, visible: visible, into: cb) }
         // Drying is slow to the eye: twenty times a second is plenty.
         let changed = stage.paint(into: cb, drying: frames % 3 == 0)
         if changed || stale, let picture = stage.sheet {
@@ -283,7 +283,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
                 stale = true
             }
         }
-        if falling, snow.window != nil, let drawable = snow.metal.nextDrawable() {
+        if affected, effect.window != nil, let drawable = effect.metal.nextDrawable() {
             let target = drawable.texture, w = Float(target.width), h = Float(target.height)
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = target
@@ -291,7 +291,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
             pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
             pass.colorAttachments[0].storeAction = .store
             cb.makeRenderCommandEncoder(descriptor: pass)?.endEncoding()
-            stage.snow?.encode(into: cb, target: target, rect: SIMD4(place.x * w, place.y * h, place.z * w, place.w * h))
+            stage.effect?.encode(into: cb, target: target, rect: SIMD4(place.x * w, place.y * h, place.z * w, place.w * h))
             cb.present(drawable)
         }
         cb.commit()

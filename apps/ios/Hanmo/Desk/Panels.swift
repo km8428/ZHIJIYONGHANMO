@@ -179,7 +179,7 @@ struct EraserPanel: View {
 
 // MARK: - 特效
 
-/// 特效: things that happen on the sheet without being part of the work. For now, snow.
+/// 特效: things that happen on the sheet without being part of the work. Snow, and moss.
 /// A slider of the panels' own: its name and its reading above a broad track, which may be
 /// painted with what it sets (色温: the colours of the light from one end to the other).
 struct PanelSlider: View {
@@ -359,12 +359,23 @@ struct SnowThumb: View {
     }
 }
 
+/// What 青苔 looks like, small: a stroke with moss on it, as the app itself drew it.
+struct MossThumb: View {
+    var body: some View {
+        Color(red: 0.95, green: 0.93, blue: 0.88)
+            .overlay { Image("MossThumb").resizable().scaledToFill() }
+            .clipped()
+    }
+}
+
 /// 特效: what there is, each with a picture of what it does and whether it is on; under them,
 /// the settings of the one chosen.
 struct EffectsPanel: View {
     @ObservedObject var session: DeskSession
     /// The work's snow, nil when it does not snow on it.
     @Binding var snow: SnowEffect?
+    /// The work's moss, nil when there is none on it.
+    @Binding var moss: MossEffect?
     /// 光影: the light across the desk. The desk's, not the work's.
     @AppStorage("deskLight") private var light = ""
     @AppStorage(DeskLight.Keys.last) private var lastLight = "window"
@@ -376,28 +387,59 @@ struct EffectsPanel: View {
     @AppStorage(DeskLight.Keys.slant) private var slant = 0.0
     @AppStorage(DeskLight.Keys.power) private var power = DeskLight.strength
 
-    private enum Effect: Hashable { case snow, light }
+    private enum Effect: Hashable { case snow, moss, light }
     /// The one whose settings are shown.
     @State private var shown: Effect?
 
     private var snowing: Binding<Bool> {
-        Binding(get: { snow != nil }, set: { snow = $0 ? SnowEffect(size: session.snowSize) : nil })
+        Binding(get: { snow != nil }, set: {
+            snow = $0 ? SnowEffect(size: session.snowSize) : nil
+        })
+    }
+    private var mossy: Binding<Bool> {
+        Binding(get: { moss != nil }, set: {
+            var new = session.moss
+            new.fill = nil
+            moss = $0 ? new : nil
+        })
     }
     private var lit: Binding<Bool> {
         Binding(get: { !light.isEmpty }, set: { light = $0 ? lastLight : "" })
     }
 
-    /// Shows a size on the sheet without it being the work's yet.
-    var preview: (Double) -> Void = { _ in }
+    /// Shows an effect on the sheet without it being the work's yet.
+    var preview: (SheetEffect) -> Void = { _ in }
     /// The size under the finger. The work and the desk take it when the slider is let go:
     /// at every step of the way it would have the whole desk laid out again.
     @State private var dragged: Double?
+    /// The same of how fast the moss is to grow.
+    @State private var draggedSpeed: Double?
 
     private var size: Binding<Double> {
         Binding(get: { dragged ?? snow?.size ?? session.snowSize }, set: {
             dragged = $0
-            preview($0)
+            if let shown = SheetEffect(snow: $0, moss: moss) { preview(shown) }
         })
+    }
+    private var thickness: Binding<Double> {
+        Binding(get: { dragged ?? moss?.size ?? session.moss.size }, set: {
+            dragged = $0
+            var tried = moss ?? session.moss
+            tried.size = $0
+            if let shown = SheetEffect(snow: snow?.size, moss: tried) { preview(shown) }
+        })
+    }
+    private var growth: Binding<Double> {
+        Binding(get: { draggedSpeed ?? moss?.speed ?? session.moss.speed }, set: { draggedSpeed = $0 })
+    }
+    /// One of what comes with the moss.
+    private func extra(_ name: LocalizedStringKey, _ part: WritableKeyPath<MossEffect, Bool>) -> some View {
+        Toggle(isOn: Binding(get: { moss?[keyPath: part] ?? false }, set: {
+            moss?[keyPath: part] = $0
+            session.moss[keyPath: part] = $0
+        })) {
+            Text(name).font(.system(size: 14, design: .serif))
+        }
     }
 
     private static let warmColours: [Color] = stride(from: DeskLight.warmths.lowerBound, through: DeskLight.warmths.upperBound, by: 470).map {
@@ -464,6 +506,30 @@ struct EffectsPanel: View {
     }
 
     @ViewBuilder
+    private var mossSettings: some View {
+        heading("青苔", "青苔沿着笔画的上沿慢慢长出来。擦掉笔画，青苔也会脱落；下雪时，苔上会落一层薄雪。", on: mossy)
+        if moss != nil {
+            PanelSlider(title: "茂密程度", value: thickness, range: 0...1, low: .sprout, high: .sproutLush) {
+                guard let dragged else { return }
+                moss?.size = dragged
+                session.moss.size = dragged
+                self.dragged = nil
+            }
+            PanelSlider(title: "生长速度", value: growth, range: 0...1, low: .tortoise, high: .hare) {
+                guard let draggedSpeed else { return }
+                moss?.speed = draggedSpeed
+                session.moss.speed = draggedSpeed
+                self.draggedSpeed = nil
+            }
+            VStack(spacing: 10) {
+                extra("小花", \.flowers)
+                extra("露水", \.dew)
+                extra("蝴蝶", \.butterflies)
+            }
+        }
+    }
+
+    @ViewBuilder
     private var lightSettings: some View {
         heading("光影", "阳光透过窗子或枝叶落在书案上。是书案上的光，不属于作品；分享时可以一并带上。", on: lit)
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3), spacing: 10) {
@@ -518,12 +584,17 @@ struct EffectsPanel: View {
                 PanelSection(title: "特效") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3), spacing: 12) {
                         card(.snow, "下雪", on: snow != nil) { SnowThumb() }
+                        card(.moss, "青苔", on: moss != nil) { MossThumb() }
                         card(.light, "光影", on: !light.isEmpty) { LightThumb(style: light.isEmpty ? lastLight : light) }
                     }
                 }
                 Rectangle().fill(.primary.opacity(0.1)).frame(height: 0.5)
                 VStack(alignment: .leading, spacing: 14) {
-                    if (shown ?? .snow) == .snow { snowSettings } else { lightSettings }
+                    switch shown ?? .snow {
+                    case .snow: snowSettings
+                    case .moss: mossSettings
+                    case .light: lightSettings
+                    }
                 }
             }
             .padding(20)
@@ -532,11 +603,12 @@ struct EffectsPanel: View {
         .panelWidth(340)
         .frame(idealHeight: 580)
         .animation(.easeOut(duration: 0.2), value: snow != nil)
+        .animation(.easeOut(duration: 0.2), value: moss != nil)
         .animation(.easeOut(duration: 0.2), value: light)
         .animation(.easeOut(duration: 0.2), value: shown)
         .onAppear {
             // It opens on what is on: the light, if only the light is.
-            if shown == nil { shown = snow == nil && !light.isEmpty ? .light : .snow }
+            if shown == nil { shown = snow != nil ? .snow : moss != nil ? .moss : !light.isEmpty ? .light : .snow }
         }
     }
 }

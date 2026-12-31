@@ -97,9 +97,9 @@ struct DeskView: View {
         return session.eraserMode == .cell && artwork.guide.style != .none ? .cell : .free(diameterCM: session.eraserSize)
     }
 
-    /// 特效：雪, how big it falls, nil when it does not. It holds off while the writing is
+    /// 特效 on the strokes, nil when there is none. It holds off while the writing is
     /// played back over the desk, where nobody would see it.
-    private var snow: Double? { replay == nil ? artwork.snow?.size : nil }
+    private var effect: SheetEffect? { replay == nil ? artwork.effect : nil }
 
     private var compact: Bool { sizeClass == .compact }
     /// A phone's bar has not the room for the work's title and the buttons both: with a title
@@ -204,8 +204,8 @@ struct DeskView: View {
         }
         .onChanged(of: sealHand.seal) { _ in if sealing { canvas.setSeal(sealHand) } }
         .onChanged(of: sealHand.paste) { _ in if sealing { canvas.setSeal(sealHand) } }
-        .onChanged(of: snow) { canvas.setSnow($0, settled: artwork.snow?.fill ?? 0) }
-        .onChanged(of: artwork.snow?.size) { _ in markDirty() }
+        .onChanged(of: effect) { canvas.setEffect($0, settled: artwork.effectFill) }
+        .onChanged(of: artwork.effect) { _ in markDirty() }
         // A panel hangs on a button of one layout: when the desk turns or folds into another, it
         // closes rather than open again later from somewhere else.
         .onChanged(of: tall) { _ in closeHungPanel() }
@@ -429,7 +429,7 @@ struct DeskView: View {
     }
 
     private var effectsPanel: some View {
-        EffectsPanel(session: session, snow: $artwork.snow, preview: { canvas.setSnow($0) }).panelBackground(scrolls: true)
+        EffectsPanel(session: session, snow: $artwork.snow, moss: $artwork.moss, preview: { canvas.setEffect($0) }).panelBackground(scrolls: true)
     }
 
     private func tallButton(_ label: LocalizedStringKey, _ symbol: Icon, enabled: Bool = true, width: CGFloat = 46, action: @escaping () -> Void) -> some View {
@@ -712,7 +712,7 @@ struct DeskView: View {
         } else {
             SharePanel(canvas: canvas, title: artwork.title, hasGuides: artwork.guide.style != .none,
                        hasCopybook: artwork.copybook?.isHidden == false && canvas.hasCopybookImage,
-                       snowSize: artwork.snow?.size, desk: desk, session: session, paper: artwork.paper,
+                       snowSize: artwork.snow?.size, mossy: artwork.moss != nil, desk: desk, session: session, paper: artwork.paper,
                        diamond: artwork.couplet?.spec.single == true)
         }
     }
@@ -1427,7 +1427,7 @@ struct DeskView: View {
 
     private func adoptPrepared(_ renderer: PaperRenderer, pxPerCM: Float, recording: InkRecording?, blank: Bool) {
         canvas.adopt(renderer: renderer, pxPerCM: pxPerCM, recording: recording, blank: blank,
-                     snow: snow, settled: artwork.snow?.fill ?? 0)
+                     effect: effect, settled: artwork.effectFill)
         canvas.onCopybook = { artwork.copybook = $0 }
         canvas.onStrokeEnd = { markDirty() }
         canvas.onDry = { showDry() }
@@ -1446,8 +1446,8 @@ struct DeskView: View {
         canvas.layOut(widthCM: artwork.widthCM, heightCM: artwork.heightCM, ink: sheet.ink,
                       fine: sheet.fine, recording: sheet.recording)
         setDecor()
-        // The snow lies again as deep as it had grown when the work was put away.
-        canvas.setSnow(snow, settled: artwork.snow?.fill ?? 0)
+        // The snow lies again as deep as when the work was put away, the moss as thick.
+        canvas.setEffect(effect, settled: artwork.effectFill)
         canvas.setCopybook(artwork.copybook)
         canvas.setCopybookImage(store.loadCopybook(for: artwork))
         canvas.onCopybook = { artwork.copybook = $0 }
@@ -1508,15 +1508,15 @@ struct DeskView: View {
         if resetting { return }
         // Nor a sheet still bare, its ink not yet read: that would be saved over the ink.
         guard laid else { return }
-        // How deep the snow lies now goes with the work, and into its thumbnail.
-        let fill = artwork.snow != nil ? canvas.snowFill : nil
-        let settled = fill != nil && abs((fill ?? 0) - (artwork.snow?.fill ?? 0)) > 0.02
-        if let fill { artwork.snow?.fill = fill }
+        // How far the effect has come goes with the work, and into its thumbnail.
+        let fill = canvas.effectFill
+        let settled = artwork.effect != nil && fill.differs(from: artwork.effectFill)
+        if artwork.effect != nil { artwork.effectFill = fill }
         guard dirty, let export = canvas.export() else {
             if dirty {
                 store.update(artwork)
             } else if settled {
-                // Only the snow has changed since the ink was saved: a new picture, the same ink.
+                // Only the snow or the moss has changed since the ink was saved: a new picture, the same ink.
                 if let thumbnail = canvas.thumbnail() { store.saveThumbnail(thumbnail, for: artwork) }
                 store.update(artwork)
             }

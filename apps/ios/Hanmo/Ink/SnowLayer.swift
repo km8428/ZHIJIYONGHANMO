@@ -17,6 +17,7 @@ import simd
 final class SnowLayer {
     typealias Box = PaperRenderer.Box
 
+
     /// Layout must match `Speck` in Snow.metal.
     private struct Speck {
         var a: SIMD4<Float>
@@ -80,6 +81,8 @@ final class SnowLayer {
     private var opacity: Float = 0
     /// Still to be drawn: snowing, or not yet melted.
     var isLive: Bool { on || opacity > 0 }
+    /// Falling snow keeps the view drawing, at a rate that shows it falling smoothly.
+    var pace: Int? { 60 }
 
     private var sheetW: Float = 0, sheetH: Float = 0
     /// The deepest the snow lies, in sheet pixels.
@@ -191,7 +194,7 @@ final class SnowLayer {
 
     /// A sheet of `width` by `height` sheet pixels. `settled` 0…1 is how full its drifts are
     /// to begin with: none on a fresh sheet, as they were left on one that was put away.
-    func layOut(width: Int, height: Int, settled: Float = 0) {
+    func layOut(width: Int, height: Int, settled: Float) {
         sheetW = Float(width)
         sheetH = Float(height)
         generation += 1
@@ -216,6 +219,9 @@ final class SnowLayer {
         guard let grid else { return Double(awaiting ?? (building ? settling : 0)) }
         return Double(grid.fill())
     }
+
+    /// The same, near enough, for asking often.
+    var roughFill: Double { grid.map { Double($0.fill(every: 8)) } ?? fill }
 
     /// The depth for the size as it is now. Flakes in the air grow or shrink where they are.
     private func setDepth() {
@@ -257,7 +263,7 @@ final class SnowLayer {
     }
 
     /// The ink inside `box` (sheet pixels) may have changed; nil for the whole sheet.
-    func inkChanged(_ box: Box? = nil) {
+    func inkChanged(_ box: Box?) {
         guard sheetW > 0 else { return }
         if building { stale = true }
         guard grid != nil else { return }
@@ -511,17 +517,18 @@ final class SnowLayer {
     }
 
     /// Draws the snow over the picture already in `target`; `rect` is where the sheet lies in it.
-    func encode(into cb: MTLCommandBuffer, target: MTLTexture, rect: SIMD4<Float>) {
+    /// What lies and what is in the `air` can be drawn apart, for something to stand between them.
+    func encode(into cb: MTLCommandBuffer, target: MTLTexture, rect: SIMD4<Float>, lying: Bool = true, air: Bool = true) {
         guard sheetW > 0, opacity > 0 else { return }
-        let count = min(Self.maxSpecks, flakes.count + drifts.count + clumps.count)
-        guard grid?.hasSnow == true || count > 0 else { return }
+        let count = !air ? 0 : min(Self.maxSpecks, flakes.count + drifts.count + clumps.count)
+        guard lying && grid?.hasSnow == true || count > 0 else { return }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = target
         rp.colorAttachments[0].loadAction = .load
         rp.colorAttachments[0].storeAction = .store
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
         var u = uniforms(rect: rect, target: target, opacity: opacity)
-        drawCaps(enc, rect: rect, target: target, uniforms: &u)
+        if lying { drawCaps(enc, rect: rect, target: target, uniforms: &u) }
         if count > 0 {
             // The buffers take turns, so one the GPU is still reading is not written over.
             speckTurn = (speckTurn + 1) % speckBuffers.count
