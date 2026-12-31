@@ -75,12 +75,16 @@ final class ButterflyLayer {
     private var opacity: Float = 1
     var isLive: Bool { on || opacity > 0 }
     var pace: Int? {
-        if reduced { return on && opacity == 1 && all.allSatisfy({ $0.doing == .resting }) ? nil : 30 }
-        return all.contains { $0.doing == .coming || $0.doing == .leaving } || !on ? 60 : 30
+        if !on || opacity < 1 { return 60 }
+        if all.contains(where: { $0.doing == .coming || $0.doing == .leaving }) { return 60 }
+        if all.allSatisfy({ $0.doing == .away }) { return hasPerches ? 30 : nil }
+        if reduced { return all.allSatisfy({ $0.doing == .resting }) ? nil : 30 }
+        return 30
     }
 
     private let pipes: Pipelines
     private var all: [Butterfly]
+    private var hasPerches = false
     private var clock: Float = 0
     private var short: Float = 1
     /// Reduce Motion: they sit on the moss and do not fly.
@@ -126,6 +130,7 @@ final class ButterflyLayer {
         let margin = 0.16 * short
         let lo = visible.min - margin, hi = visible.max + margin
         let activeMoss = moss?.on == true ? moss : nil
+        hasPerches = activeMoss?.hasReadyPerches == true
         let minSepSq = (0.12 * short) * (0.12 * short)
         for i in all.indices {
             var f = all[i]
@@ -233,7 +238,7 @@ final class ButterflyLayer {
 
     /// Draws the butterflies into an already-open `MTLRenderCommandEncoder`.
     func draw(into enc: MTLRenderCommandEncoder, targetWidth: Int, targetHeight: Int, rect: SIMD4<Float>, sheet: SIMD2<Float>, still: Bool = false) {
-        guard opacity > 0 else { return }
+        guard opacity > 0, !still || on else { return }
         // Nine of them at the most: small enough to build on the stack and go along with the commands.
         withUnsafeTemporaryAllocation(of: Wing.self, capacity: 9) { wings in
             var count = 0

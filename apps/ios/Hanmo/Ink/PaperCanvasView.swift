@@ -82,8 +82,9 @@ final class CanvasController: ObservableObject {
     /// The sheet as the gallery shows it: with the snow or the moss on it.
     func thumbnail() -> UIImage? { picture(guides: true, effects: true, maxSide: 900) }
     /// `recording` is how the ink being loaded was written, if it was recorded.
-    func layOut(widthCM: Double, heightCM: Double, ink: Data?, fine: Data? = nil, recording: InkRecording? = nil) {
-        view?.layOut(widthCM: widthCM, heightCM: heightCM, ink: ink, fine: fine, recording: recording)
+    func layOut(widthCM: Double, heightCM: Double, ink: Data?, fine: Data? = nil, recording: InkRecording? = nil,
+                settled: SheetEffect.Fill = .init()) {
+        view?.layOut(widthCM: widthCM, heightCM: heightCM, ink: ink, fine: fine, recording: recording, settled: settled)
     }
     func adopt(renderer: PaperRenderer, pxPerCM: Float, recording: InkRecording?, blank: Bool,
                effect: SheetEffect?, settled: SheetEffect.Fill) {
@@ -403,7 +404,8 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
 
     // MARK: Sheet configuration
 
-    func layOut(widthCM: Double, heightCM: Double, ink: Data?, fine: Data? = nil, recording: InkRecording? = nil) {
+    func layOut(widthCM: Double, heightCM: Double, ink: Data?, fine: Data? = nil, recording: InkRecording? = nil,
+                settled: SheetEffect.Fill = .init()) {
         guard let renderer else { return }
         let size = simulationSize(widthCM: widthCM, heightCM: heightCM)
         // An iPad shows 132 points to the inch: at life size a centimetre is this many pixels.
@@ -412,7 +414,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         if let ink { renderer.loadInk(ink) }
         if let fine { renderer.loadFine(fine) }
         recorder.reset(width: size.width, height: size.height, continuing: recording, blank: ink == nil)
-        effect?.layOut(width: size.width, height: size.height)
+        effect?.layOut(width: size.width, height: size.height, settled: settled)
         engine.pxPerCM = Float(size.pxPerCM)
         renderer.pxPerCM = Float(size.pxPerCM)
         zoomBack = nil

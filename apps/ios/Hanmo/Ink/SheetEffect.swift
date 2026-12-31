@@ -102,13 +102,13 @@ final class SheetEffects {
     }
 
     /// Another sheet, or the same one bare.
-    func layOut(width: Int, height: Int) {
+    func layOut(width: Int, height: Int, settled: SheetEffect.Fill = .init()) {
         (self.width, self.height) = (width, height)
-        snow?.layOut(width: width, height: height, settled: 0)
-        moss?.layOut(width: width, height: height, settled: 0)
+        snow?.layOut(width: width, height: height, settled: Float(settled.snow ?? 0))
+        moss?.layOut(width: width, height: height, settled: Float(settled.moss ?? 0))
         butterflies?.leave()
-        dust = 0
-        moss?.frost = 0
+        dust = snow == nil ? 0 : Self.dusting(settled.snow ?? 0)
+        moss?.frost = snow == nil ? 0 : dust
     }
 
     /// The ink inside `box` (sheet pixels) may have changed; nil for the whole sheet. `byHand`
@@ -178,8 +178,8 @@ final class SheetEffects {
         rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         rp.colorAttachments[0].storeAction = .store
         if let enc = cb.makeRenderCommandEncoder(descriptor: rp) {
-            moss?.draw(into: enc, targetWidth: width, targetHeight: height, rect: rect, still: true)
-            butterflies?.draw(into: enc, targetWidth: width, targetHeight: height, rect: rect, sheet: SIMD2(Float(self.width), Float(self.height)), still: true)
+            if moss?.on == true { moss?.draw(into: enc, targetWidth: width, targetHeight: height, rect: rect, still: true) }
+            if butterflies?.on == true { butterflies?.draw(into: enc, targetWidth: width, targetHeight: height, rect: rect, sheet: SIMD2(Float(self.width), Float(self.height)), still: true) }
             enc.endEncoding()
         }
         cb.commit()

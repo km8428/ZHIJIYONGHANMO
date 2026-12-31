@@ -219,6 +219,11 @@ final class MossLayer {
     /// Something of it changes from one frame to the next.
     private var moving = false
     private var stale = true
+    /// True when the last buffer rebuild hit `maxBlades` during growth and needs periodic sprout refreshes.
+    private var overflowGrowing = false
+    private var lastOverflowClock: Float = -.infinity
+    /// Whether `dropCount` currently reflects `beads` for standing clumps.
+    private var dropsBuilt = false
 
     init?(device: MTLDevice, look: MossEffect) {
         guard let pipes = Pipelines.shared(for: device) else { return nil }
@@ -232,7 +237,7 @@ final class MossLayer {
 
     var pace: Int? {
         if fallingCount > 0 || opacity < 1 || !on { return 60 }
-        return moving || frosting || dew != (look.dew ? 1 : 0) || (dew > 0 && !calm && standingCount > 0) || resized || sensing || dirty != nil || awaiting != nil ? 30 : nil
+        return stale || moving || frosting || dew != (look.dew ? 1 : 0) || (dew > 0 && !calm && standingCount > 0) || resized || sensing || dirty != nil || awaiting != nil ? 30 : nil
     }
 
     var fill: Double {
@@ -272,6 +277,9 @@ final class MossLayer {
         maxBirthClock = -.infinity
         count = 0
         dropCount = 0
+        overflowGrowing = false
+        lastOverflowClock = -.infinity
+        dropsBuilt = false
         stale = true
         invalidateCache()
     }
@@ -317,6 +325,17 @@ final class MossLayer {
             frost = next
             invalidateCache()
         }
+    }
+
+    /// Fast check for whether at least one rich clump is standing and grown enough for a butterfly.
+    var hasReadyPerches: Bool {
+        guard on, !richClumps.isEmpty else { return false }
+        let minAge = 0.75 * Self.span
+        for idx in richClumps {
+            let c = clumps[idx]
+            if c.isStanding, growthClock - c.birthClock > minAge { return true }
+        }
+        return false
     }
 
     /// O(1) perch lookup by id (`row * cols + column`), zero allocations.
@@ -369,6 +388,7 @@ final class MossLayer {
         let damp: Float = look.dew ? 1 : 0
         if dew != damp {
             dew = damp > dew ? min(1, dew + step / 2.5) : max(0, dew - step / 0.8)
+            if dew > 0, !dropsBuilt { stale = true }
         }
         read(now: now, renderer: renderer, into: cb)
         if resized, awaiting == nil, now < lastResize || now - lastResize > 0.08 {
@@ -386,6 +406,9 @@ final class MossLayer {
         if growing {
             growthClock = min(maxBirthClock + Self.span, growthClock + step * rate)
             invalidateCache()
+            if overflowGrowing, growthClock - lastOverflowClock >= 0.02 * Self.span || !isGrowing {
+                stale = true
+            }
         }
 
         var activeMoved = false
@@ -414,7 +437,10 @@ final class MossLayer {
                     activeIndices[write] = i
                     write += 1
                 } else {
-                    clumps[i].y = clumps[i].footing
+                    if clumps[i].y != clumps[i].footing {
+                        clumps[i].y = clumps[i].footing
+                        activeMoved = true
+                    }
                     clumps[i].isActive = false
                 }
             }
@@ -585,6 +611,8 @@ final class MossLayer {
         let far = max(2, Int(curHeight * 2.4 / cell))
         let threshold = Float(0.52 - 0.42 * size)
         let allowFlowers = look.flowers
+        var changed = false
+        var maxBirthDirty = false
 
         ink.withUnsafeBufferPointer { inkBuf in
             guard let base = inkBuf.baseAddress else { return }
@@ -598,19 +626,24 @@ final class MossLayer {
                     let r = Int(clumps[i].row)
                     guard r >= by0 - 3, r < by1 + 3 else { continue }
                     if let y = ledge(base, x, near: r, reach: 3) {
-                        clumps[i].row = Int32(y)
-                        clumps[i].id = Int32(y * cols + x)
-                        clumps[i].footing = Float(y) * cell
-                        if abs(clumps[i].footing - clumps[i].y) > 0.05 * cell, !clumps[i].isActive {
-                            clumps[i].isActive = true
-                            activeIndices.append(i)
+                        if y != r {
+                            clumps[i].row = Int32(y)
+                            clumps[i].id = Int32(y * cols + x)
+                            clumps[i].footing = Float(y) * cell
+                            changed = true
+                            if abs(clumps[i].footing - clumps[i].y) > 0.05 * cell, !clumps[i].isActive {
+                                clumps[i].isActive = true
+                                activeIndices.append(i)
+                            }
                         }
                     } else {
+                        if clumps[i].birthClock == maxBirthClock { maxBirthDirty = true }
                         clumps[i].frozenAge = min(Self.span, growthClock - clumps[i].birthClock)
                         clumps[i].lost = 0
                         clumps[i].falls = !isInk(base, x, r)
                         standingCount -= 1
                         fallingCount += 1
+                        changed = true
                         if !clumps[i].isActive {
                             clumps[i].isActive = true
                             activeIndices.append(i)
@@ -639,16 +672,25 @@ final class MossLayer {
                             ci = clumpNextInCol[Int(ci)]
                         }
                         if !occupied {
-                            plant(base, x, y, birthClock: birthClock, height: curHeight, far: far, threshold: threshold, flowers: allowFlowers)
+                            if plant(base, x, y, birthClock: birthClock, height: curHeight, far: far, threshold: threshold, flowers: allowFlowers) {
+                                changed = true
+                            }
                         }
                     }
                     x += gap
                 }
             }
         }
-        stale = true
-        moving = true
-        invalidateCache()
+        if maxBirthDirty {
+            var latest: Float = -.infinity
+            for c in clumps where c.isStanding && c.birthClock > latest { latest = c.birthClock }
+            maxBirthClock = latest
+        }
+        if changed {
+            stale = true
+            moving = true
+            invalidateCache()
+        }
     }
 
     @inline(__always)
@@ -672,16 +714,17 @@ final class MossLayer {
 
     /// What grows on the edge at (x, y): nothing where it is too steep, or bare by chance.
     /// Appends tufts/beads directly into the flat pools with zero per-clump heap allocations.
+    @discardableResult
     private func plant(_ base: UnsafePointer<UInt8>, _ x: Int, _ y: Int, birthClock: Float,
-                       height: Float, far: Int, threshold: Float, flowers: Bool) {
+                       height: Float, far: Int, threshold: Float, flowers: Bool) -> Bool {
         // How the edge runs, from a little way to either side.
         let left = ledge(base, x - 3, near: y, reach: 7), right = ledge(base, x + 3, near: y, reach: 7)
-        guard left != nil || right != nil else { return }
+        guard left != nil || right != nil else { return false }
         let slope = Float((right ?? y) - (left ?? y)) / (left != nil && right != nil ? 6 : 3)
-        guard abs(slope) < 1.7 else { return }
+        guard abs(slope) < 1.7 else { return false }
 
         // On a slope it holds here and there, and not in a row.
-        guard Self.chance(x, y, 50) > 0.55 * (abs(slope) - 0.45) else { return }
+        guard Self.chance(x, y, 50) > 0.55 * (abs(slope) - 0.45) else { return false }
 
         // It keeps to patches; with a thicker growth they run together. `vigour` is 1 in the
         // middle of one and nothing at its rim: there it comes up last, and stays small.
@@ -689,13 +732,13 @@ final class MossLayer {
         let fx = Float(x), fy = Float(y)
         let patch = 0.68 * Self.swell(fx / 24, fy / 24, 1) + 0.32 * Self.swell(fx / 8, fy / 8, 2)
         let vigour = min(1, (patch - threshold) / 0.3)
-        guard vigour > 0 else { return }
+        guard vigour > 0 else { return false }
 
         let thick = Float(girth(base, x, y, upTo: far)) * cell
         @inline(__always) func chance(_ k: Int) -> Float { Self.chance(x, y, k) }
         // A thin stroke carries thin moss, so that fine writing can still be read.
         let full = min(height, thick * 0.45) * (1 - 0.3 * abs(slope) * (0.6 + 0.8 * chance(51))) * (left == nil || right == nil ? 0.7 : 1)
-        guard full > cell * 0.5 else { return }
+        guard full > cell * 0.5 else { return false }
         // One is never quite the size of the next.
         let own = 0.72 + 0.5 * chance(52)
         let lean = atan(slope) * 0.9
@@ -759,6 +802,7 @@ final class MossLayer {
         standingCount += 1
         if birthClock > maxBirthClock { maxBirthClock = birthClock }
         if rich { richClumps.append(idx) }
+        return true
     }
 
     // MARK: Drawing
@@ -770,6 +814,11 @@ final class MossLayer {
         let invSpan = 1 / Self.span
         let invRise = 1 / Self.rise
         let fallDist = height * 5
+        let wantDrops = look.dew || dew > 0
+        let clockNorm = growthClock * invSpan
+        // Only filter out unsprouted tufts when the sheet exceeds `maxBlades` during growth so
+        // invisible tufts never crowd out already-sprouted ones in deeper buckets.
+        let filterUnsprouted = tufts.count > Self.maxBlades && isGrowing
         var totalDrops = 0
 
         for clump in clumps where !clump.isDead {
@@ -777,12 +826,14 @@ final class MossLayer {
             let tStart = Int(clump.tuftStart), tEnd = tStart + Int(clump.tuftCount)
             if clump.isStanding {
                 let birthNorm = clump.birthClock * invSpan
-                totalDrops += Int(clump.beadCount)
+                if wantDrops { totalDrops += Int(clump.beadCount) }
                 for ti in tStart..<tEnd {
                     let t = tufts[ti]
+                    let startNorm = birthNorm + t.after
+                    if filterUnsprouted, clockNorm <= startNorm { continue }
                     let y = clump.y + t.dy
                     buckets[Int(t.depth)].append((y: y, blade: Blade(
-                        a: SIMD4(x + t.dx, y, t.width, birthNorm + t.after),
+                        a: SIMD4(x + t.dx, y, t.width, startNorm),
                         b: SIMD4(t.tile, t.lean, t.mirror, 1),
                         c: SIMD4(t.tint, 1))))
                 }
@@ -814,6 +865,9 @@ final class MossLayer {
         }
         count = min(Self.maxBlades, totalBlades)
         dropCount = totalDrops
+        dropsBuilt = wantDrops
+        overflowGrowing = filterUnsprouted
+        lastOverflowClock = growthClock
         let totalInstances = count + dropCount
         turn = (turn + 1) % buffers.count
         let length = totalInstances * MemoryLayout<Blade>.stride
@@ -865,7 +919,7 @@ final class MossLayer {
             rebuildBuffer()
         }
         guard count > 0, let buffer = buffers[turn] else { return }
-        if still || isGrowing || fallingCount > 0 || !activeIndices.isEmpty || frosting {
+        if still || opacity < 1 || isGrowing || fallingCount > 0 || !activeIndices.isEmpty || frosting {
             cacheValid = false
             staticStreak = 0
             return
@@ -931,7 +985,7 @@ final class MossLayer {
         enc.setScissorRect(MTLScissorRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
         let alpha = still ? 1 : opacity
 
-        if !still, cacheValid, let cacheTex = mossCache,
+        if !still, opacity >= 1, cacheValid, let cacheTex = mossCache,
            cachedRect == rect, cachedTargetW == targetWidth, cachedTargetH == targetHeight, cachedFrost == frost {
             let blitRect = SIMD4<Float>(Float(cacheOriginX), Float(cacheOriginY), Float(cacheTex.width), Float(cacheTex.height))
             var u = makeUniforms(rect: blitRect, targetWidth: targetWidth, targetHeight: targetHeight, opacity: alpha, shadow: false, still: false)

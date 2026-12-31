@@ -1444,7 +1444,7 @@ struct DeskView: View {
         canvas.setGuide(artwork.guide)
         canvas.setEvaporation(session.ink.evaporation)
         canvas.layOut(widthCM: artwork.widthCM, heightCM: artwork.heightCM, ink: sheet.ink,
-                      fine: sheet.fine, recording: sheet.recording)
+                      fine: sheet.fine, recording: sheet.recording, settled: artwork.effectFill)
         setDecor()
         // The snow lies again as deep as when the work was put away, the moss as thick.
         canvas.setEffect(effect, settled: artwork.effectFill)
@@ -1509,9 +1509,16 @@ struct DeskView: View {
         // Nor a sheet still bare, its ink not yet read: that would be saved over the ink.
         guard laid else { return }
         // How far the effect has come goes with the work, and into its thumbnail.
-        let fill = canvas.effectFill
-        let settled = artwork.effect != nil && fill.differs(from: artwork.effectFill)
-        if artwork.effect != nil { artwork.effectFill = fill }
+        // While replay is open over the desk, the desk's effect is temporarily suppressed: never overwrite saved progress.
+        var settled = false
+        if replay == nil, artwork.effect != nil {
+            let live = canvas.effectFill
+            var merged = artwork.effectFill
+            if let s = live.snow { merged.snow = s }
+            if let m = live.moss { merged.moss = m }
+            settled = merged.differs(from: artwork.effectFill)
+            artwork.effectFill = merged
+        }
         guard dirty, let export = canvas.export() else {
             if dirty {
                 store.update(artwork)
