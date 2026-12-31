@@ -225,7 +225,11 @@ struct ExportTray: View {
         rows.append((.rubber, CGSize(width: r.bare + 66 * scale + slide, height: r.thickness + 8)))
         rows.append((.seal, CGSize(width: stone, height: s.thickness + 8)))
 
-        // Reserve room for the thickest brushes above, but centre those actually on the rest.
+        // The fixed-size rest is centred where it overflows the tray. The rotated rest
+        // reserves the longest brush even on a short tray, the upright one only visible tools.
+        let cross = upright ? size.width : size.height
+        let span = upright ? rows.reduce(CGFloat(0)) { max($0, $1.1.height == 0 ? 0 : $1.1.width) } : longest * scale + slide
+        let end = cross + max(0, span - cross) / 2
         let spacing = 6 * scale + apart
         func rowHeight(_ size: CGSize) -> CGFloat { size.height == 0 ? 0 : max(30, size.height + 2) }
         let height = rows.reduce(CGFloat(0)) { $0 + rowHeight($1.1) } + CGFloat(count + 1) * spacing
@@ -235,8 +239,8 @@ struct ExportTray: View {
             let row = rowHeight(frame)
             let along = offset + (frame.height == 0 ? -spacing / 2 : row / 2)
             let reach = (item == .seal ? max(0, stone * 0.2 - out) : slide - out) - frame.width / 2
-            let center = upright ? CGPoint(x: size.width + reach, y: middle + along)
-                                 : CGPoint(x: middle - along, y: size.height + reach)
+            let center = upright ? CGPoint(x: end + reach, y: middle + along)
+                                 : CGPoint(x: middle - along, y: end + reach)
             pieces.append(Piece(id: item, size: frame, center: center, scale: scale, turned: !upright))
             if frame.height > 0 { offset += row + spacing }
         }
