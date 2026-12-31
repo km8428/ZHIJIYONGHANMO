@@ -100,6 +100,9 @@ struct OnboardingView: View {
         max(safe.top, 20) + (Device.isPhone && safe.trailing > 0 ? 16 : 22)
     }
 
+    /// A tall, narrow phone held upright: not an iPhone Duo, open or shut.
+    static func isTall(_ size: CGSize) -> Bool { Device.isPhone && size.height > size.width * 1.7 }
+
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
@@ -157,7 +160,7 @@ struct OnboardingView: View {
                     .zIndex(4)
             }
             // On a tall, narrow phone the tray is rounder, nearer to the screen's own corners.
-            .environment(\.trayCorner, Device.isPhone && size.height > size.width * 1.7 ? 30 : TraySurface.radius)
+            .environment(\.trayCorner, Self.isTall(size) ? 30 : TraySurface.radius)
             .environment(\.crease, crease)
             .frame(width: size.width, height: size.height)
             .animation(still ? nil : .spring(duration: 0.45, bounce: 0), value: crease)
