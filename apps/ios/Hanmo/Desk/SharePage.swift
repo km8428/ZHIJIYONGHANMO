@@ -356,6 +356,7 @@ struct PreviewScene {
     let scheme: ColorScheme
     let apron: CGFloat
     var player: ReplayPlayer?
+    var hasEffect = false
 
     /// Fit each destination first. Fitting an interpolated canvas would change which dimension
     /// limits it halfway through the move, making even a steadily shrinking sheet grow first.
@@ -363,6 +364,22 @@ struct PreviewScene {
         let k = min(room.width / max(1, size.width), room.height / max(1, size.height))
         let own = CGSize(width: size.width * k, height: size.height * k)
         return CGRect(x: (room.width - own.width) / 2, y: (room.height - own.height) / 2, width: own.width, height: own.height)
+    }
+}
+
+@MainActor
+private extension ExportScene.Layout {
+    /// Canvas relative to the sheet centre. The widest and tallest choices cover all the
+    /// intermediate crops, including the change in tray thickness at either extreme.
+    var crop: CGRect { CGRect(x: -middle.x, y: -middle.y, width: canvas.width, height: canvas.height) }
+
+    func withRatio(_ ratio: ShareRatio) -> Self {
+        ExportScene.layout(pixels: size, felt: felt, desk: desk, tray: tray?.side, ratio: ratio.value)
+    }
+
+    var effectArea: CGRect {
+        guard desk || felt else { return crop }
+        return withRatio(.nineSixteen).crop.union(withRatio(.sixteenNine).crop)
     }
 }
 
@@ -476,34 +493,41 @@ private struct PictureBoard: UIViewRepresentable {
             }
         }
 
-        func lay(_ tray: ExportTray, at rect: CGRect, scale k: CGFloat, move: Move) {
+        /// A tray leaving the picture still fits its edge as the canvas changes shape.
+        func lay(_ side: TraySide, things: TrayThings, in layout: ExportScene.Layout, width: CGFloat, move: Move) {
+            let k = width / layout.canvas.width, margin = layout.margin
+            var box: CGRect
+            if let target = layout.tray, target.side == side {
+                box = side.rect(target.size, in: layout.canvas, margin: margin)
+            } else {
+                let length = (side.upright ? layout.canvas.height : layout.canvas.width) - 2 * margin
+                let cross = ExportTray.thickness(length, upright: side.upright)
+                let size = side.upright ? CGSize(width: cross, height: length) : CGSize(width: length, height: cross)
+                box = side.rect(size, in: layout.canvas, margin: margin)
+                let away = cross + margin + Self.shade
+                switch side {
+                case .top: box.origin.y -= away
+                case .bottom: box.origin.y += away
+                case .left: box.origin.x -= away
+                case .right: box.origin.x += away
+                }
+            }
+            let tray = ExportTray(side: side, size: box.size, things: things)
+            let rect = box.applying(CGAffineTransform(scaleX: k, y: k))
+            move.place(layer, rect)
             let inside = CGRect(origin: .zero, size: rect.size)
             let shade = Self.shade * k, rim = (TraySurface.rim + 1 / 3) * k
             move.place(surface, inside.insetBy(dx: -shade, dy: -shade))
             move.set(surface, "contentsScale", 1.5 / k)
             move.place(well, inside.insetBy(dx: rim, dy: rim))
             move.set(well, "cornerRadius", (ExportTray.corner - TraySurface.rim) * k)
-            let pieces = tray.pieces
-            for (id, (tool, source)) in tools {
-                let piece = pieces.first { $0.id == id }
-                move.set(tool, "opacity", Float(piece == nil ? 0 : 1))
-                guard let piece else { continue }
+            for piece in tray.pieces {
+                guard let (tool, source) = tools[piece.id] else { continue }
+                move.set(tool, "opacity", Float(piece.rect.isEmpty ? 0 : 1))
                 let box = piece.padded(Self.pad, source: source)
                     .applying(CGAffineTransform(scaleX: k, y: k)).offsetBy(dx: -rim, dy: -rim)
-                if tool.bounds.isEmpty { tool.frame = box } else { move.place(tool, box) }
+                move.place(tool, box)
             }
-        }
-
-        func away(_ side: TraySide, in canvas: CGSize) -> CGRect {
-            var rect = layer.frame
-            let shade = abs(surface.frame.minX)
-            switch side {
-            case .top: rect.origin.y = -rect.height - shade
-            case .bottom: rect.origin.y = canvas.height + shade
-            case .left: rect.origin.x = -rect.width - shade
-            case .right: rect.origin.x = canvas.width + shade
-            }
-            return rect
         }
     }
 
@@ -552,6 +576,7 @@ private struct PictureBoard: UIViewRepresentable {
             }
             snow.safeAreaRegions = []
             light.safeAreaRegions = []
+            snow.view.isHidden = true
             snow.view.layer.anchorPoint = .zero
         }
 
@@ -567,7 +592,7 @@ private struct PictureBoard: UIViewRepresentable {
             let before = previous?.scene, scene = now.scene
             let rect = now.rect, room = CGRect(origin: .zero, size: rect.size)
             let corner = now.clear ? 8 : PictureFrame.corner
-            let alone = now.motion?.alone == true
+            let alone = !now.clear && now.motion?.alone == true
             let sameGround = before?.desk == scene?.desk && before?.layout.felt == scene?.layout.felt &&
                 before?.scheme == scene?.scheme && previous?.feltID == now.feltID
             let sameTray = previous?.trayID == now.trayID && before?.scheme == scene?.scheme
@@ -595,12 +620,12 @@ private struct PictureBoard: UIViewRepresentable {
                 }
                 mark.isHidden = !scene.marked
             }
-            effects(now)
+            let relayout = changed || resize || !sameGround || !sameTray || previous?.rect != rect ||
+                previous?.still != now.still || previous?.paused != now.paused ||
+                previous?.clear != now.clear || before?.apron != scene?.apron || before?.hasEffect != scene?.hasEffect
+            effects(now, move: move, relayout: relayout)
             // A player update or a new frame of the same material must not stop a move in flight.
-            guard changed || resize || !sameGround || !sameTray || previous?.rect != rect ||
-                    previous?.still != now.still || previous?.paused != now.paused ||
-                    previous?.clear != now.clear || before?.apron != scene?.apron else { return }
-
+            guard relayout else { return }
             leg += 1
             move.place(frame_.layer, rect)
             frame_.layer.cornerRadius = corner
@@ -615,15 +640,6 @@ private struct PictureBoard: UIViewRepresentable {
             light.view.bounds = CGRect(x: 0, y: 0, width: length, height: length)
             move.set(light.view.layer, "position", CGPoint(x: room.midX, y: room.midY))
             move.set(light.view.layer, "transform.scale", long / length)
-            if !snow.view.isHidden {
-                let flakes = snow.view.layer
-                let start = (flakes.presentation() ?? flakes).frame.size
-                snow.view.bounds = room
-                snow.view.center = .zero
-                move.set(flakes, "transform.scale.x", 1, from: start.width / room.width)
-                move.set(flakes, "transform.scale.y", 1, from: start.height / room.height)
-            }
-
             guard let scene else { return move.place(sheet, room) }
             let layout = scene.layout, k = rect.width / layout.canvas.width
             let fit = CGAffineTransform(scaleX: k, y: k)
@@ -649,7 +665,7 @@ private struct PictureBoard: UIViewRepresentable {
                         writing.addSubview(player.sheet)
                         writing.addSubview(player.effect)
                     }
-                    play(player, layout, scale: k, move: move)
+                    play(player, scene, in: now.room)
                     move.set(writing.layer, "position", center)
                     move.set(writing.layer, "transform.scale", k)
                     player.sheet.frame = paper.offsetBy(dx: -layout.size.width / 2, dy: -layout.size.height / 2)
@@ -659,22 +675,28 @@ private struct PictureBoard: UIViewRepresentable {
                                                  dy: layout.middle.y - layout.size.height / 2).applying(fit))
             }
 
-            for (edge, tray) in trays where edge != side {
-                move.place(tray.layer, tray.away(edge, in: room.size))
-            }
-            if let (edge, size) = layout.tray, let things = scene.things {
-                let tray = trays[edge] ?? Tray(side: edge, things: things, material: TrayMaterial.find(now.trayID, dark: scene.scheme == .dark))
-                let box = edge.rect(size, in: layout.canvas, margin: layout.margin).applying(fit)
-                let entering = tray.layer.superlayer == nil
-                tray.lay(ExportTray(side: edge, size: size, things: things), at: box, scale: k,
-                         move: entering ? Move(animated: false) : move)
-                if entering {
-                    trays[edge] = tray
-                    rest.addSublayer(tray.layer)
-                    tray.layer.frame = box
-                    tray.layer.frame = tray.away(edge, in: previous?.rect.size ?? room.size)
+            guard let things = scene.things else { return }
+            if let side, trays[side] == nil {
+                let tray = Tray(side: side, things: things, material: TrayMaterial.find(now.trayID, dark: scene.scheme == .dark))
+                trays[side] = tray
+                rest.addSublayer(tray.layer)
+                if move.animated, let previous, let before {
+                    tray.lay(side, things: things, in: before.layout, width: previous.rect.width, move: Move(animated: false))
                 }
-                move.place(tray.layer, box)
+            }
+            // Keep the departing tray available for a reversal until its last move lands.
+            if trays.keys.contains(where: { $0 != side }) {
+                let mine = leg
+                let remove = { [weak self] in
+                    guard let self, self.leg == mine else { return }
+                    for edge in self.trays.keys where edge != side {
+                        self.trays.removeValue(forKey: edge)?.layer.removeFromSuperlayer()
+                    }
+                }
+                if move.animated { CATransaction.setCompletionBlock(remove) } else { remove() }
+            }
+            for (edge, tray) in trays {
+                tray.lay(edge, things: things, in: layout, width: rect.width, move: move)
             }
         }
 
@@ -707,31 +729,22 @@ private struct PictureBoard: UIViewRepresentable {
                 .flatMap { ExportMark.pressed($0, width: 360) }
         }
 
-        /// Both Metal panes travel in sheet coordinates. Only a live effect needs to cover
-        /// both crops in flight. Return it to the visible crop once the last move lands.
-        private func play(_ player: ReplayPlayer, _ layout: ExportScene.Layout, scale: CGFloat, move: Move) {
-            let target = CGRect(x: -layout.middle.x, y: -layout.middle.y, width: layout.canvas.width, height: layout.canvas.height)
-            let pixels = scale * traitCollection.displayScale
-            let size = layout.size.applying(CGAffineTransform(scaleX: pixels, y: pixels))
-            func fit(_ area: CGRect) {
-                player.effect.frame = area
-                let place = SIMD4(Float((-area.minX - layout.size.width / 2) / area.width),
-                                  Float((-area.minY - layout.size.height / 2) / area.height),
-                                  Float(layout.size.width / area.width), Float(layout.size.height / area.height))
-                player.fit(sheet: size, picture: CGSize(width: area.width * pixels, height: area.height * pixels), place: place)
-            }
-            // The current pane still covers every crop visible through an interrupted move.
-            let area = move.animated && player.stage?.effect != nil ? player.effect.frame.union(target) : target
-            fit(area)
-            guard area != target else { return }
-            let mine = leg
-            CATransaction.setCompletionBlock { [weak self] in
-                guard let self, self.leg == mine, self.window != nil, player.sheet.superview === self.writing else { return }
-                fit(target)
-            }
+        /// Metal keeps one coordinate system through a ratio change, even if its next drawable
+        /// is a frame late. The automatic crop is the largest the sheet will be on screen.
+        private func play(_ player: ReplayPlayer, _ scene: PreviewScene, in room: CGSize) {
+            let layout = scene.layout
+            let base = layout.withRatio(.automatic)
+            let pixels = PreviewScene.fitted(base.canvas, in: room).width / base.canvas.width * traitCollection.displayScale
+            let area = scene.hasEffect ? layout.effectArea : base.crop
+            player.effect.frame = area
+            let place = SIMD4(Float((-area.minX - layout.size.width / 2) / area.width),
+                              Float((-area.minY - layout.size.height / 2) / area.height),
+                              Float(layout.size.width / area.width), Float(layout.size.height / area.height))
+            let scale = CGAffineTransform(scaleX: pixels, y: pixels)
+            player.fit(sheet: layout.size.applying(scale), picture: area.size.applying(scale), place: place)
         }
 
-        private func effects(_ now: PictureBoard) {
+        private func effects(_ now: PictureBoard, move: Move, relayout: Bool) {
             var plain = now.motion
             plain?.sheet = .zero
             plain?.canvas = .zero
@@ -746,7 +759,16 @@ private struct PictureBoard: UIViewRepresentable {
                 snowed = (flakes, now.paused, now.rect.size)
                 snow.rootView = SnowPane(motion: flakes, size: now.rect.size, began: began, paused: now.paused)
             }
+            let appearing = snow.view.isHidden
             snow.view.isHidden = flakes == nil
+            guard flakes != nil, appearing || relayout else { return }
+            let layer = snow.view.layer
+            let start = (layer.presentation() ?? layer).frame.size
+            snow.view.bounds = CGRect(origin: .zero, size: now.rect.size)
+            snow.view.center = .zero
+            let resize = appearing ? Move(animated: false) : move
+            resize.set(layer, "transform.scale.x", 1, from: start.width / now.rect.width)
+            resize.set(layer, "transform.scale.y", 1, from: start.height / now.rect.height)
         }
     }
 }
@@ -771,6 +793,7 @@ private extension PictureBoard.Board {
                         precondition(near(frame.width, room.width) || near(frame.height, room.height))
                         precondition(near(layout.middle.x, layout.ground.midX) && near(layout.middle.y, layout.ground.midY))
                         precondition(layout.size.width <= layout.ground.width && layout.size.height <= layout.ground.height)
+                        precondition(layout.effectArea.insetBy(dx: -0.001, dy: -0.001).contains(layout.crop))
                         layouts += 1
                         if let (edge, size) = layout.tray {
                             let tray = edge.rect(size, in: layout.canvas, margin: layout.margin)
@@ -794,8 +817,10 @@ private extension PictureBoard.Board {
                 for available in [dishes, [.ink], [.water], []] {
                     for length: CGFloat in [1200, 412, 318, 740, 122, 30, 2300] {
                         let items = pieces(length, available, current)
-                        let ids = Set(items.map(\.id))
-                        precondition(ids.count == items.count && ids.contains(.brush(current)))
+                        let visible = items.filter { !$0.rect.isEmpty }
+                        let ids = Set(visible.map(\.id))
+                        precondition(ids.count == visible.count && ids.contains(.brush(current)))
+                        precondition(items.count == source.count - dishes.count + available.count)
                         if length <= 412 || length >= 1200 { precondition(ids.contains(.paper) == (length >= 1200)) }
                         for id in dishes { precondition(ids.contains(id) == available.contains(id)) }
                         for item in items {

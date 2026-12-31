@@ -119,6 +119,7 @@ struct SharePanel: View {
     /// 托盘. Put in where there is neither desk nor felt, it brings the desk with it.
     private var trayed: Binding<Bool> {
         Binding(get: { tray != nil }, set: {
+            if $0 { prepareTray() }
             showTray = $0
             if $0, !felt, !onDesk { showDesk = true }
         })
@@ -184,7 +185,7 @@ struct SharePanel: View {
         .onChanged(of: marked) { _ in refresh() }
         // Left with nothing to lie on, the tray is put away, and does not come back by itself.
         .onChanged(of: felt || onDesk) { if !$0, !hidePaper { showTray = false } }
-        .onChanged(of: tray) { _ in prepareTray() }
+        .onChanged(of: tray) { if $0 != nil { prepareTray() } }
         .animation(.easeOut(duration: 0.2), value: felt || onDesk)
         .animation(.easeOut(duration: 0.2), value: tray == nil)
         .animation(.easeOut(duration: 0.2), value: format)
@@ -278,12 +279,12 @@ struct SharePanel: View {
     }
 
     private func prepareTray() {
-        if tray != nil, things == nil { things = TrayThings(session: session, paper: paper) }
+        if things == nil { things = TrayThings(session: session, paper: paper) }
     }
 
     /// Only the sheet and its own edge are drawn together. Neither depends on the picture's shape.
     private func refresh() {
-        prepareTray()
+        if tray != nil { prepareTray() }
         let bare = drawn(maxSide: 1400)
         pixels = bare.map { CGSize(width: $0.size.width * $0.scale, height: $0.size.height * $0.scale) }
         if felt || onDesk, let bare, let placed, let edged = ExportScene.sheet(bare, placed.size, edge: edge) {

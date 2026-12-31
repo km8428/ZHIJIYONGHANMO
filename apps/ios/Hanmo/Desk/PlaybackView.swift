@@ -93,6 +93,7 @@ struct PlaybackView: View {
     }
     private var trayed: Binding<Bool> {
         Binding(get: { tray != nil }, set: {
+            if $0 { prepareTray() }
             showTray = $0
             // It brings the desk with it where there is nothing for it to lie on.
             if $0, !onSomething { showDesk = true }
@@ -152,7 +153,7 @@ struct PlaybackView: View {
         let layout = layout
         SharePage(preview: blank, working: job != nil, progress: progress,
                   cancel: job.map { job in { job.cancel() } }, failed: failed,
-                  scene: PreviewScene(layout: layout, desk: wood, things: tools, marked: marked, scheme: scheme, apron: apron, player: player),
+                  scene: PreviewScene(layout: layout, desk: wood, things: tools, marked: marked, scheme: scheme, apron: apron, player: player, hasEffect: effect != nil),
                   motion: ClipMotion(light: lit, snow: nil, seconds: 1, fps: 30, sheet: layout.size, canvas: layout.canvas,
                                      alone: !onSomething, endless: true, sample: step != nil),
                   transport: ReplayBar(player: player, clock: player.clock),
@@ -227,7 +228,7 @@ struct PlaybackView: View {
         .onChanged(of: marked) { _ in refresh() }
         // Left with nothing to lie on, the tray is put away, and does not come back by itself.
         .onChanged(of: onSomething) { if !$0 { showTray = false } }
-        .onChanged(of: tray) { _ in prepareTray() }
+        .onChanged(of: tray) { if $0 != nil { prepareTray() } }
         .onChanged(of: waits) { player.paused = $0 }
         .animation(.easeOut(duration: 0.2), value: onSomething)
         .animation(.easeOut(duration: 0.2), value: tray == nil)
@@ -269,12 +270,12 @@ struct PlaybackView: View {
     }
 
     private func prepareTray() {
-        if tray != nil, tools == nil { tools = things() }
+        if tools == nil { tools = things() }
     }
 
     private func refresh() {
         guard let blank else { return }
-        prepareTray()
+        if tray != nil { prepareTray() }
         let layout = layout
         let pair = onSomething ? ExportScene.edges(blank, layout.size, edge: edge, scale: 1.5) : nil
         player.set(edge: player.stage.flatMap { stage in pair?.textures(stage.renderer.device) })

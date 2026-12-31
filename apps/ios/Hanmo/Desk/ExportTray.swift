@@ -126,7 +126,7 @@ struct ExportTray: View {
 
     var body: some View {
         ZStack {
-            ForEach(pieces) { piece in
+            ForEach(pieces.filter { !$0.rect.isEmpty }) { piece in
                 picture(piece).position(piece.center)
             }
         }
@@ -190,10 +190,8 @@ struct ExportTray: View {
             let paper = dish * 0.95
             let papered = below - paper - gap >= BrushDock.height(scale: scale, count: 2)
             count = BrushDock.count(fitting: papered ? below - paper - gap : below, scale: scale)
-            if papered {
-                pieces.append(Piece(id: .paper, size: CGSize(width: dish, height: paper),
-                                    center: CGPoint(x: size.width / 2, y: size.height - pad - paper / 2)))
-            }
+            let pile = CGSize(width: dish, height: papered ? paper : 0)
+            pieces.append(Piece(id: .paper, size: pile, center: CGPoint(x: size.width / 2, y: size.height - pad - pile.height / 2)))
             middle = (next + size.height - pad - (papered ? paper + gap : 0)) / 2
             apart = 0
             out = 0
@@ -209,18 +207,18 @@ struct ExportTray: View {
             out = min(slide * scale * 0.9, max(0, tall - longest * scale))
             middle = size.width - pad - tools / 2
             let paper = left - tools - 2 * gap
-            if paper >= 110 {
-                let pile = CGSize(width: min(paper, dish * 2.4), height: dish * 1.3 + 2 * pad)
-                pieces.append(Piece(id: .paper, size: pile, center: CGPoint(x: (next + size.width - pad - tools - gap) / 2,
-                                                                           y: size.height / 2 - dish / 2 - 8 + pile.height / 2)))
-            }
+            // Even an absent pile has a position between the dishes and tools to fold into.
+            let pile = CGSize(width: paper >= 110 ? min(paper, dish * 2.4) : 0, height: dish * 1.3 + 2 * pad)
+            pieces.append(Piece(id: .paper, size: pile, center: CGPoint(x: (next + size.width - pad - tools - gap) / 2,
+                                                                       y: size.height / 2 - dish / 2 - 8 + pile.height / 2)))
         }
 
         let all = BrushKind.presets, start = min(max(0, current - count / 2), all.count - count)
         let slide = Self.slide * scale
-        var rows = (start..<start + count).map { i -> (Item, CGSize) in
+        let shown = start..<start + count
+        var rows = all.indices.map { i -> (Item, CGSize) in
             let m = BrushHead.metrics(all[i], scale: scale)
-            return (.brush(i), CGSize(width: m.length + m.ferrule + 26 * scale + slide, height: m.diameter + 8))
+            return (.brush(i), CGSize(width: m.length + m.ferrule + 26 * scale + slide, height: shown.contains(i) ? m.diameter + 8 : 0))
         }
         let r = RubberBlock.metrics(scale: scale), s = SealStone.metrics(scale: scale)
         let stone = s.thickness * 1.24 * (SealArt.side.map { $0.size.width / max($0.size.height, 1) } ?? 2.27)
@@ -229,16 +227,18 @@ struct ExportTray: View {
 
         // Reserve room for the thickest brushes above, but centre those actually on the rest.
         let spacing = 6 * scale + apart
-        let height = rows.reduce(CGFloat(0)) { $0 + max(30, $1.1.height + 2) } + CGFloat(rows.count - 1) * spacing
+        func rowHeight(_ size: CGSize) -> CGFloat { size.height == 0 ? 0 : max(30, size.height + 2) }
+        let height = rows.reduce(CGFloat(0)) { $0 + rowHeight($1.1) } + CGFloat(count + 1) * spacing
         var offset = -height / 2
         for (item, frame) in rows {
-            let row = max(30, frame.height + 2)
-            let along = offset + row / 2
+            // Missing brushes meet in the adjacent gap, keeping their order on a turn.
+            let row = rowHeight(frame)
+            let along = offset + (frame.height == 0 ? -spacing / 2 : row / 2)
             let reach = (item == .seal ? max(0, stone * 0.2 - out) : slide - out) - frame.width / 2
             let center = upright ? CGPoint(x: size.width + reach, y: middle + along)
                                  : CGPoint(x: middle - along, y: size.height + reach)
             pieces.append(Piece(id: item, size: frame, center: center, scale: scale, turned: !upright))
-            offset += row + spacing
+            if frame.height > 0 { offset += row + spacing }
         }
         return pieces
     }
