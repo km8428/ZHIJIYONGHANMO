@@ -40,7 +40,6 @@ struct SharePanel: View {
     @AppStorage("shareTornEdge") private var tornEdge = true
     @AppStorage("shareTray") private var showTray = false
     @AppStorage("shareTraySide") private var traySide = TraySide.bottom
-    @AppStorage("shareRatio") private var ratio = ""
     @AppStorage("deskLight") private var light = ""
     @AppStorage(DeskLight.Keys.speed) private var lightSpeed = 0.3
     @AppStorage(DeskLight.Keys.wind) private var lightWind = 0.35
@@ -83,16 +82,7 @@ struct SharePanel: View {
     private var format: ClipFormat { alive ? stored : .image }
 
     private func measure(shape: Double) -> (count: Int, side: Int, fps: Int) { quality.measure(format, seconds: seconds, shape: shape) }
-    /// The shape of the picture as the preview has it.
-    private var shape: Double {
-        placed.map { Double(min($0.canvas.width, $0.canvas.height) / max($0.canvas.width, $0.canvas.height, 1)) } ?? 1
-    }
-
-    /// The shape chosen for the picture, where felt or desk round the sheet can fill it.
-    private var shaped: Binding<ShareRatio> {
-        Binding(get: { ShareRatio.allCases.first { $0.key == ratio } ?? .automatic }, set: { ratio = $0.key })
-    }
-    private var proportion: Double? { felt || onDesk ? shaped.wrappedValue.value : nil }
+    private var proportion: Double? { felt || onDesk ? RatioSetting().current.value : nil }
 
     /// The canvas's picture of the sheet, with 水印 on it where nothing lies round the sheet to
     /// have it pressed into.
@@ -134,9 +124,9 @@ struct SharePanel: View {
     var body: some View {
         SharePage(preview: preview, clear: hidePaper, working: working, progress: progress,
                   cancel: job.map { job in { job.cancel() } }, failed: failed,
-                  scene: placed.map { PreviewScene(layout: $0, desk: onDesk ? desk : nil, things: things, marked: marked,
+                  scene: placed.map { PreviewScene(base: $0, desk: onDesk ? desk : nil, things: things, marked: marked,
                                                    scheme: system ?? shown, apron: apron) },
-                  motion: motion, ratio: felt || onDesk ? shaped : nil, anchor: anchor, share: share) {
+                  motion: motion, canShape: felt || onDesk, anchor: anchor, share: share) {
             ShareCard {
                 SquareRow {
                     ShareSwitch("网格线", icon: .guideCell, on: shows($hideGuides, there: hasGuides))
@@ -204,7 +194,7 @@ struct SharePanel: View {
                             low: .minus, high: .plus, step: 0.5)
             }
             if format == .gif || format == .video {
-                ClipQualityRows(format: format, side: measure(shape: shape).side)
+                ClipQualityRows(format: format, seconds: seconds, layout: placed)
             }
         }
     }
@@ -297,7 +287,7 @@ struct SharePanel: View {
     }
 
     private var placed: ExportScene.Layout? {
-        pixels.map { ExportScene.layout(pixels: $0, felt: felt, desk: onDesk, tray: tray, ratio: proportion) }
+        pixels.map { ExportScene.layout(pixels: $0, felt: felt, desk: onDesk, tray: tray, ratio: nil) }
     }
 
     private func share() {
@@ -402,15 +392,22 @@ struct ClipQuality: DynamicProperty {
 /// 画质 of a GIF or a video: one of three, or each thing by itself.
 struct ClipQualityRows: View {
     let format: ClipFormat
-    /// What it comes out at: a long GIF may be smaller than was asked for.
-    let side: Int
-    private var quality: ClipQuality
+    let seconds: Double
+    let layout: ExportScene.Layout?
+    var replay = false
+    var welcome = false
+    var quality = ClipQuality()
     @State private var detailed = false
 
-    init(format: ClipFormat, side: Int, quality: ClipQuality = ClipQuality()) {
-        self.format = format
-        self.side = side
-        self.quality = quality
+    /// Only a GIF's pixel budget depends on the shape. Playback rounds to even pixels.
+    private func reading(_ ratio: ShareRatio) -> Text {
+        var shape = 1.0
+        if let layout {
+            let aspect = (layout.desk || layout.felt ? ratio.value : nil) ?? layout.canvas.width / layout.canvas.height
+            shape = min(aspect, 1 / aspect)
+        }
+        let (_, side, fps) = quality.measure(format, seconds: seconds, shape: shape)
+        return Text(verbatim: "\(replay ? (side + 1) / 2 * 2 : side)p · \(fps)fps")
     }
 
     private var sides: Binding<Int> { format == .gif ? quality.$gifSide : quality.$videoSide }
@@ -430,9 +427,15 @@ struct ClipQualityRows: View {
         HStack {
             Text("画质").font(.system(size: 13))
             Spacer()
-            Text(verbatim: "\(side)p · \(rates.wrappedValue)fps")
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(.secondary)
+            Group {
+                if format == .gif {
+                    WithRatio(setting: RatioSetting(welcome: welcome)) { reading($0.wrappedValue) }
+                } else {
+                    reading(.automatic)
+                }
+            }
+            .font(.system(size: 12).monospacedDigit())
+            .foregroundStyle(.secondary)
         }
         Picker("画质", selection: preset) {
             Text("小").tag(0)

@@ -27,7 +27,6 @@ struct PlaybackView: View {
     @AppStorage("shareTornEdge") private var tornEdge = true
     @AppStorage("shareTray") private var showTray = false
     @AppStorage("shareTraySide") private var traySide = TraySide.bottom
-    @AppStorage("shareRatio") private var ratio = ""
     @AppStorage("deskLight") private var light = ""
     @AppStorage("replayFormat") private var stored = ClipFormat.video
     /// The share sheet has been up once, on the welcome's page: the way on is then what comes first.
@@ -69,7 +68,6 @@ struct PlaybackView: View {
         _showTray = AppStorage(wrappedValue: true, own("shareTray"))
         _tornEdge = AppStorage(wrappedValue: true, own("shareTornEdge"))
         _traySide = AppStorage(wrappedValue: .bottom, own("shareTraySide"))
-        _ratio = AppStorage(wrappedValue: "", own("shareRatio"))
         _stored = AppStorage(wrappedValue: .live, own("replayFormat"))
     }
 
@@ -88,9 +86,6 @@ struct PlaybackView: View {
     private var tray: TraySide? { showTray && onSomething ? traySide : nil }
     private var edge: ExportSheet.Edge { !tornEdge ? .cut : diamond ? .tornDiamond : .torn }
     private var wood: DeskMaterial? { showDesk ? desk : nil }
-    private var shaped: Binding<ShareRatio> {
-        Binding(get: { ShareRatio.allCases.first { $0.key == ratio } ?? .automatic }, set: { ratio = $0.key })
-    }
     private var trayed: Binding<Bool> {
         Binding(get: { tray != nil }, set: {
             if $0 { prepareTray() }
@@ -103,11 +98,10 @@ struct PlaybackView: View {
         Binding(get: { there && !hidden.wrappedValue }, set: { hidden.wrappedValue = !$0 })
     }
 
-    /// Where the sheet lies in the picture, as it is set.
+    /// The automatic layout is independent of the dial.
     private var layout: ExportScene.Layout {
         let size = simulationSize(widthCM: artwork.widthCM, heightCM: artwork.heightCM)
-        return ExportScene.layout(pixels: CGSize(width: size.width, height: size.height), felt: showFelt, desk: showDesk, tray: tray,
-                                  ratio: onSomething ? shaped.wrappedValue.value : nil)
+        return ExportScene.layout(pixels: CGSize(width: size.width, height: size.height), felt: showFelt, desk: showDesk, tray: tray, ratio: nil)
     }
 
     // MARK: How long
@@ -139,8 +133,7 @@ struct PlaybackView: View {
     }
 
     /// The clip's size, for a picture of this shape.
-    private var size: (width: Int, height: Int, fps: Int) {
-        let canvas = layout.canvas
+    private func size(_ canvas: CGSize) -> (width: Int, height: Int, fps: Int) {
         let (_, side, fps) = quality.measure(format, seconds: length(format), shape: Double(min(canvas.width, canvas.height) / max(canvas.width, canvas.height)))
         let fit = CGFloat(side) / max(canvas.width, canvas.height)
         // Even sizes, which a video's encoder wants.
@@ -153,11 +146,12 @@ struct PlaybackView: View {
         let layout = layout
         SharePage(preview: blank, working: job != nil, progress: progress,
                   cancel: job.map { job in { job.cancel() } }, failed: failed,
-                  scene: PreviewScene(layout: layout, desk: wood, things: tools, marked: marked, scheme: scheme, apron: apron, player: player, hasEffect: effect != nil),
+                  scene: PreviewScene(base: layout, desk: wood, things: tools, marked: marked, scheme: scheme, apron: apron, player: player,
+                                      effectArea: effect == nil ? nil : layout.effectArea),
                   motion: ClipMotion(light: lit, snow: nil, seconds: 1, fps: 30, sheet: layout.size, canvas: layout.canvas,
                                      alone: !onSomething, endless: true, sample: step != nil),
                   transport: ReplayBar(player: player, clock: player.clock),
-                  ratio: onSomething ? shaped : nil, step: step, shared: shared, anchor: anchor, share: share) {
+                  canShape: onSomething, step: step, shared: shared, anchor: anchor, share: share) {
             ShareCard {
                 PanelSlider(title: "播放速度", value: speeding, range: 0...Double(max(1, speeds(format).count - 1)), reading: Self.times(speed),
                             low: .tortoise, high: .hare, step: 1)
@@ -203,7 +197,8 @@ struct PlaybackView: View {
                             await covers.make(artwork, recording: recording, copybookImage: copybookImage, guides: !hideGuides, copybook: !hideCopybook)
                         }
                 } else {
-                    ClipQualityRows(format: format, side: max(size.width, size.height), quality: quality)
+                    ClipQualityRows(format: format, seconds: length(format), layout: layout, replay: true,
+                                    welcome: step != nil, quality: quality)
                 }
             }
         }
@@ -304,7 +299,9 @@ struct PlaybackView: View {
         guard let blank else { return }
         failed = false
         progress = 0
-        let format = format, size = size, layout = layout, scale = CGFloat(size.width) / layout.canvas.width
+        let base = layout, choice = RatioSetting(welcome: step != nil).current
+        let layout = onSomething && choice != .automatic ? base.withRatio(choice) : base
+        let format = format, size = size(layout.canvas), scale = CGFloat(size.width) / layout.canvas.width
         job = Task {
             // Let the page show that it is working before the pieces are drawn.
             try? await Task.sleep(for: .milliseconds(30))

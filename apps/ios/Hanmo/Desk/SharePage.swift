@@ -32,7 +32,7 @@ struct SharePage<Controls: View>: View {
     /// The bar under the picture that plays it.
     var transport: ReplayBar?
     /// The picture's shape, turned through under it, where it can be given one.
-    var ratio: Binding<ShareRatio>?
+    var canShape = false
     var step: ShareStep?
     /// The share sheet has been up, where it is a step.
     var shared = false
@@ -186,7 +186,19 @@ struct SharePage<Controls: View>: View {
     }
 
     private var picture: some View {
-        ZStack {
+        WithRatio(setting: RatioSetting(welcome: step != nil)) { shaped in
+            picture(canShape ? shaped : nil)
+        }
+    }
+
+    private func picture(_ ratio: Binding<ShareRatio>?) -> some View {
+        var scene = scene, motion = motion
+        if let base = scene?.layout, let choice = ratio?.wrappedValue, choice != .automatic {
+            let layout = base.withRatio(choice)
+            scene?.selection = layout
+            motion?.canvas = layout.canvas
+        }
+        return ZStack {
             if let preview {
                 PictureScene(preview: preview, clear: clear, scene: scene, motion: motion, paused: working || step?.up == false)
                     .accessibilityElement(children: .ignore)
@@ -349,14 +361,16 @@ private struct SnowPane: View {
 /// Only the layout changes when another ratio is picked. The sheet image, its edge and the
 /// things on the tray stay with the page. For playback the player writes over the blank sheet.
 struct PreviewScene {
-    let layout: ExportScene.Layout
+    let base: ExportScene.Layout
+    var selection: ExportScene.Layout?
+    var layout: ExportScene.Layout { selection ?? base }
     let desk: DeskMaterial?
     let things: TrayThings?
     let marked: Bool
     let scheme: ColorScheme
     let apron: CGFloat
     var player: ReplayPlayer?
-    var hasEffect = false
+    var effectArea: CGRect?
 
     /// Fit each destination first. Fitting an interpolated canvas would change which dimension
     /// limits it halfway through the move, making even a steadily shrinking sheet grow first.
@@ -368,7 +382,7 @@ struct PreviewScene {
 }
 
 @MainActor
-private extension ExportScene.Layout {
+extension ExportScene.Layout {
     /// Canvas relative to the sheet centre. The widest and tallest choices cover all the
     /// intermediate crops, including the change in tray thickness at either extreme.
     var crop: CGRect { CGRect(x: -middle.x, y: -middle.y, width: canvas.width, height: canvas.height) }
@@ -432,23 +446,40 @@ private struct PictureBoard: UIViewRepresentable {
     private struct Move {
         let animated: Bool
 
+        private func animate(_ layer: CALayer, _ key: String, from: Any?, to: Any) {
+            guard animated else { return layer.removeAnimation(forKey: key) }
+            let animation = CABasicAnimation(keyPath: key)
+            animation.fromValue = from
+            animation.toValue = to
+            animation.duration = 0.4
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            layer.add(animation, forKey: key)
+        }
+
         func set(_ layer: CALayer, _ key: String, _ value: Any, from: Any? = nil) {
-            if animated {
-                let animation = CABasicAnimation(keyPath: key)
-                animation.fromValue = from ?? (layer.presentation() ?? layer).value(forKeyPath: key)
-                animation.toValue = value
-                animation.duration = 0.4
-                animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                layer.add(animation, forKey: key)
-            } else {
-                layer.removeAnimation(forKey: key)
-            }
+            let start = animated ? from ?? (layer.presentation() ?? layer).value(forKeyPath: key) : nil
+            animate(layer, key, from: start, to: value)
             layer.setValue(value, forKeyPath: key)
         }
 
-        func place(_ layer: CALayer, _ rect: CGRect) {
-            set(layer, "position", CGPoint(x: rect.midX, y: rect.midY))
-            set(layer, "bounds", CGRect(origin: .zero, size: rect.size))
+        // A reversal can agree with the presentation but disagree with the model, or vice
+        // versa. Only skip a property that is already at rest at its new destination.
+        func place(_ layer: CALayer, _ rect: CGRect, opacity: Float? = nil) {
+            let live = animated ? layer.presentation() ?? layer : layer
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            let bounds = CGRect(origin: .zero, size: rect.size)
+            if !animated || live.position != center || layer.position != center {
+                animate(layer, "position", from: live.position, to: center)
+                layer.position = center
+            }
+            if !animated || live.bounds != bounds || layer.bounds != bounds {
+                animate(layer, "bounds", from: live.bounds, to: bounds)
+                layer.bounds = bounds
+            }
+            if let opacity, !animated || live.opacity != opacity || layer.opacity != opacity {
+                animate(layer, "opacity", from: live.opacity, to: opacity)
+                layer.opacity = opacity
+            }
         }
     }
 
@@ -523,10 +554,9 @@ private struct PictureBoard: UIViewRepresentable {
             move.set(well, "cornerRadius", (ExportTray.corner - TraySurface.rim) * k)
             for piece in tray.pieces {
                 guard let (tool, source) = tools[piece.id] else { continue }
-                move.set(tool, "opacity", Float(piece.rect.isEmpty ? 0 : 1))
                 let box = piece.padded(Self.pad, source: source)
                     .applying(CGAffineTransform(scaleX: k, y: k)).offsetBy(dx: -rim, dy: -rim)
-                move.place(tool, box)
+                move.place(tool, box, opacity: piece.rect.isEmpty ? 0 : 1)
             }
         }
     }
@@ -602,58 +632,67 @@ private struct PictureBoard: UIViewRepresentable {
             let resize = previous?.room != now.room
             let stop = now.still || now.paused || window == nil
             let move = Move(animated: !stop && !resize && sameGround && sameTray && changed)
-            sheet.contents = scene?.player == nil ? now.preview.cgImage : nil
+            if previous?.preview !== now.preview || before?.player !== scene?.player {
+                sheet.contents = scene?.player == nil ? now.preview.cgImage : nil
+            }
             if alone {
                 cut.contents = now.preview.cgImage
                 cut.frame = room
-                if frame_.layer.mask !== cut { frame_.layer.mask = cut }
-            } else {
+                frame_.layer.mask = cut
+                thrower.contents = cut.contents
+                thrower.frame = room.insetBy(dx: 0.5, dy: 0.5)
+                thrower.cornerRadius = corner
+            } else if frame_.layer.mask != nil {
                 frame_.layer.mask = nil
                 cut.contents = nil
+                thrower.contents = nil
             }
-            thrower.contents = alone ? now.preview.cgImage : nil
             if let scene {
                 if !sameGround { prepare(scene, feltID: now.feltID) }
                 if !sameTray {
                     trays.values.forEach { $0.layer.removeFromSuperlayer() }
                     trays.removeAll()
                 }
-                mark.isHidden = !scene.marked
+                if before?.marked != scene.marked {
+                    mark.isHidden = !scene.marked
+                    if scene.marked {
+                        let k = rect.width / scene.layout.canvas.width
+                        Move(animated: false).place(mark, scene.layout.mark.applying(CGAffineTransform(scaleX: k, y: k)))
+                    }
+                }
             }
             let relayout = changed || resize || !sameGround || !sameTray || previous?.rect != rect ||
                 previous?.still != now.still || previous?.paused != now.paused ||
-                previous?.clear != now.clear || before?.apron != scene?.apron || before?.hasEffect != scene?.hasEffect
+                previous?.clear != now.clear || before?.apron != scene?.apron || before?.effectArea != scene?.effectArea
             effects(now, move: move, relayout: relayout)
             // A player update or a new frame of the same material must not stop a move in flight.
             guard relayout else { return }
             leg += 1
             move.place(frame_.layer, rect)
-            frame_.layer.cornerRadius = corner
-            move.place(shade, rect)
-            shade.shadowOpacity = now.clear ? 0 : PictureFrame.shade
-            thrower.frame = room.insetBy(dx: 0.5, dy: 0.5)
-            thrower.cornerRadius = corner
-            if alone { shade.shadowPath = nil }
-            else { move.set(shade, "shadowPath", UIBezierPath(roundedRect: room, cornerRadius: corner).cgPath) }
+            if previous?.clear != now.clear {
+                frame_.layer.cornerRadius = corner
+                shade.shadowOpacity = now.clear ? 0 : PictureFrame.shade
+            }
+            if !now.clear {
+                move.place(shade, rect)
+                if alone { shade.shadowPath = nil }
+                else { move.set(shade, "shadowPath", UIBezierPath(roundedRect: room, cornerRadius: corner).cgPath) }
+            }
 
-            let long = max(room.width, room.height), length = max(now.room.width, now.room.height)
-            light.view.bounds = CGRect(x: 0, y: 0, width: length, height: length)
-            move.set(light.view.layer, "position", CGPoint(x: room.midX, y: room.midY))
-            move.set(light.view.layer, "transform.scale", long / length)
             guard let scene else { return move.place(sheet, room) }
             let layout = scene.layout, k = rect.width / layout.canvas.width
             let fit = CGAffineTransform(scaleX: k, y: k)
-            move.place(wood, room)
+            if scene.desk != nil { move.place(wood, room) }
             // Felt-mask and Felt-shade are the same 260 pt mat with a 30 pt margin as
             // RenderedEdge. Stretch only its edge. The fibres underneath stay square.
             let mat = layout.ground.insetBy(dx: -30, dy: -30).applying(fit)
-            move.place(felt, felt.mask == nil ? room : mat)
+            if layout.felt { move.place(felt, felt.mask == nil ? room : mat) }
             if felt.mask != nil {
                 move.place(wool, CGRect(origin: .zero, size: mat.size))
                 move.place(edge, mat)
                 for layer in [wool, edge] { move.set(layer, "contentsScale", 3 / k) }
             }
-            move.place(mark, layout.mark.applying(fit))
+            if scene.marked { move.place(mark, layout.mark.applying(fit)) }
 
             let center = layout.middle.applying(fit)
             let paper = CGRect(origin: .zero, size: layout.size).insetBy(dx: -scene.apron, dy: -scene.apron)
@@ -668,7 +707,8 @@ private struct PictureBoard: UIViewRepresentable {
                     play(player, scene, in: now.room)
                     move.set(writing.layer, "position", center)
                     move.set(writing.layer, "transform.scale", k)
-                    player.sheet.frame = paper.offsetBy(dx: -layout.size.width / 2, dy: -layout.size.height / 2)
+                    let frame = paper.offsetBy(dx: -layout.size.width / 2, dy: -layout.size.height / 2)
+                    if player.sheet.frame != frame { player.sheet.frame = frame }
                 }
             } else {
                 move.place(sheet, paper.offsetBy(dx: layout.middle.x - layout.size.width / 2,
@@ -733,10 +773,10 @@ private struct PictureBoard: UIViewRepresentable {
         /// is a frame late. The automatic crop is the largest the sheet will be on screen.
         private func play(_ player: ReplayPlayer, _ scene: PreviewScene, in room: CGSize) {
             let layout = scene.layout
-            let base = layout.withRatio(.automatic)
+            let base = scene.base
             let pixels = PreviewScene.fitted(base.canvas, in: room).width / base.canvas.width * traitCollection.displayScale
-            let area = scene.hasEffect ? layout.effectArea : base.crop
-            player.effect.frame = area
+            let area = scene.effectArea ?? base.crop
+            if player.effect.frame != area { player.effect.frame = area }
             let place = SIMD4(Float((-area.minX - layout.size.width / 2) / area.width),
                               Float((-area.minY - layout.size.height / 2) / area.height),
                               Float(layout.size.width / area.width), Float(layout.size.height / area.height))
@@ -749,12 +789,23 @@ private struct PictureBoard: UIViewRepresentable {
             plain?.sheet = .zero
             plain?.canvas = .zero
             plain?.snow = nil
+            let firstLight = lit?.motion?.light != true
             if lit == nil || lit?.motion != plain || lit?.paused != now.paused {
                 lit = (plain, now.paused)
                 light.rootView = LightPane(motion: plain, began: began, paused: now.paused)
                 light.view.isHidden = plain?.light != true
             }
+            if plain?.light == true, firstLight || relayout {
+                let room = now.rect.size, length = max(now.room.width, now.room.height)
+                let resize = firstLight ? Move(animated: false) : move
+                if light.view.bounds.width != length {
+                    light.view.bounds = CGRect(x: 0, y: 0, width: length, height: length)
+                }
+                resize.set(light.view.layer, "position", CGPoint(x: room.width / 2, y: room.height / 2))
+                resize.set(light.view.layer, "transform.scale", max(room.width, room.height) / length)
+            }
             let flakes = now.motion?.snow == nil ? nil : now.motion
+            guard flakes != nil || snowed?.motion != nil else { return }
             if snowed?.motion != flakes || (flakes != nil && (snowed?.paused != now.paused || snowed?.end != now.rect.size)) {
                 snowed = (flakes, now.paused, now.rect.size)
                 snow.rootView = SnowPane(motion: flakes, size: now.rect.size, began: began, paused: now.paused)
@@ -843,10 +894,37 @@ private extension PictureBoard.Board {
 }
 #endif
 
+/// Only the picture, its dial and the GIF readout subscribe. Export takes a fresh
+/// reading of the same setting without making either page depend on the dial.
+struct RatioSetting {
+    let key: String
+    init(welcome: Bool = false) { key = welcome ? "welcome.shareRatio" : "shareRatio" }
+
+    var current: ShareRatio { ShareRatio(stored: UserDefaults.standard.string(forKey: key)) }
+}
+
+struct WithRatio<Content: View>: View {
+    @AppStorage private var stored: String
+    let content: (Binding<ShareRatio>) -> Content
+
+    init(setting: RatioSetting, content: @escaping (Binding<ShareRatio>) -> Content) {
+        _stored = AppStorage(wrappedValue: "", setting.key)
+        self.content = content
+    }
+
+    private var shaped: Binding<ShareRatio> {
+        Binding(get: { ShareRatio(stored: stored) }, set: { stored = $0.key })
+    }
+
+    var body: some View { content(shaped) }
+}
+
 /// The shapes a picture can be given once there is felt or desk round the sheet to fill them: as
 /// wide to as tall.
 enum ShareRatio: Int, DialGroup {
     case automatic, square, threeFour, fourThree, nineSixteen, sixteenNine
+
+    init(stored: String?) { self = Self.allCases.first { $0.key == stored } ?? .automatic }
 
     /// What it is kept as.
     var key: String { self == .automatic ? "" : name }
