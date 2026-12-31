@@ -287,7 +287,7 @@ struct SharePanel: View {
     }
 
     private var placed: ExportScene.Layout? {
-        pixels.map { ExportScene.layout(pixels: $0, felt: felt, desk: onDesk, tray: tray, ratio: nil) }
+        pixels.map { ExportScene.layout(pixels: $0, felt: felt, desk: onDesk, tray: things == nil ? nil : tray, ratio: nil) }
     }
 
     private func share() {
@@ -564,6 +564,7 @@ struct ExportScene: View {
     /// Where everything goes: the sheet's size and the whole picture's, in the scene's points, and
     /// how many pixels a point of it is.
     struct Layout {
+        let pixels: CGSize
         var size: CGSize
         var canvas: CGSize
         var scale: CGFloat
@@ -641,7 +642,7 @@ struct ExportScene: View {
             }
         }
         if let tray { across = tray.upright ? CGSize(width: across.width, height: canvas.height - 2 * margin) : CGSize(width: canvas.width - 2 * margin, height: across.height) }
-        return Layout(size: size, canvas: canvas, scale: min(scale, most / max(canvas.width, canvas.height)), felt: felt, desk: desk,
+        return Layout(pixels: pixels, size: size, canvas: canvas, scale: min(scale, most / max(canvas.width, canvas.height)), felt: felt, desk: desk,
                       tray: tray.map { ($0, across) })
     }
 

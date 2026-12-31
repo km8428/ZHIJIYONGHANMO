@@ -387,9 +387,10 @@ struct RenderedEdge: View {
 
     /// The render's: the desk kept round the sheet, the sheet's side, and how much of a side is
     /// its corner (`MARGIN` and `SIDE` in felt.py).
-    private static let margin: CGFloat = 30
-    private static let side: CGFloat = 260
-    var corner: CGFloat = 56
+    static let margin: CGFloat = 30
+    static let side: CGFloat = 260
+    static let feltCorner: CGFloat = 56
+    var corner: CGFloat = Self.feltCorner
     /// The page's: its render has a flaw by one corner that reaches further than that.
     static let page: CGFloat = 70
 

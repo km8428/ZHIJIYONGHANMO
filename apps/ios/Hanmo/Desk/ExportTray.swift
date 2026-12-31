@@ -77,6 +77,8 @@ struct ExportTray: View {
     /// From the tray's edge to what lies in it, and between the things.
     private static let pad: CGFloat = 22
     private static let gap: CGFloat = 16
+    private static let smallestDish: CGFloat = 56
+    private static let rest: CGFloat = 130
     /// Rounder than the tray's own corners: it lies free on the desk here, with no screen to follow.
     static let corner: CGFloat = 46
     /// How far the handles of the tools at rest lie past the rim, at a scale of 1.
@@ -90,7 +92,7 @@ struct ExportTray: View {
     /// How wide the dishes are in a tray so long: with the least room for the tools left over.
     /// Lying flat it is a little thicker, for some of the brushes to lie one under another.
     private static func dish(_ length: CGFloat, upright: Bool) -> CGFloat {
-        max(56, min(upright ? 160 : 184, max(112, length * (upright ? 0.18 : 0.19)), (length - 2 * pad - 2 * gap - 130) / 2))
+        max(smallestDish, min(upright ? 160 : 184, max(112, length * (upright ? 0.18 : 0.19)), (length - 2 * pad - 2 * gap - rest) / 2))
     }
     /// How thick a tray so long is.
     static func thickness(_ length: CGFloat, upright: Bool) -> CGFloat { dish(length, upright: upright) + 2 * pad }
@@ -124,15 +126,25 @@ struct ExportTray: View {
         }
     }
 
+    /// On very narrow paper even two corners would meet. Keep the outside size and
+    /// scale the rim only as far as needed for a well to remain between them.
+    static func rimScale(_ size: CGSize) -> CGFloat {
+        min(1, min(size.width, size.height) / (smallestDish + 2 * pad))
+    }
+
     var body: some View {
+        let k = Self.rimScale(size)
+        let plate = CGSize(width: size.width / k, height: size.height / k)
         ZStack {
             ForEach(pieces.filter { !$0.rect.isEmpty }) { piece in
-                picture(piece).position(piece.center)
+                picture(piece).scaleEffect(1 / k).position(x: piece.center.x / k, y: piece.center.y / k)
             }
         }
-        .frame(width: size.width, height: size.height)
-        .traySurface(reach: EdgeInsets(), against: .all, screen: ScreenCorners(size: size, topLeft: Self.corner, topRight: Self.corner,
+        .frame(width: plate.width, height: plate.height)
+        .traySurface(reach: EdgeInsets(), against: .all, screen: ScreenCorners(size: plate, topLeft: Self.corner, topRight: Self.corner,
                                                                               bottomLeft: Self.corner, bottomRight: Self.corner))
+        .scaleEffect(k)
+        .frame(width: size.width, height: size.height)
     }
 
     @ViewBuilder
@@ -173,6 +185,28 @@ struct ExportTray: View {
 
     /// Shared by the still export and the moving preview, in points of the tray.
     static func layout(_ size: CGSize, upright: Bool, dishes: [Item], current: Int) -> [Piece] {
+        let length = upright ? size.height : size.width
+        let minimum = 2 * pad + CGFloat(dishes.count) * (smallestDish + gap) + rest
+        guard length < minimum else {
+            return arrange(size, upright: upright, dishes: dishes, current: current)
+        }
+
+        // Fit the shortest usable arrangement along the tray, leaving the handles free to
+        // run under the rim as usual. Meet the regular layout at exactly its scale and centre.
+        let cross = smallestDish + 2 * pad
+        let source = upright ? CGSize(width: cross, height: minimum) : CGSize(width: minimum, height: cross)
+        let items = arrange(source, upright: upright, dishes: dishes, current: current)
+        let inset = (TraySurface.rim + 2) * rimScale(size)
+        let fit = min(length / minimum, (length - 2 * inset) / (minimum - 2 * pad))
+        return items.map { item in
+            let center = CGPoint(x: size.width / 2 + (item.center.x - source.width / 2) * fit,
+                                 y: size.height / 2 + (item.center.y - source.height / 2) * fit)
+            return Piece(id: item.id, size: CGSize(width: item.size.width * fit, height: item.size.height * fit),
+                         center: center, scale: item.scale * fit, turned: item.turned)
+        }
+    }
+
+    private static func arrange(_ size: CGSize, upright: Bool, dishes: [Item], current: Int) -> [Piece] {
         let dish = Self.dish(upright ? size.height : size.width, upright: upright)
         var pieces: [Piece] = []
         var next = pad
@@ -183,10 +217,12 @@ struct ExportTray: View {
             next += dish + gap
         }
 
+        let occupied = CGFloat(dishes.count)
+        let room = (upright ? size.height : size.width) - 2 * pad - occupied * dish - occupied * gap
         let scale: CGFloat, count: Int, middle: CGFloat, apart: CGFloat, out: CGFloat
         if upright {
             scale = min(1.25, max(0.55, (size.width - 26) / longest))
-            let below = size.height - 2 * pad - 2 * dish - 2 * gap - 8
+            let below = room - 8
             let paper = dish * 0.95
             let papered = below - paper - gap >= BrushDock.height(scale: scale, count: 2)
             count = BrushDock.count(fitting: papered ? below - paper - gap : below, scale: scale)
@@ -196,7 +232,7 @@ struct ExportTray: View {
             apart = 0
             out = 0
         } else {
-            let left = size.width - 2 * pad - 2 * dish - 2 * gap
+            let left = room
             let tall = size.height - 14
             scale = min(1.25, max(0.55, tall / longest))
             count = BrushDock.count(fitting: left - gap, scale: scale)

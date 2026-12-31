@@ -101,7 +101,7 @@ struct PlaybackView: View {
     /// The automatic layout is independent of the dial.
     private var layout: ExportScene.Layout {
         let size = simulationSize(widthCM: artwork.widthCM, heightCM: artwork.heightCM)
-        return ExportScene.layout(pixels: CGSize(width: size.width, height: size.height), felt: showFelt, desk: showDesk, tray: tray, ratio: nil)
+        return ExportScene.layout(pixels: CGSize(width: size.width, height: size.height), felt: showFelt, desk: showDesk, tray: tools == nil ? nil : tray, ratio: nil)
     }
 
     // MARK: How long

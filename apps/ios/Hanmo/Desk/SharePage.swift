@@ -388,7 +388,7 @@ extension ExportScene.Layout {
     var crop: CGRect { CGRect(x: -middle.x, y: -middle.y, width: canvas.width, height: canvas.height) }
 
     func withRatio(_ ratio: ShareRatio) -> Self {
-        ExportScene.layout(pixels: size, felt: felt, desk: desk, tray: tray?.side, ratio: ratio.value)
+        ExportScene.layout(pixels: pixels, felt: felt, desk: desk, tray: tray?.side, ratio: ratio.value)
     }
 
     var effectArea: CGRect {
@@ -483,17 +483,84 @@ private struct PictureBoard: UIViewRepresentable {
         }
     }
 
-    /// Textures at a fixed size in scene points. Only the middle of a mat or tray stretches,
-    /// leaving its rim, corners and shadow at the same scale as the sheet.
+    /// The widest possible picture has a square sheet and a tray below it. Allow another
+    /// band to keep the sample centred on the sheet even with the tray at one side.
+    private static let extent: CGFloat = {
+        let widest = ExportScene.layout(pixels: CGSize(width: 1, height: 1), felt: true, desk: true,
+                                        tray: .bottom, ratio: ShareRatio.sixteenNine.value)
+        return ceil(widest.canvas.width + widest.band)
+    }()
+
+    /// Keep the same pixel budget even when the sample covers more scene points.
     @MainActor
     private static func draw(_ view: some View, size: CGSize, padding: CGFloat = 0, cap: CGFloat = 0,
-                             scheme: ColorScheme, on layer: CALayer) {
+                             scheme: ColorScheme, scale: CGFloat = 1.5, on layer: CALayer) {
         let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height).padding(padding)
             .environment(\.colorScheme, scheme))
-        renderer.scale = 1.5
+        renderer.scale = scale
         layer.contents = renderer.cgImage
         let dx = cap / (size.width + 2 * padding), dy = cap / (size.height + 2 * padding)
         layer.contentsCenter = CGRect(x: dx, y: dy, width: 1 - 2 * dx, height: 1 - 2 * dy)
+    }
+
+    /// The same corners and mirrored runs as feltAlong in Surfaces.metal. Only the four
+    /// narrow strips need repeating. Reveal more of each strip as the mat grows, so a
+    /// change in repeat count never swaps out a texture mid-flight.
+    @MainActor
+    private final class Border {
+        let layer = CALayer()
+        private let parts = (0..<9).map { _ in CALayer() }
+        private static let cap = RenderedEdge.margin + RenderedEdge.feltCorner
+        private static let unit = RenderedEdge.side - 2 * RenderedEdge.feltCorner
+        private static let repeats = count(PictureBoard.extent - 2 * cap)
+
+        private static func count(_ run: CGFloat) -> CGFloat {
+            max(1, 2 * floor(run / unit * 0.5 + 0.25) + 1)
+        }
+
+        init(_ image: CGImage) {
+            let cap = Self.cap, unit = Self.unit, side = 2 * cap + unit
+            let cuts = [0, cap, cap + unit, side]
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1.5
+            let pixels = CGFloat(image.width) / side
+            for (i, part) in parts.enumerated() {
+                let x = i % 3, y = i / 3
+                let rect = CGRect(x: cuts[x], y: cuts[y], width: cuts[x + 1] - cuts[x], height: cuts[y + 1] - cuts[y])
+                let source = rect.applying(CGAffineTransform(scaleX: pixels, y: pixels))
+                guard let tile = image.cropping(to: source) else { continue }
+                layer.addSublayer(part)
+                guard (x == 1) != (y == 1) else {
+                    part.contents = tile
+                    continue
+                }
+                let dx: CGFloat = x == 1 ? unit : 0, dy: CGFloat = y == 1 ? unit : 0
+                let size = CGSize(width: rect.width + dx * (Self.repeats - 1), height: rect.height + dy * (Self.repeats - 1))
+                part.contents = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                    for index in 0..<Int(Self.repeats) {
+                        let orientation: UIImage.Orientation = index.isMultiple(of: 2) ? .up : (x == 1 ? .upMirrored : .downMirrored)
+                        let origin = CGPoint(x: CGFloat(index) * dx, y: CGFloat(index) * dy)
+                        UIImage(cgImage: tile, scale: pixels, orientation: orientation).draw(in: CGRect(origin: origin, size: rect.size))
+                    }
+                }.cgImage
+            }
+        }
+
+        func lay(in rect: CGRect, scale k: CGFloat, move: Move) {
+            move.place(layer, rect)
+            let cap = Self.cap * k
+            let xs = [0, cap, rect.width - cap, rect.width], ys = [0, cap, rect.height - cap, rect.height]
+            for (i, part) in parts.enumerated() {
+                let x = i % 3, y = i / 3
+                let box = CGRect(x: xs[x], y: ys[y], width: xs[x + 1] - xs[x], height: ys[y + 1] - ys[y])
+                move.place(part, box)
+                if (x == 1) != (y == 1) {
+                    let fraction = Self.count((x == 1 ? box.width : box.height) / k) / Self.repeats
+                    let crop = CGRect(x: 0, y: 0, width: x == 1 ? fraction : 1, height: y == 1 ? fraction : 1)
+                    move.set(part, "contentsRect", crop)
+                }
+            }
+        }
     }
 
     @MainActor
@@ -547,11 +614,12 @@ private struct PictureBoard: UIViewRepresentable {
             let rect = box.applying(CGAffineTransform(scaleX: k, y: k))
             move.place(layer, rect)
             let inside = CGRect(origin: .zero, size: rect.size)
-            let shade = Self.shade * k, rim = (TraySurface.rim + 1 / 3) * k
+            let surfaceScale = k * ExportTray.rimScale(box.size)
+            let shade = Self.shade * surfaceScale, rim = (TraySurface.rim + 1 / 3) * surfaceScale
             move.place(surface, inside.insetBy(dx: -shade, dy: -shade))
-            move.set(surface, "contentsScale", 1.5 / k)
+            move.set(surface, "contentsScale", 1.5 / surfaceScale)
             move.place(well, inside.insetBy(dx: rim, dy: rim))
-            move.set(well, "cornerRadius", (ExportTray.corner - TraySurface.rim) * k)
+            move.set(well, "cornerRadius", (ExportTray.corner - TraySurface.rim) * surfaceScale)
             for piece in tray.pieces {
                 guard let (tool, source) = tools[piece.id] else { continue }
                 let box = piece.padded(Self.pad, source: source)
@@ -564,7 +632,8 @@ private struct PictureBoard: UIViewRepresentable {
     final class Board: UIView {
         private let shade = CALayer(), frame_ = UIView(), thrower = CALayer(), cut = CALayer()
         private let wood = CALayer(), felt = CALayer(), mark = CALayer(), sheet = CALayer()
-        private let edge = CALayer(), wool = CALayer()
+        private let fibres = CALayer()
+        private var outline: Border?, shadow: Border?
         private let writing = UIView(), rest = CALayer()
         private var trays: [TraySide: Tray] = [:]
         private let light = UIHostingController(rootView: LightPane(motion: nil, began: Date(), paused: true))
@@ -594,9 +663,8 @@ private struct PictureBoard: UIViewRepresentable {
             layer.addSublayer(shade)
             frame_.clipsToBounds = true
             addSubview(frame_)
-            wood.contentsGravity = .resizeAspectFill
-            felt.contentsGravity = .resizeAspectFill
-            for layer in [wood, felt, edge, mark, sheet] { frame_.layer.addSublayer(layer) }
+            felt.addSublayer(fibres)
+            for layer in [wood, felt, mark, sheet] { frame_.layer.addSublayer(layer) }
             frame_.addSubview(writing)
             frame_.layer.addSublayer(rest)
             for host in [snow, light] as [UIViewController] {
@@ -682,19 +750,23 @@ private struct PictureBoard: UIViewRepresentable {
             guard let scene else { return move.place(sheet, room) }
             let layout = scene.layout, k = rect.width / layout.canvas.width
             let fit = CGAffineTransform(scaleX: k, y: k)
-            if scene.desk != nil { move.place(wood, room) }
-            // Felt-mask and Felt-shade are the same 260 pt mat with a 30 pt margin as
-            // RenderedEdge. Stretch only its edge. The fibres underneath stay square.
-            let mat = layout.ground.insetBy(dx: -30, dy: -30).applying(fit)
-            if layout.felt { move.place(felt, felt.mask == nil ? room : mat) }
-            if felt.mask != nil {
-                move.place(wool, CGRect(origin: .zero, size: mat.size))
-                move.place(edge, mat)
-                for layer in [wool, edge] { move.set(layer, "contentsScale", 3 / k) }
+            let center = layout.middle.applying(fit)
+            // Fit the sheet once. The frame and the mat only crop the grain underneath.
+            let span = PictureBoard.extent * k
+            let sample = CGRect(x: center.x - span / 2, y: center.y - span / 2, width: span, height: span)
+            if scene.desk != nil { move.place(wood, sample) }
+            if layout.felt {
+                let margin = RenderedEdge.margin
+                let mat = felt.mask == nil ? room : layout.ground.insetBy(dx: -margin, dy: -margin).applying(fit)
+                move.place(felt, mat)
+                move.place(fibres, sample.offsetBy(dx: -mat.minX, dy: -mat.minY))
+                if felt.mask != nil {
+                    outline?.lay(in: CGRect(origin: .zero, size: mat.size), scale: k, move: move)
+                    shadow?.lay(in: mat, scale: k, move: move)
+                }
             }
             if scene.marked { move.place(mark, layout.mark.applying(fit)) }
 
-            let center = layout.middle.applying(fit)
             let paper = CGRect(origin: .zero, size: layout.size).insetBy(dx: -scene.apron, dy: -scene.apron)
             if let player = scene.player {
                 if player.lies(in: self, number: number) {
@@ -741,30 +813,30 @@ private struct PictureBoard: UIViewRepresentable {
         }
 
         private func prepare(_ scene: PreviewScene, feltID: String) {
-            let size = CGSize(width: 1080, height: 1080), scheme = scene.scheme
+            let size = CGSize(width: PictureBoard.extent, height: PictureBoard.extent), scheme = scene.scheme
+            let scale = 1620 / PictureBoard.extent
             if let desk = scene.desk {
-                ExportScene.ready(desk, size, 1.5)
-                PictureBoard.draw(WoodSurface(material: desk), size: size, scheme: scheme, on: wood)
+                ExportScene.ready(desk, size, scale)
+                PictureBoard.draw(WoodSurface(material: desk).environment(\.displayScale, scale),
+                                  size: size, scheme: scheme, scale: scale, on: wood)
             } else {
                 wood.contents = nil
             }
-            let bordered = scene.layout.felt && scene.desk != nil
             if scene.layout.felt {
                 let color = FeltColor.find(feltID, dark: scheme == .dark)
-                PictureBoard.draw(FeltFill(color: color.rgb), size: size, scheme: scheme, on: felt)
+                PictureBoard.draw(FeltFill(color: color.rgb), size: size, scheme: scheme, scale: scale, on: fibres)
             } else {
-                felt.contents = nil
+                fibres.contents = nil
             }
-            if bordered {
-                wool.contents = UIImage(named: "Felt-mask")?.cgImage
-                edge.contents = UIImage(named: "Felt-shade")?.cgImage
-                let cap: CGFloat = (30 + 56) / 320
-                for layer in [wool, edge] {
-                    layer.contentsCenter = CGRect(x: cap, y: cap, width: 1 - 2 * cap, height: 1 - 2 * cap)
-                }
+            let bordered = scene.layout.felt && scene.desk != nil
+            if bordered, outline == nil, let mask = UIImage(named: "Felt-mask")?.cgImage, let shade = UIImage(named: "Felt-shade")?.cgImage {
+                outline = Border(mask)
+                let edge = Border(shade)
+                shadow = edge
+                frame_.layer.insertSublayer(edge.layer, above: felt)
             }
-            felt.mask = bordered && wool.contents != nil ? wool : nil
-            edge.isHidden = felt.mask == nil
+            felt.mask = bordered ? outline?.layer : nil
+            shadow?.layer.isHidden = !bordered
             mark.contents = ExportScene.markGround(felt: scene.layout.felt, desk: scene.desk, feltID: feltID, scheme: scheme)
                 .flatMap { ExportMark.pressed($0, width: 360) }
         }
@@ -833,11 +905,15 @@ private extension PictureBoard.Board {
         let room = CGSize(width: 350, height: 280)
         var layouts = 0, trays = 0
         let sides: [TraySide?] = [nil, .bottom, .top, .right, .left]
-        for pixels in [CGSize(width: 4, height: 5), CGSize(width: 10, height: 300), CGSize(width: 300, height: 10)] {
+        for pixels in [CGSize(width: 4800, height: 6000), CGSize(width: 10, height: 300), CGSize(width: 300, height: 10)] {
             for (felt, desk) in [(true, true), (false, true), (true, false)] {
                 for side in sides {
                     for ratio in ShareRatio.allCases {
                         let layout = ExportScene.layout(pixels: pixels, felt: felt, desk: desk, tray: side, ratio: ratio.value)
+                        let base = ExportScene.layout(pixels: pixels, felt: felt, desk: desk, tray: side, ratio: nil)
+                        precondition(near(base.withRatio(ratio).scale, layout.scale))
+                        let extent = PictureBoard.extent
+                        precondition(CGRect(x: -extent / 2, y: -extent / 2, width: extent, height: extent).contains(layout.crop))
                         let frame = PreviewScene.fitted(layout.canvas, in: room)
                         if let ratio = ratio.value { precondition(near(frame.width / frame.height, ratio)) }
                         precondition(near(frame.midX, room.width / 2) && near(frame.midY, room.height / 2))
@@ -866,13 +942,34 @@ private extension PictureBoard.Board {
             let source = Dictionary(uniqueKeysWithValues: pieces(1200, dishes, 0).map { ($0.id, $0.rect.size) })
             for current in BrushKind.presets.indices {
                 for available in [dishes, [.ink], [.water], []] {
+                    let threshold = CGFloat(318 - (2 - available.count) * 72)
+                    for (a, b) in zip(pieces(threshold - 0.001, available, current), pieces(threshold, available, current)) {
+                        precondition(a.id == b.id && abs(a.rect.width - b.rect.width) < 0.01 && abs(a.rect.height - b.rect.height) < 0.01)
+                        precondition(abs(a.center.x - b.center.x) < 0.01 && abs(a.center.y - b.center.y) < 0.01)
+                    }
                     for length: CGFloat in [1200, 412, 318, 740, 122, 30, 2300] {
                         let items = pieces(length, available, current)
                         let visible = items.filter { !$0.rect.isEmpty }
                         let ids = Set(visible.map(\.id))
                         precondition(ids.count == visible.count && ids.contains(.brush(current)))
                         precondition(items.count == source.count - dishes.count + available.count)
-                        if length <= 412 || length >= 1200 { precondition(ids.contains(.paper) == (length >= 1200)) }
+                        if length >= 1200 || length <= 412 && available == dishes {
+                            precondition(ids.contains(.paper) == (length >= 1200))
+                        }
+                        if upright && length == 412 && available.isEmpty { precondition(ids.contains(.paper)) }
+                        if length <= 122 {
+                            let cross = ExportTray.thickness(length, upright: upright)
+                            let size = upright ? CGSize(width: cross, height: length) : CGSize(width: length, height: cross)
+                            let inset = (TraySurface.rim + 1 / 3) * ExportTray.rimScale(size)
+                            let well = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+                            for (i, item) in visible.enumerated() {
+                                let shown = item.rect.intersection(well)
+                                precondition(!shown.isEmpty)
+                                precondition(near(upright ? shown.height : shown.width, upright ? item.rect.height : item.rect.width))
+                                if length == 30 || dishes.contains(item.id) { precondition(well.contains(item.rect)) }
+                                precondition(!visible.dropFirst(i + 1).contains { item.rect.intersects($0.rect) })
+                            }
+                        }
                         for id in dishes { precondition(ids.contains(id) == available.contains(id)) }
                         for item in items {
                             let rect = item.rect, base = source[item.id]!
