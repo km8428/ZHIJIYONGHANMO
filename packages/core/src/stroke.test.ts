@@ -156,6 +156,87 @@ describe('StrokeEngine without a force sensor', () => {
   });
 });
 
+describe('StrokeEngine with a pen that has no force sensor', () => {
+  /** A pen whose force never changes: written by speed and lingering, as a finger is, but it still leans. */
+  const pen = (x: number, time: number, altitude: number, azimuth: [number, number] = [0.6, 0.8]): BrushSample => ({
+    position: [x, 100], force: 1, altitude, azimuth, time, isPencil: false,
+  });
+  const held = (altitude: number, seconds: number) => {
+    const brush = new BrushState();
+    brush.load = 0.7;
+    const engine = new StrokeEngine(brush);
+    engine.begin(pen(100, 0, altitude));
+    let t = 0;
+    for (let i = 0; i < seconds * 60; i++) engine.tick(1 / 60, (t += 1 / 60));
+    return engine.pose!;
+  };
+
+  it('presses in by lingering, whatever force it reports', () => {
+    expect(held(1.3, 0.3).press).toBeLessThan(0.75);
+    expect(held(1.3, 1.8).press).toBeGreaterThan(0.95);
+  });
+
+  it('still widens when laid over', () => {
+    expect(held(0.3, 1.8).width).toBeGreaterThan(held(1.3, 1.8).width * 1.3);
+  });
+
+  it('ramps entry water on touch-down instead of flooding frame 0', () => {
+    const brush = new BrushState();
+    brush.load = 0.8;
+    const engine = new StrokeEngine(brush);
+    engine.begin(pen(100, 0, 1.2));
+    const firstWater = engine.takeStamps().contact.data[11];
+    let t = 0;
+    for (let i = 0; i < 20; i++) engine.tick(1 / 60, (t += 1 / 60));
+    const later = engine.takeStamps().contact;
+    const laterWater = later.data[(later.count - 1) * STAMP_FLOATS + 11];
+    expect(firstWater).toBeLessThan(laterWater * 0.5);
+  });
+
+  it('catches up stabilizer lag on lift without leaving a gap', () => {
+    const brush = new BrushState();
+    brush.load = 0.7;
+    brush.stabilizer = 0.9;
+    const engine = new StrokeEngine(brush);
+    engine.begin(pen(100, 0, 1.2));
+    let t = 0;
+    let x = 100;
+    for (let i = 0; i < 30; i++) engine.move(pen((x += 6), (t += 1 / 120), 1.2));
+    const beforeEndX = engine.pose!.root[0];
+    expect(x - beforeEndX).toBeGreaterThan(15);
+    engine.end();
+    const { contact } = engine.takeStamps();
+    let maxX = -Infinity;
+    for (let i = 0; i < contact.count; i++) maxX = Math.max(maxX, contact.data[i * STAMP_FLOATS + 2]);
+    expect(maxX).toBeGreaterThanOrEqual(x - 2);
+  });
+
+  it('does not snap to finger lean when held briefly upright mid-stroke', () => {
+    const brush = new BrushState();
+    brush.load = 0.7;
+    const engine = new StrokeEngine(brush);
+    engine.begin(pen(100, 0, 1.2, [0.6, 0.8]));
+    let t = 0;
+    for (let i = 0; i < 20; i++) engine.move(pen(100 + i * 2, (t += 1 / 120), 1.2, [0.6, 0.8]));
+    // Briefly upright: azimuth drops to zero while pausing.
+    for (let i = 0; i < 30; i++) engine.move(pen(140, (t += 1 / 120), Math.PI / 2, [0, 0]));
+    const penTipY = engine.pose!.tip[1];
+
+    const fingerBrush = new BrushState();
+    fingerBrush.load = 0.7;
+    const fingerEngine = new StrokeEngine(fingerBrush);
+    fingerEngine.begin(pen(100, 0, Math.PI / 2, [0, 0]));
+    t = 0;
+    for (let i = 0; i < 20; i++) fingerEngine.move(pen(100 + i * 2, (t += 1 / 120), Math.PI / 2, [0, 0]));
+    for (let i = 0; i < 30; i++) fingerEngine.move(pen(140, (t += 1 / 120), Math.PI / 2, [0, 0]));
+    const fingerTipY = fingerEngine.pose!.tip[1];
+
+    // Finger drifts upward-left (tip.y < 100); upright pen stays on the stroke line (tip.y == 100).
+    expect(fingerTipY).toBeLessThan(95);
+    expect(Math.abs(penTipY - 100)).toBeLessThan(1);
+  });
+});
+
 describe('StrokeEngine lifting off without a force sensor', () => {
   const touch = (x: number, time: number): BrushSample => ({ position: [x, 100], force: 0, altitude: Math.PI / 2, azimuth: [0, 0], time, isPencil: false });
   /** Writes a line to the right at 15 cm/s, waits `hold` seconds, lifts, and returns the widths laid along it. */

@@ -769,8 +769,12 @@ final class InkstoneView: MTKView, MTKViewDelegate {
                 direction = SIMD2(Float(az.dx), Float(az.dy))
             }
             foreshorten = max(0.45, cos(Float(touch.altitudeAngle)))
-            let force = touch.maximumPossibleForce > 0 ? Float(touch.force / touch.maximumPossibleForce) : 0
-            press += (min(1, force * 1.8) - press) * 0.4
+            if PencilForceSense.savedIsFlat || touch.maximumPossibleForce <= 0 {
+                press += (0.55 - press) * 0.3
+            } else {
+                let force = Float(touch.force / touch.maximumPossibleForce)
+                press += (min(1, force * 1.8) - press) * 0.4
+            }
         } else {
             press += (0.55 - press) * 0.3
         }

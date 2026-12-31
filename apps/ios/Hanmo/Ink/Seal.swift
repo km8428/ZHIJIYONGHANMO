@@ -211,7 +211,7 @@ struct SealPress {
 
     @MainActor
     mutating func begin(_ touch: UITouch) {
-        isPencil = touch.type == .pencil
+        isPencil = touch.type == .pencil && !PencilForceSense.savedIsFlat && touch.maximumPossibleForce > 0
         value = 0
         aim = 0
         settled = nil
