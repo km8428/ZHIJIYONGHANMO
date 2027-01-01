@@ -136,7 +136,9 @@ extension SealArt {
                 let o = (y * width + x) * 4
                 return SIMD4(Float(rgba[o]), Float(rgba[o + 1]), Float(rgba[o + 2]), Float(rgba[o + 3]))
             }
-            let p = (at(x0, y0) * (1 - fx) + at(x1, y0) * fx) * (1 - fy) + (at(x0, y1) * (1 - fx) + at(x1, y1) * fx) * fy
+            let top = at(x0, y0) * (1 - fx) + at(x1, y0) * fx
+            let bottom = at(x0, y1) * (1 - fx) + at(x1, y1) * fx
+            let p = top * (1 - fy) + bottom * fy
             // Kept with its colour already thinned by how much of it there is.
             let a = p.w / 255
             return (a > 0.001 ? SIMD3(p.x, p.y, p.z) / a : .zero, a)
