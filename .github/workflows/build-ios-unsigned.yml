@@ -24,17 +24,14 @@ jobs:
       - name: Build app (unsigned)
         working-directory: ./apps/ios
         run: |
-          xcodebuild build \
-            -project Hanmo.xcodeproj \
+          xcodebuild -project Hanmo.xcodeproj \
             -scheme Hanmo \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination "generic/platform=iOS" \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            -quiet
+            build
 
       - name: Package into IPA
         working-directory: ./apps/ios
