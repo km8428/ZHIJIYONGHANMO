@@ -1151,7 +1151,11 @@ final class InkstoneView: MTKView, MTKViewDelegate {
                     let ring: Float = 2 * .pi * 2.2
                     for _ in 0..<2 {
                         let h = Self.stepDT * 0.5
-                        sloshSpeed += (sway * 5 * ring * ring - slosh * ring * ring - sloshSpeed * 0.26 * ring) * h
+                        let ring2 = ring * ring
+                        let a = sway * 5 * ring2
+                        let b = slosh * ring2
+                        let c = sloshSpeed * 0.26 * ring
+                        sloshSpeed += (a - b - c) * h
                         slosh += sloshSpeed * h
                     }
                     if !swinging && sway == .zero {
