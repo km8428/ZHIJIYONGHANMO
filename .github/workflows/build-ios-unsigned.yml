@@ -9,13 +9,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      # --- 新增：设置Xcode版本 ---
-      - name: Setup Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '27.1' # 可以尝试 '26.1'、'26.0'，或 'latest-stable'
-
+        
       - name: Install XcodeGen
         run: brew install xcodegen
         
