@@ -126,6 +126,9 @@ export class PaperScene implements Drawable {
   /** 特效：雪, while it snows on the sheet. */
   private snow: SnowLayer | null = null;
   private sinceWet = 0;
+  /** Seconds elapsed after a playback finished its last stroke, for snow settling convergence. */
+  private snowOver = 0;
+  private static readonly SNOW_SETTLING = 1.2;
   /**
    * While it snows the sheet is drawn again every frame, though all that moves is the snow. So
    * the sheet as it is without its snow is kept here, in screen pixels, and only the parts of it
@@ -137,8 +140,9 @@ export class PaperScene implements Drawable {
   /** Where flakes fall (device px), and whether any were drawn there last frame. */
   private flakeBox: IRect | null = null;
   private flakesDrawn = false;
-  /** How much of the lying snow the kept picture shows. */
+  /** How much of the lying snow the kept picture shows, and whether any lying snow is in it. */
   private keptShown = -1;
+  private keptHasSnow = false;
   /**
    * Glass lying over the desk (device px), set by whoever lays it. Whatever changes under a glass
    * has all of it drawn again, so flakes, which move every frame, keep clear of the large ones.
@@ -188,8 +192,14 @@ export class PaperScene implements Drawable {
     this.engine.pxPerCM = size.pxPerCM;
     this.zoom = 1;
     this.pan = { x: 0, y: 0 };
-    this.snow?.layOut(size.width, size.height, this.snowSettled);
+    const blank = !ink && !fine;
+    this.snow?.layOut(size.width, size.height, blank ? 0 : this.snowSettled, blank);
     this.snowSettled = 0;
+    this.snowOver = 0;
+    this.keptHasSnow = false;
+    this.keptShown = -1;
+    this.stale = null;
+    this.flakesDrawn = false;
     this.sheetCM = { w: widthCM, h: heightCM };
     this.drawDecor();
     this.changed();
@@ -245,18 +255,21 @@ export class PaperScene implements Drawable {
     this.kept = null;
     this.stale = null;
     this.keptShown = -1;
+    this.keptHasSnow = false;
+    this.flakesDrawn = false;
+    this.snowOver = 0;
     this.snowSettled = 0;
     if (size !== null) {
       this.snow = new SnowLayer(this.renderer.gl, this.renderer, size);
-      if (this.renderer.width > 0) this.snow.layOut(this.renderer.width, this.renderer.height, settled);
-      else this.snowSettled = settled;
+      this.snowSettled = settled;
+      if (this.renderer.width > 0) this.snow.layOut(this.renderer.width, this.renderer.height, settled, false);
     }
     this.wake(true);
   }
 
-  /** It snows on the sheet (and not while a recording plays on it). */
+  /** It snows on the sheet (both on the desk and while a recording plays on it). */
   private get snowing() {
-    return this.snow && !this.player ? this.snow : null;
+    return this.snow;
   }
 
   get hasSnow() {
@@ -566,11 +579,31 @@ export class PaperScene implements Drawable {
   play(recording: InkRecording) {
     const r = this.renderer;
     if (r.width === 0) return;
+    const blank = recording.fromBlank !== false;
     this.engine.cancel();
-    r.clear();
-    this.player = new InkPlayer(recording, r.width / Math.max(1, recording.width));
+    if (blank) r.clear();
+    this.player = new InkPlayer(
+      recording,
+      r.width / Math.max(1, recording.width),
+      r.height / Math.max(1, recording.height),
+    );
     this.playbackPaused = false;
     this.playSimClock = 0;
+    this.snowOver = 0;
+    this.rubbedBoxes = [];
+    this.stale = null;
+    this.keptShown = -1;
+    this.keptHasSnow = false;
+    this.flakesDrawn = false;
+    this.sinceWet = 0;
+    this.lastFrame = 0;
+    this.lastSim = 0;
+    if (this.snow) {
+      this.snow.layOut(r.width, r.height, 0, blank);
+      const speed = Number.isFinite(this.playbackSpeed) && this.playbackSpeed > 0 ? this.playbackSpeed : 1;
+      this.snow.times = speed;
+      this.snow.due = this.player.duration / speed + PaperScene.SNOW_SETTLING;
+    }
     this.changed();
   }
 
@@ -955,14 +988,14 @@ export class PaperScene implements Drawable {
     const t = now();
     const frozenPlayback = !!this.player && this.playbackPaused;
     const liveInk = !frozenPlayback && (this.engine.isActive || this.renderer.isWet);
+    const liveSnow = !frozenPlayback && !!this.snowing?.isLive;
     return (
       !this.disposed &&
-      (!!this.snowing?.isLive ||
+      (liveSnow ||
         liveInk ||
         !!this.demo ||
         this.isPlaying ||
-        t - this.lastActivity <= 0.4 ||
-        t - this.lastInput < 0.3 ||
+        (!frozenPlayback && (t - this.lastActivity <= 0.4 || t - this.lastInput < 0.3)) ||
         this.needsFull)
     );
   }
@@ -1001,13 +1034,15 @@ export class PaperScene implements Drawable {
       }
     };
     const retiredBoxes: Box[] = [];
+    let cleared = false;
 
     if (player) {
       if (frozenPlayback) {
         this.lastSim = t;
       } else {
+        const speed = Number.isFinite(this.playbackSpeed) && this.playbackSpeed > 0 ? this.playbackSpeed : 1;
         const playerRunning = player.clock < player.duration;
-        const totalSim = dt * this.playbackSpeed;
+        const totalSim = dt * speed;
         if (totalSim > 0 && (playerRunning || r.isWet)) {
           // Slice playback time strictly below `PaperRenderer` cap (8/240s) so `8×` replay
           // preserves 100% of capillary diffusion time and interleaves stamps with simulation.
@@ -1019,7 +1054,10 @@ export class PaperScene implements Drawable {
             if (player.clock < player.duration) {
               const res = player.advance(sliceDt, this.engine, r, this.playSimClock);
               this.rubbedBoxes.push(...res.rubbed);
-              if (res.cleared) this.needsFull = true;
+              if (res.cleared) {
+                this.needsFull = true;
+                cleared = true;
+              }
               this.lastActivity = t;
               this.lastInput = t;
             }
@@ -1052,15 +1090,6 @@ export class PaperScene implements Drawable {
     const boxes: Box[] = [];
     const snow = this.snowing;
     if (snow) {
-      // Where the ink changed, the snow looks again at what it lies on. Wet ink creeps, so its
-      // tiles are looked at now and then too.
-      if (stampBounds) snow.inkChanged(stampBounds);
-      for (const b of this.rubbedBoxes) snow.inkChanged(b);
-      for (const b of retiredBoxes) snow.inkChanged(b);
-      if (t - this.sinceWet > 0.33) {
-        this.sinceWet = t;
-        for (const b of r.wetRects) snow.inkChanged(b);
-      }
       // Flakes fall over the sheet alone, as much of it as shows: over the desk too they would
       // have all of the screen, and every glass on it, drawn again each frame. For the same reason
       // they stop short of a large glass lying over the sheet, as if they fell behind it.
@@ -1089,23 +1118,70 @@ export class PaperScene implements Drawable {
       }
       this.flakeBox = size(box) > 0 ? box : null;
       const kx = r.width / Math.max(sr.w * d, 1e-6), ky = r.height / Math.max(sr.h * d, 1e-6);
-      snow.advance(dt, t, {
+      const visibleBox: Box = {
         x0: (box.x0 - sr.x * d) * kx,
         y0: (box.y0 - sr.y * d) * ky,
         x1: (box.x1 - sr.x * d) * kx,
         y1: (box.y1 - sr.y * d) * ky,
-      }, {
+      };
+      const viewBox: Box = {
         // The whole view, for the flakes out of focus: they belong to the lens, not the sheet.
         x0: (a.x - sr.x) * d * kx,
         y0: (a.y - sr.y) * d * ky,
         x1: (a.x + a.w - sr.x) * d * kx,
         y1: (a.y + a.h - sr.y) * d * ky,
-      });
-      this.lastActivity = t;
-      // Snow that settled, slid or was knocked off: the sheet's picture changes there.
-      boxes.push(...snow.takeChanged());
-      // And it comes over a moment, all of it at once.
-      if (snow.shown !== this.keptShown) full = true;
+      };
+      if (frozenPlayback) {
+        snow.setView(viewBox);
+      } else {
+        // Where the ink changed, the snow looks again at what it lies on. Wet ink creeps, so its
+        // tiles are looked at now and then too.
+        if (cleared) {
+          snow.inkChanged();
+        } else {
+          if (stampBounds) snow.inkChanged(stampBounds);
+          for (const b of this.rubbedBoxes) snow.inkChanged(b);
+          for (const b of retiredBoxes) snow.inkChanged(b);
+          if (t - this.sinceWet > 0.33) {
+            this.sinceWet = t;
+            for (const b of r.wetRects) snow.inkChanged(b);
+          }
+        }
+        if (player) {
+          const speed = Number.isFinite(this.playbackSpeed) && this.playbackSpeed > 0 ? this.playbackSpeed : 1;
+          const isOver = player.isFinished && player.clock >= player.duration;
+          const snowStep = Math.min(dt, 0.05);
+          this.snowOver = isOver ? this.snowOver + snowStep : 0;
+          if (!isOver) {
+            snow.times = speed;
+            snow.due = Math.max(0, player.duration - player.clock) / speed + PaperScene.SNOW_SETTLING;
+          } else if (this.snowOver < PaperScene.SNOW_SETTLING) {
+            const frac = this.snowOver / PaperScene.SNOW_SETTLING;
+            snow.times = speed + (1 - speed) * frac;
+            snow.due = Math.max(0, PaperScene.SNOW_SETTLING - this.snowOver);
+          } else {
+            snow.times = 1;
+            snow.due = null;
+          }
+        } else {
+          snow.times = 1;
+          snow.due = null;
+        }
+        snow.advance(dt, t, visibleBox, viewBox);
+        this.lastActivity = t;
+        // Snow that settled, slid or was knocked off: the sheet's picture changes there.
+        boxes.push(...snow.takeChanged());
+        // Opacity fade-in only touches the kept FBO once lying snow actually exists in it.
+        if (snow.shown !== this.keptShown) {
+          if (this.keptHasSnow) {
+            const sb = snow.snowBounds;
+            if (snow.hasSnow && sb) boxes.push(sb);
+            else full = true;
+          } else {
+            this.keptShown = snow.shown;
+          }
+        }
+      }
     }
 
     if (!full) {
@@ -1147,7 +1223,7 @@ export class PaperScene implements Drawable {
       if (full || !this.stale || this.stale.length + rects.length > 48) this.stale = null;
       else this.stale.push(...rects);
       const falling = snow.falling;
-      if ((falling || this.flakesDrawn) && this.flakeBox) rects.push(this.flakeBox);
+      if (!frozenPlayback && (falling || this.flakesDrawn) && this.flakeBox) rects.push(this.flakeBox);
       this.flakesDrawn = falling;
     }
     return { full, rects };
@@ -1180,6 +1256,7 @@ export class PaperScene implements Drawable {
     if (kept.key !== key) this.stale = null;
     kept.key = key;
     const boxes: IRect[] = [];
+    const fullKept = !this.stale;
     if (!this.stale) boxes.push({ x0: 0, y0: 0, x1: cw, y1: ch });
     else {
       for (const s of this.stale) {
@@ -1200,15 +1277,23 @@ export class PaperScene implements Drawable {
       }
       const inKept: [number, number, number, number] = [rect[0] - ox, rect[1] - oy, rect[2], rect[3]];
       r.composite(inKept, cw, ch, true, true, boxes);
-      // The snow lying on the strokes, over the sheet alone.
-      gl.bindFramebuffer(gl.FRAMEBUFFER, kept.target.fbo);
-      for (const q of boxes) {
-        const x0 = Math.max(q.x0, Math.floor(inKept[0])), y0 = Math.max(q.y0, Math.floor(inKept[1]));
-        const x1 = Math.min(q.x1, Math.ceil(inKept[0] + inKept[2])), y1 = Math.min(q.y1, Math.ceil(inKept[1] + inKept[3]));
-        if (x1 <= x0 || y1 <= y0) continue;
-        gl.enable(gl.SCISSOR_TEST);
-        gl.scissor(x0, ch - y1, x1 - x0, y1 - y0);
-        snow.drawLying(inKept, cw, ch, snow.shown);
+      // The snow lying on the strokes, over the sheet alone (batched in a single pipeline bind).
+      if (snow.hasSnow && snow.shown > 0) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, kept.target.fbo);
+        const lyingBoxes: IRect[] = [];
+        for (const q of boxes) {
+          const x0 = Math.max(q.x0, Math.floor(inKept[0])), y0 = Math.max(q.y0, Math.floor(inKept[1]));
+          const x1 = Math.min(q.x1, Math.ceil(inKept[0] + inKept[2])), y1 = Math.min(q.y1, Math.ceil(inKept[1] + inKept[3]));
+          if (x1 > x0 && y1 > y0) lyingBoxes.push({ x0, y0, x1, y1 });
+        }
+        if (lyingBoxes.length) {
+          snow.drawLying(inKept, cw, ch, snow.shown, lyingBoxes);
+          this.keptHasSnow = true;
+        } else if (fullKept) {
+          this.keptHasSnow = false;
+        }
+      } else if (fullKept || !snow.hasSnow) {
+        this.keptHasSnow = false;
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, viewW, viewH);

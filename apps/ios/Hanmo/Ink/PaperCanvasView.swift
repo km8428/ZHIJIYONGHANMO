@@ -650,7 +650,7 @@ final class PaperCanvasView: MTKView, MTKViewDelegate {
         renderer?.beginUndoStep(wholeSheet: true, tag: recorder.clear())
         renderer?.clear()
         // What lies on the old sheet goes with it, rather than drop onto the new one.
-        if let renderer { effect?.layOut(width: renderer.width, height: renderer.height) }
+        if let renderer { effect?.layOut(width: renderer.width, height: renderer.height, blank: true) }
         syncController()
         wake()
     }

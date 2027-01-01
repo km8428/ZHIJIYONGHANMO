@@ -1,4 +1,6 @@
+import Metal
 import SwiftUI
+import simd
 
 /// The writing from its first stroke to its last, small: made on a sheet of its own, so that the
 /// one being watched is left alone.
@@ -9,12 +11,27 @@ final class CoverFrames: ObservableObject {
 
     @Published private(set) var images: [UIImage] = []
 
-    func make(_ artwork: Artwork, recording: InkRecording, copybookImage: UIImage?, guides: Bool, copybook: Bool) async {
+    func make(_ artwork: Artwork, recording: InkRecording, copybookImage: UIImage?, guides: Bool, copybook: Bool, effect: SheetEffect? = nil) async {
         guard let made = await ReplayClip.sheet(for: artwork, copybookImage: copybookImage, longest: 300), !Task.isCancelled else { return }
         let stage = WritingStage(renderer: made.renderer, pxPerCM: made.pxPerCM, recording: recording, canGoBack: false)
+        stage.guides = guides
+        stage.copybook = copybook
         // Over in a few seconds of the ink's time, whatever the writing took.
         let duration = stage.player.duration, speed = max(1, duration / 8)
+        let rw = made.renderer.width, rh = made.renderer.height
+        let fit = min(1.0, 300.0 / Double(max(1, max(rw, rh))))
+        let tw = max(2, Int((Double(rw) * fit).rounded())), th = max(2, Int((Double(rh) * fit).rounded()))
+        let device = made.renderer.device
+        let visible = (min: SIMD2<Float>(0, 0), max: SIMD2<Float>(Float(rw), Float(rh)))
+        let all = SIMD4<Float>(0, 0, Float(tw), Float(th))
+        var shared: MTLTexture?
+        if let effect {
+            stage.resize(width: tw, height: th)
+            stage.setEffect(effect)
+            shared = ReplayClip.shared(device, tw, th)
+        }
         var images: [UIImage] = []
+        var prevClock = 0.0
         for i in 0..<Self.count {
             let clock = duration * Double(i) / Double(Self.count - 1)
             while !stage.seek(to: clock, speed: speed, within: 0.006) {
@@ -22,8 +39,28 @@ final class CoverFrames: ObservableObject {
                 try? await Task.sleep(for: .milliseconds(8))
                 guard !Task.isCancelled else { return }
             }
-            guard let image = made.renderer.image(maxSide: 300, guides: guides, copybook: copybook) else { return }
-            images.append(image)
+            if let shared, let cb = made.renderer.queue.makeCommandBuffer() {
+                // Frame 0 uses 0.4s so SnowLayer's 0.4s fade-in reaches full opacity immediately.
+                let stepDT = i == 0 ? 0.4 : max(0.05, (clock - prevClock) / speed) + (i == Self.count - 1 ? 1.2 : 0)
+                stage.advanceEffect(stepDT, visible: visible, into: cb, sync: true)
+                stage.paint(into: cb, drying: true)
+                guard let sheet = stage.sheet, let blit = cb.makeBlitCommandEncoder() else { return }
+                blit.copy(from: sheet, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                          sourceSize: MTLSize(width: tw, height: th, depth: 1),
+                          to: shared, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+                blit.endEncoding()
+                stage.effect?.encode(into: cb, target: shared, rect: all)
+                let ok = await withCheckedContinuation { next in
+                    cb.addCompletedHandler { next.resume(returning: $0.status == .completed) }
+                    cb.commit()
+                }
+                guard ok, let cg = ReplayClip.image(shared, clear: made.renderer.diamond) else { return }
+                images.append(UIImage(cgImage: cg))
+            } else {
+                guard let image = made.renderer.image(maxSide: 300, guides: guides, copybook: copybook) else { return }
+                images.append(image)
+            }
+            prevClock = clock
             await Task.yield()
             guard !Task.isCancelled else { return }
         }

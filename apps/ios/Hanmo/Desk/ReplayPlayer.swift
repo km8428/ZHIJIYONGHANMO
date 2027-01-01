@@ -64,6 +64,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
     /// A finger is on the bar: the writing waits for it.
     private var held = false
     private var stale = true
+    private var effectStale = true
     private var frames = 0
     private var visible: (min: SIMD2<Float>, max: SIMD2<Float>) = (.zero, .zero)
     private var place = SIMD4<Float>(0, 0, 1, 1)
@@ -83,11 +84,21 @@ final class ReplayPlayer: NSObject, ObservableObject {
         sheet.onWindow = { [weak self] in self?.windowChanged() }
     }
 
+    private var isAffected: Bool {
+        stage?.effect != nil && !effect.isHidden && effect.metal.drawableSize.width > 1
+    }
+
+    private var isRestingAmbient: Bool {
+        !playing && !held && goal == nil && time >= length - 1e-6 && isAffected && stage?.effect?.pace != nil
+    }
+
     private func windowChanged() {
         guard stage != nil else { return }
         if sheet.window != nil {
-            if stale || playing || goal != nil || stage?.effect?.pace != nil { wake() }
-        } else if paused || !playing || held {
+            if stale || (effectStale && isAffected) || playing || goal != nil || isRestingAmbient || stage?.effectHasPendingWork == true {
+                wake()
+            }
+        } else {
             link?.isPaused = true
         }
     }
@@ -126,6 +137,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
     func set(effect wanted: SheetEffect?) {
         stage?.setEffect(wanted)
         effect.isHidden = wanted == nil
+        effectStale = wanted != nil
         wake()
     }
 
@@ -209,6 +221,7 @@ final class ReplayPlayer: NSObject, ObservableObject {
 
     private func redraw() {
         stale = true
+        effectStale = true
         wake()
     }
 
@@ -241,21 +254,24 @@ final class ReplayPlayer: NSObject, ObservableObject {
         last = now
         if paused {
             // The sheet is there as it stands, for all that nothing goes on on it.
-            if stale, sheet.window != nil { draw(0) }
+            if stale, sheet.window != nil { draw(0, active: false, ambient: false) }
             link.isPaused = !stale || sheet.window == nil
             return
         }
         #if DEBUG
         if let probe = stage.probe { dt = probe.frameDT(real: dt) }
         #endif
+        var stepped = false
         if let goal {
             // Another tick, if it is far.
             if stage.seek(to: goal * speed, speed: speed, within: 0.009) {
                 time = goal
                 self.goal = nil
             }
+            effectStale = isAffected
         } else if playing, !held {
             stage.step(dt, speed: speed)
+            stepped = true
             time = min(length, time + dt)
             if time >= length {
                 playing = false
@@ -269,17 +285,30 @@ final class ReplayPlayer: NSObject, ObservableObject {
             shown = now
             tell()
         }
-        draw(dt)
-        if goal == nil, !playing || held, stage.effect?.pace == nil, !stale || sheet.window == nil, told { link.isPaused = true }
+        let active = stepped || (playing && !held) || goal != nil
+        let ambient = !active && isRestingAmbient
+        draw((active || ambient) ? dt : 0, active: active, ambient: ambient)
+        let pending = isAffected && stage.effectHasPendingWork
+        if goal == nil, !active, !ambient, !pending, (!stale && !effectStale) || sheet.window == nil, told {
+            link.isPaused = true
+        }
     }
 
-    private func draw(_ dt: Double) {
-        guard let stage, let scene, let cb = stage.renderer.queue.makeCommandBuffer() else { return }
-        frames += 1
-        let affected = stage.effect != nil && !effect.isHidden && effect.metal.drawableSize.width > 1
-        if affected { stage.advanceEffect(dt, visible: visible, into: cb) }
+    private func draw(_ dt: Double, active: Bool = true, ambient: Bool = false) {
+        guard let stage, let scene else { return }
+        let affected = isAffected
+        if !affected { effectStale = false }
+        let pending = affected && stage.effectHasPendingWork
+        let drawEffect = affected && (active || ambient || effectStale || pending)
+        let nextFrame = frames + 1
+        let drying = active && nextFrame % 3 == 0
+        let needsSheet = stale || stage.needsPaint(drying: drying)
+        guard needsSheet || drawEffect else { return }
+        guard let cb = stage.renderer.queue.makeCommandBuffer() else { return }
+        frames = nextFrame
+        if drawEffect { stage.advanceEffect(dt, visible: visible, into: cb, ambient: ambient) }
         // Drying is slow to the eye: twenty times a second is plenty.
-        let changed = stage.paint(into: cb, drying: frames % 3 == 0)
+        let changed = needsSheet ? stage.paint(into: cb, drying: drying) : false
         if changed || stale, let picture = stage.sheet {
             if sheet.window != nil, let drawable = sheet.metal.nextDrawable() {
                 scene.draw(sheet: picture, into: cb, target: drawable.texture)
@@ -289,16 +318,11 @@ final class ReplayPlayer: NSObject, ObservableObject {
                 stale = true
             }
         }
-        if affected, effect.window != nil, let drawable = effect.metal.nextDrawable() {
+        if drawEffect, effect.window != nil, let drawable = effect.metal.nextDrawable() {
             let target = drawable.texture, w = Float(target.width), h = Float(target.height)
-            let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = target
-            pass.colorAttachments[0].loadAction = .clear
-            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-            pass.colorAttachments[0].storeAction = .store
-            cb.makeRenderCommandEncoder(descriptor: pass)?.endEncoding()
-            stage.effect?.encode(into: cb, target: target, rect: SIMD4(place.x * w, place.y * h, place.z * w, place.w * h))
+            stage.effect?.encode(into: cb, target: target, rect: SIMD4(place.x * w, place.y * h, place.z * w, place.w * h), clear: true)
             cb.present(drawable)
+            effectStale = stage.effectHasPendingWork
         }
         cb.commit()
     }

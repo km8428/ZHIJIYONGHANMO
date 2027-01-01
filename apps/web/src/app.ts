@@ -8,7 +8,7 @@ import { GalleryScreen, type Shade } from './gallery/gallery';
 import { Compositor, type Rect } from './gfx/compositor';
 import type { Sprite } from './gfx/sprites';
 import { UI } from './gfx/ui';
-import { inkstoneShaders, paperShaders, prebuild, sheetShaders } from '@hanmo/render';
+import { inkstoneShaders, paperShaders, prebuild, sheetShaders, snowShaders } from '@hanmo/render';
 import { noteActivity, setAway, whenIdle } from './activity';
 import { frameMeter } from './perf';
 import { EMBED, engagedWithApp, firstEngaged, pixelRatio, tellReady, tellScreen } from './embed';
@@ -115,7 +115,7 @@ export class App {
     if (EMBED) await firstEngaged;
     const gl = this.gfx.gl;
     // The two a blank sheet is painted with come first: 铺纸 shows one as soon as it opens.
-    for (const [vs, fs] of [...sheetShaders(), ...paperShaders(), ...inkstoneShaders()]) {
+    for (const [vs, fs] of [...sheetShaders(), ...paperShaders(), ...inkstoneShaders(), ...snowShaders()]) {
       await new Promise((resolve) => setTimeout(resolve, 40));
       await whenIdle();
       if (gl.isContextLost()) return;

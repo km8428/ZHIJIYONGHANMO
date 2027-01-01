@@ -33,6 +33,7 @@ export class PlaybackScreen {
     this.paper.setPaper(findPaper(artwork.paperID));
     this.paper.setGuide(artwork.guide);
     this.paper.setDecor(artwork.decor);
+    if (artwork.snow) this.paper.setSnow(artwork.snow.size, 0);
   }
 
   dispose() {
@@ -61,6 +62,7 @@ export class PlaybackScreen {
       this.loaded = true;
     }
     if (p.ready && p.active) {
+      p.avoid = this.gfx.glassRegions();
       const res = p.step();
       if (res.full) this.gfx.report('paper', p.bounds);
       for (const r of res.rects) this.gfx.reportDevice('paper', r);

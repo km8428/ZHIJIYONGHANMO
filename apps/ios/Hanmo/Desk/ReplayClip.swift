@@ -86,7 +86,7 @@ struct ReplayClip {
             guard !Task.isCancelled else { return false }
             if i > 0 { for _ in 0..<steps { stage.step(dt / Double(steps), speed: speed) } }
             guard let texture = await target(device, i), let cb = stage.renderer.queue.makeCommandBuffer() else { return false }
-            stage.advanceEffect(dt, visible: visible, into: cb)
+            stage.advanceEffect(dt, visible: visible, into: cb, sync: true)
             stage.paint(into: cb, drying: true)
             guard let picture = stage.sheet else { return false }
             scene.draw(ground: ground, sheet: picture, at: place, effect: stage.effect, light: light, seconds: Double(i) * dt, into: cb, target: texture)
@@ -107,10 +107,11 @@ struct ReplayClip {
         d.storageMode = .shared
         return device.makeTexture(descriptor: d)
     }
-    static func image(_ texture: MTLTexture) -> CGImage? {
+    /// `clear` keeps what is see-through: round a 斗方 there is no paper.
+    static func image(_ texture: MTLTexture, clear: Bool = false) -> CGImage? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: texture.width, height: texture.height, bitsPerComponent: 8, bytesPerRow: texture.width * 4, space: space,
-                                      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | (clear ? CGImageAlphaInfo.premultipliedFirst : .noneSkipFirst).rawValue),
               let data = context.data else { return nil }
         texture.getBytes(data, bytesPerRow: context.bytesPerRow, from: MTLRegionMake2D(0, 0, texture.width, texture.height), mipmapLevel: 0)
         return context.makeImage()
@@ -128,7 +129,7 @@ struct ReplayClip {
                 if texture == nil { texture = Self.shared(device, width, height) }
                 return texture
             }, done: { i in
-                guard let frame = texture.flatMap(Self.image) else { return false }
+                guard let frame = texture.flatMap({ Self.image($0) }) else { return false }
                 writer.add(frame, at: i)
                 return true
             }, progress: progress) else { return .failed }

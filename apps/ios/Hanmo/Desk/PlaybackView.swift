@@ -21,7 +21,8 @@ struct PlaybackView: View {
     // What is in the picture is set as for sharing one.
     @AppStorage("shareHideGuides") private var hideGuides = false
     @AppStorage("shareHideCopybook") private var hideCopybook = false
-    @AppStorage("shareHideEffects") private var hideEffects = false
+    /// Session-local so hiding desk light in SharePanel or on a plain work never silently strips a work's snow/moss.
+    @State private var hideEffects = false
     @AppStorage("shareFelt") private var showFelt = false
     @AppStorage("shareDesk") private var showDesk = false
     @AppStorage("shareTornEdge") private var tornEdge = true
@@ -62,7 +63,6 @@ struct PlaybackView: View {
         // there is its own, and leaves what a page of a work's own begins with alone.
         func own(_ key: String) -> String { "welcome." + key }
         _hideGuides = AppStorage(wrappedValue: true, own("shareHideGuides"))
-        _hideEffects = AppStorage(wrappedValue: false, own("shareHideEffects"))
         _showFelt = AppStorage(wrappedValue: true, own("shareFelt"))
         _showDesk = AppStorage(wrappedValue: true, own("shareDesk"))
         _showTray = AppStorage(wrappedValue: true, own("shareTray"))
@@ -192,9 +192,9 @@ struct PlaybackView: View {
                 .labelsHidden()
                 if format == .live {
                     CoverStrip(part: covering, images: covers.images, blank: blank, shape: artwork.widthCM / artwork.heightCM) { player.letGo() }
-                        .task(id: [hideGuides, hideCopybook, blank == nil]) {
+                        .task(id: [hideGuides, hideCopybook, hideEffects, blank == nil]) {
                             guard blank != nil else { return }
-                            await covers.make(artwork, recording: recording, copybookImage: copybookImage, guides: !hideGuides, copybook: !hideCopybook)
+                            await covers.make(artwork, recording: recording, copybookImage: copybookImage, guides: !hideGuides, copybook: !hideCopybook, effect: effect)
                         }
                 } else {
                     ClipQualityRows(format: format, seconds: length(format), layout: layout, replay: true,
