@@ -69,7 +69,12 @@ final class BrushState {
     var dye: SIMD3<Float> {
         guard metal > 0 || chalk > 0 else { return pigment }
         let show = 1 - min(1, metal + chalk)
-        return simd_max(pigment - InkColor.goldPigment * metal, .zero) * (show * show)
+        // 修改后 (示例，需根据 pigment 和 metal 的实际类型调整)
+        // 如果 pigment 和 metal 是 Float，那么整个表达式都应使用 Float 运算
+        let a = pigment - InkColor.gold
+        let b = pigment * metal
+        let maxVal = max(a, b, 0.0) // 使用 Swift 标准库的 max
+        return maxVal * (display * display)
     }
 
     private func mixMetal(_ v: Float) {
