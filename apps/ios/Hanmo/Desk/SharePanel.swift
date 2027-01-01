@@ -48,7 +48,7 @@ struct SharePanel: View {
     @Environment(\.systemScheme) private var system
     @AppStorage("shareFormat") private var stored = ClipFormat.image
     @AppStorage("shareSeconds") private var seconds = 3.0
-    private var quality = ClipQuality()
+    var quality = ClipQuality()
     /// How far along a clip is, while one is being made.
     @State private var progress: Double?
     @State private var preview: UIImage?
