@@ -54,7 +54,7 @@ final class CoverFrames: ObservableObject {
                     cb.addCompletedHandler { next.resume(returning: $0.status == .completed) }
                     cb.commit()
                 }
-                guard ok, let cg = ReplayClip.image(shared) else { return }
+                guard ok, let cg = ReplayClip.image(shared, clear: made.renderer.diamond) else { return }
                 images.append(UIImage(cgImage: cg))
             } else {
                 guard let image = made.renderer.image(maxSide: 300, guides: guides, copybook: copybook) else { return }

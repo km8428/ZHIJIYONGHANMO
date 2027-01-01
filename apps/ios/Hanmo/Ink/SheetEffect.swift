@@ -49,6 +49,8 @@ final class SheetEffects {
     var times: Float = 1
     /// In a playback: the seconds left until all of it is to be there. Nil on the desk, where it takes its time.
     var due: Double?
+    /// In a playback: the picture may be much wider than the sheet, and is snowed on all over.
+    var wide = false
     private var sinceDusted = 0.0
     private var dust: Float = 0
 
@@ -158,6 +160,7 @@ final class SheetEffects {
         guard width > 0 else { return }
         snow?.times = times
         snow?.due = due
+        snow?.wide = wide
         moss?.times = times
         moss?.due = due
         snow?.advance(dt: dt, now: now, visible: visible, renderer: renderer, into: cb, sync: sync)

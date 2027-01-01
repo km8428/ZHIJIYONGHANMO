@@ -186,21 +186,25 @@ final class WritingStage {
 
     /// Moves the effect on by `dt` seconds. `visible` is what is seen of the sheet's plane, in sheet pixels.
     /// Pass `sync: true` in offline export (`ReplayClip`, `CoverFrames`) for deterministic ink sensing.
-    /// Pass `ambient: true` when resting on the finished sheet so air flakes fall at gentle 1x desk pace.
+    /// Pass `ambient: true` when resting on the finished sheet: once the drifts are full, air flakes fall at gentle 1x desk pace.
     func advanceEffect(_ dt: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>), into cb: MTLCommandBuffer,
                        sync: Bool = false, ambient: Bool = false) {
         guard let effect else { return }
+        effect.wide = true
+        // Dragged to the end, the sheet is finished before its drifts are: they fill up as they do
+        // at the end of a playback, and only then does it rest.
+        var resting: Bool { ambient && over >= ReplayPlayer.hold }
         for box in boxes { effect.inkChanged(box) }
         for box in touched { effect.inkChanged(box, byHand: true) }
         if effectWhole {
             effect.inkChanged(urgent: true)
             effectWhole = false
         }
-        if !ambient, painted % 15 == 0 { for box in renderer.wetRects { effect.inkChanged(box) } }
+        if !resting, painted % 15 == 0 { for box in renderer.wetRects { effect.inkChanged(box) } }
         effectClock += max(0, dt)
         if dt <= 0 {
-            effect.times = ambient ? 1 : Float(speed)
-            effect.due = ambient ? nil : max(0, player.duration - player.clock) / speed + max(0, Self.settling - over)
+            effect.times = resting ? 1 : Float(speed)
+            effect.due = resting ? nil : max(0, player.duration - player.clock) / speed + max(0, Self.settling - over)
             effect.advance(dt: 0, now: effectClock, visible: visible, renderer: renderer, into: cb, sync: sync)
             return
         }
@@ -209,8 +213,8 @@ final class WritingStage {
             // It takes no longer steps than this.
             let step = min(0.05, left)
             over = isOver ? over + step : 0
-            effect.times = ambient ? 1 : Float(speed)
-            effect.due = ambient ? nil : max(0, player.duration - player.clock) / speed + max(0, Self.settling - over)
+            effect.times = resting ? 1 : Float(speed)
+            effect.due = resting ? nil : max(0, player.duration - player.clock) / speed + max(0, Self.settling - over)
             effect.advance(dt: step, now: effectClock, visible: visible, renderer: renderer, into: cb, sync: sync)
             left -= step
         }

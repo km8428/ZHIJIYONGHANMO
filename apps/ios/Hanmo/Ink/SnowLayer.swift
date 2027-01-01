@@ -122,6 +122,9 @@ final class SnowLayer {
     var times: Float = 1
     /// The seconds left until the drifts are to be full; nil where they take their time.
     var due: Double?
+    /// More flakes the more there is to see round the sheet, as in a wide picture of a playback.
+    /// Not on the desk, where that changes with every pinch.
+    var wide = false
     /// The drifts are raised a strip of the sheet at a time, in turns.
     private static let strips = 8
     private var strip = 0
@@ -589,7 +592,7 @@ final class SnowLayer {
         if on {
             let visibleArea = max(1, (hi.x - lo.x) * (hi.y - lo.y))
             let sheetArea = max(1, sheetW * sheetH)
-            let areaScale = min(3.0, max(1.0, visibleArea / sheetArea))
+            let areaScale = wide ? min(3.0, max(1.0, visibleArea / sheetArea)) : 1
             let wanted = min(Self.maxSpecks - 512, Int((Float(SnowLook.count(size: size)) * areaScale).rounded()))
             if needsFlakes {
                 needsFlakes = false
