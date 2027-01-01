@@ -480,7 +480,7 @@ struct DeskView: View {
     /// The bowls' size down the side with so many brushes on the rest, were the height all that
     /// held them back.
     private func sideBowl(height: CGFloat, brushes: Int) -> CGFloat {
-        let fixed: CGFloat = 24 + 28 + 22 + 6 * 10 + 20
+        let fixed: CGFloat = 154
         return (height - fixed - BrushDock.height(scale: dockScale, count: brushes)) / 2.71
     }
 
