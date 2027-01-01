@@ -234,7 +234,7 @@ struct PanelSlider: View {
             }
             GeometryReader { geo in
                 let run = max(1, geo.size.width - Self.knob - 4)
-                let x = 2 + Self.knob / 2 + run * part
+                let x: CGFloat = 2 + CGFloat(Self.knob) / 2 + CGFloat(run) * CGFloat(part)
                 let from = 2 + Self.knob / 2 + run * ((origin ?? range.lowerBound) - range.lowerBound) / (range.upperBound - range.lowerBound)
                 ZStack(alignment: .leading) {
                     if let colours {
