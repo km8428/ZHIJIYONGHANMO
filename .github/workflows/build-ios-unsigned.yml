@@ -37,7 +37,7 @@ jobs:
         working-directory: ./apps/ios
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/Hanmo.app Payload/
+          cp -R build/Build/Products/Debug-iphoneos/Hanmo.app Payload/
           zip -r Hanmo-unsigned.ipa Payload
 
       - name: Upload IPA as artifact
