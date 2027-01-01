@@ -86,7 +86,7 @@ struct ReplayClip {
             guard !Task.isCancelled else { return false }
             if i > 0 { for _ in 0..<steps { stage.step(dt / Double(steps), speed: speed) } }
             guard let texture = await target(device, i), let cb = stage.renderer.queue.makeCommandBuffer() else { return false }
-            stage.advanceEffect(dt, visible: visible, into: cb)
+            stage.advanceEffect(dt, visible: visible, into: cb, sync: true)
             stage.paint(into: cb, drying: true)
             guard let picture = stage.sheet else { return false }
             scene.draw(ground: ground, sheet: picture, at: place, effect: stage.effect, light: light, seconds: Double(i) * dt, into: cb, target: texture)

@@ -160,6 +160,7 @@ final class MossLayer {
     var on = true
     private var opacity: Float = 0
     var isLive: Bool { on || opacity > 0 }
+    var hasPendingWork: Bool { sensing || awaiting != nil }
 
     /// So many times faster than that clock it grows at the least.
     var haste: Float = 1
@@ -386,10 +387,34 @@ final class MossLayer {
 
     // MARK: Each frame
 
-    func advance(dt: Double, now: Double, renderer: PaperRenderer, into cb: MTLCommandBuffer) {
+    /// Synchronously rebuilds moss for a rewound playback state without shedding clumps.
+    func rewind(capFill: Float, renderer: PaperRenderer) {
+        guard sheetW > 0, let cover else { return }
+        generation += 1
+        sensing = false
+        dirty = nil
+        lastSense = -1
+        growthClock = 0
+        clearClumps()
+        ink.withUnsafeMutableBytes { _ = memset($0.baseAddress!, 0, $0.count) }
+        awaiting = max(0, min(1, capFill))
+        if let senseCB = renderer.queue.makeCommandBuffer() {
+            renderer.encodeInkCover(into: senseCB, target: cover,
+                                    scissor: MTLScissorRect(x: 0, y: 0, width: cols, height: rows))
+            senseCB.commit()
+            senseCB.waitUntilCompleted()
+            take((0, 0, cols, rows), from: cover)
+        }
+    }
+
+    func advance(dt: Double, now: Double, renderer: PaperRenderer, into cb: MTLCommandBuffer, sync: Bool = false) {
         guard sheetW > 0 else { return }
-        let step = Float(min(dt, 0.05))
-        opacity = max(0, min(1, opacity + step / 0.6 * (on ? 1 : -1)))
+        let step = Float(max(0, min(dt, 0.05)))
+        if step > 0 {
+            opacity = max(0, min(1, opacity + step / 0.6 * (on ? 1 : -1)))
+        } else if on, opacity == 0 {
+            opacity = 1
+        }
         if !isLive { mossCache = nil }
         clock += step
         let damp: Float = look.dew ? 1 : 0
@@ -397,7 +422,7 @@ final class MossLayer {
             dew = damp > dew ? min(1, dew + step / 2.5) : max(0, dew - step / 0.8)
             if dew > 0, !dropsBuilt { stale = true }
         }
-        read(now: now, renderer: renderer, into: cb)
+        read(now: now, renderer: renderer, into: cb, sync: sync)
         if resized, awaiting == nil, now < lastResize || now - lastResize > 0.08 {
             // The same moss, larger or smaller, and as far along as it was.
             resized = false
@@ -517,16 +542,26 @@ final class MossLayer {
     }
 
     /// Reads the ink again where it has changed, and sees to the moss there.
-    private func read(now: Double, renderer: PaperRenderer, into cb: MTLCommandBuffer) {
-        guard let changed = dirty, let cover, !sensing, now < lastSense || now - lastSense > 0.1 else { return }
+    private func read(now: Double, renderer: PaperRenderer, into cb: MTLCommandBuffer, sync: Bool = false) {
+        guard let changed = dirty, let cover, !sensing, sync || now < lastSense || now - lastSense > 0.1 else { return }
         dirty = nil
         let box: PaperRenderer.Box = (max(0, Int(Float(changed.x0) / cell) - 1), max(0, Int(Float(changed.y0) / cell) - 1),
                                       min(cols, Int(Float(changed.x1) / cell) + 2), min(rows, Int(Float(changed.y1) / cell) + 2))
         guard box.x1 > box.x0, box.y1 > box.y0 else { return }
+        lastSense = now
+        if sync {
+            if let senseCB = renderer.queue.makeCommandBuffer() {
+                renderer.encodeInkCover(into: senseCB, target: cover,
+                                        scissor: MTLScissorRect(x: box.x0, y: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0))
+                senseCB.commit()
+                senseCB.waitUntilCompleted()
+                take(box, from: cover)
+            }
+            return
+        }
         renderer.encodeInkCover(into: cb, target: cover,
                                 scissor: MTLScissorRect(x: box.x0, y: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0))
         sensing = true
-        lastSense = now
         let generation = generation
         cb.addCompletedHandler { [weak self] _ in
             DispatchQueue.main.async {

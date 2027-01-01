@@ -37,6 +37,7 @@ final class WritingStage {
     /// Those of them where the hand itself has been, and not only the ink gone dry.
     private var touched: [Box] = []
     private var whole = true
+    private var effectWhole = false
     private var painted = 0
     /// So many steps are handed to the GPU ahead of what it has done, and no more.
     private let ahead = DispatchSemaphore(value: 16)
@@ -69,19 +70,43 @@ final class WritingStage {
         whole = true
     }
 
+    /// Estimated settled effect fill (0…1) for the current playback position when toggling effects
+    /// back on mid-replay or while resting on the finished sheet.
+    func estimatedSettledFill() -> Double {
+        let first = player.start(of: 0)
+        guard player.clock >= first else { return 0 }
+        if isOver {
+            return min(1.0, 0.82 + 0.18 * min(1.0, over / Self.settling))
+        }
+        let progress = (player.clock - first) / max(0.1, player.duration - first)
+        return min(0.85, max(0.05, progress * 0.85))
+    }
+
     func setEffect(_ wanted: SheetEffect?) {
         guard let wanted else { return effect = nil }
         if effect == nil {
             effect = SheetEffects(device: renderer.device)
             // A playback is over in seconds: at the desk's pace the moss would hardly be up by then.
             effect?.haste = 7
-            effect?.layOut(width: renderer.width, height: renderer.height)
-            over = 0
+            let blank = player.clock < player.start(of: 0)
+            let fill = blank ? 0.0 : estimatedSettledFill()
+            let settled = SheetEffect.Fill(snow: wanted.snow != nil ? fill : nil, moss: wanted.moss != nil ? fill : nil)
+            effect?.layOut(width: renderer.width, height: renderer.height, settled: settled, blank: blank)
+            if blank { over = 0 }
+            effect?.set(wanted, settled: settled)
+            return
         }
         effect?.set(wanted)
     }
 
     var isOver: Bool { player.isFinished && player.clock >= player.duration }
+    var effectHasPendingWork: Bool { effect?.hasPendingWork == true }
+
+    /// Whether `paint(into:drying:)` has work to render onto `sheet`.
+    func needsPaint(drying: Bool) -> Bool {
+        guard sheet != nil else { return false }
+        return whole || !boxes.isEmpty || (drying && !renderer.wetRects.isEmpty)
+    }
 
     // MARK: Time
 
@@ -93,7 +118,11 @@ final class WritingStage {
             let changed = player.advance(dt: dt * speed, engine: engine, renderer: renderer, now: now)
             boxes += changed.rubbed
             touched += changed.rubbed
-            if changed.cleared { whole = true }
+            if changed.cleared {
+                whole = true
+                effectWhole = true
+                effect?.resetBlank(keepAir: true)
+            }
         }
         guard let cb = renderer.queue.makeCommandBuffer() else { return }
         let box = engine.withPendingStamps { pending -> Box? in
@@ -128,6 +157,7 @@ final class WritingStage {
     /// Takes strokes back until it is before `clock`: from there it can be written on again.
     private func goBack(to clock: Double) {
         engine.cancel()
+        over = 0
         var landed: Int?
         if clock > player.start(of: 0) {
             while let op = renderer.undo() {
@@ -137,35 +167,51 @@ final class WritingStage {
         }
         if let landed, player.start(of: landed) <= clock {
             player.jump(to: landed)
+            let first = player.start(of: 0)
+            let progress = (clock - first) / max(0.1, player.duration - first)
+            let cap = Float(min(0.85, max(0, progress * 0.85)))
+            effect?.rewind(capFill: cap, renderer: renderer)
         } else {
             // To the bare sheet, or further than what was kept goes.
             renderer.forgetHistory()
             renderer.clear()
             player.jump(to: nil)
-            if clock <= 0 { effect?.layOut(width: renderer.width, height: renderer.height) }
+            effect?.resetBlank(keepAir: true)
         }
         whole = true
-        effect?.inkChanged()
+        effectWhole = false
     }
 
     // MARK: Pictures
 
     /// Moves the effect on by `dt` seconds. `visible` is what is seen of the sheet's plane, in sheet pixels.
-    func advanceEffect(_ dt: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>), into cb: MTLCommandBuffer) {
+    /// Pass `sync: true` in offline export (`ReplayClip`, `CoverFrames`) for deterministic ink sensing.
+    /// Pass `ambient: true` when resting on the finished sheet so air flakes fall at gentle 1x desk pace.
+    func advanceEffect(_ dt: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>), into cb: MTLCommandBuffer,
+                       sync: Bool = false, ambient: Bool = false) {
         guard let effect else { return }
         for box in boxes { effect.inkChanged(box) }
         for box in touched { effect.inkChanged(box, byHand: true) }
-        if whole { effect.inkChanged() }
-        if painted % 15 == 0 { for box in renderer.wetRects { effect.inkChanged(box) } }
-        effectClock += dt
+        if effectWhole {
+            effect.inkChanged(urgent: true)
+            effectWhole = false
+        }
+        if !ambient, painted % 15 == 0 { for box in renderer.wetRects { effect.inkChanged(box) } }
+        effectClock += max(0, dt)
+        if dt <= 0 {
+            effect.times = ambient ? 1 : Float(speed)
+            effect.due = ambient ? nil : max(0, player.duration - player.clock) / speed + max(0, Self.settling - over)
+            effect.advance(dt: 0, now: effectClock, visible: visible, renderer: renderer, into: cb, sync: sync)
+            return
+        }
         var left = dt
         while left > 1e-6 {
             // It takes no longer steps than this.
             let step = min(0.05, left)
             over = isOver ? over + step : 0
-            effect.times = Float(speed)
-            effect.due = max(0, player.duration - player.clock) / speed + max(0, Self.settling - over)
-            effect.advance(dt: step, now: effectClock, visible: visible, renderer: renderer, into: cb)
+            effect.times = ambient ? 1 : Float(speed)
+            effect.due = ambient ? nil : max(0, player.duration - player.clock) / speed + max(0, Self.settling - over)
+            effect.advance(dt: step, now: effectClock, visible: visible, renderer: renderer, into: cb, sync: sync)
             left -= step
         }
     }

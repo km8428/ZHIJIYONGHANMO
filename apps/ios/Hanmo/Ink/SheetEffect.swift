@@ -42,6 +42,7 @@ final class SheetEffects {
     private var moss: MossLayer?
     private var butterflies: ButterflyLayer?
     private var width = 0, height = 0
+    private var blankSheet = false
     /// How many times faster the moss grows than on the desk.
     var haste: Float = 1
     /// In a playback: how many times as fast as it was written it goes.
@@ -59,7 +60,7 @@ final class SheetEffects {
         if let size = wanted?.snow {
             if snow == nil {
                 snow = SnowLayer(device: device, size: size)
-                if width > 0 { snow?.layOut(width: width, height: height, settled: Float(settled.snow ?? 0)) }
+                if width > 0 { snow?.layOut(width: width, height: height, settled: Float(settled.snow ?? 0), blank: blankSheet && (settled.snow ?? 0) <= 0) }
                 dust = Self.dusting(settled.snow ?? 0)
                 if moss?.frost == 0 { moss?.frost = dust }
             }
@@ -93,6 +94,8 @@ final class SheetEffects {
 
     /// Still to be drawn.
     var isLive: Bool { snow?.isLive == true || moss?.isLive == true || butterflies?.isLive == true }
+    /// True while an async grid build or ink readback is still in flight.
+    var hasPendingWork: Bool { snow?.hasPendingWork == true || moss?.hasPendingWork == true }
     /// How often it wants to be drawn now, in frames a second; nil while nothing of it moves.
     var pace: Int? {
         var best: Int?
@@ -106,31 +109,58 @@ final class SheetEffects {
     }
 
     /// Another sheet, or the same one bare.
-    func layOut(width: Int, height: Int, settled: SheetEffect.Fill = .init()) {
+    func layOut(width: Int, height: Int, settled: SheetEffect.Fill = .init(), blank: Bool = false) {
         (self.width, self.height) = (width, height)
-        snow?.layOut(width: width, height: height, settled: Float(settled.snow ?? 0))
+        blankSheet = blank
+        snow?.layOut(width: width, height: height, settled: Float(settled.snow ?? 0), blank: blank && (settled.snow ?? 0) <= 0)
         moss?.layOut(width: width, height: height, settled: Float(settled.moss ?? 0))
         butterflies?.leave()
         dust = snow == nil ? 0 : Self.dusting(settled.snow ?? 0)
         moss?.frost = snow == nil ? 0 : dust
     }
 
+    /// Resets lying snow and moss cleanly when playback rewinds to a blank sheet or clears it.
+    func resetBlank(keepAir: Bool = true) {
+        guard width > 0, height > 0 else { return }
+        blankSheet = true
+        snow?.resetBlank(keepAir: keepAir)
+        moss?.layOut(width: width, height: height, settled: 0)
+        butterflies?.leave()
+        dust = 0
+        moss?.frost = 0
+    }
+
+    /// Synchronously rewinds lying snow and moss to match an undone sheet during backward scrub,
+    /// without shedding erase-clumps or leaving ghost drifts from undone future strokes.
+    func rewind(capFill: Float, renderer: PaperRenderer) {
+        guard width > 0, height > 0 else { return }
+        blankSheet = false
+        snow?.rewind(capFill: capFill, renderer: renderer)
+        moss?.rewind(capFill: capFill, renderer: renderer)
+        butterflies?.leave()
+        dust = snow == nil ? 0 : Self.dusting(Double(capFill))
+        moss?.frost = snow == nil ? 0 : dust
+    }
+
     /// The ink inside `box` (sheet pixels) may have changed; nil for the whole sheet. `byHand`
-    /// where someone is at it there now.
-    func inkChanged(_ box: Box? = nil, byHand: Bool = false) {
-        snow?.inkChanged(box)
+    /// where someone is at it there now. `urgent` bypasses the snow sense throttle (e.g. scrub back).
+    func inkChanged(_ box: Box? = nil, byHand: Bool = false, urgent: Bool = false) {
+        blankSheet = false
+        snow?.inkChanged(box, urgent: urgent)
         moss?.inkChanged(box)
         if byHand, let box { butterflies?.startle(box) }
     }
 
     /// Moves it on by `dt` seconds. `visible` is the part of the sheet's plane on screen, in sheet pixels.
-    func advance(dt: Double, now: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>), renderer: PaperRenderer, into cb: MTLCommandBuffer) {
+    /// Pass `sync: true` in offline export (`ReplayClip`, `CoverFrames`) for deterministic ink sensing.
+    func advance(dt: Double, now: Double, visible: (min: SIMD2<Float>, max: SIMD2<Float>),
+                 renderer: PaperRenderer, into cb: MTLCommandBuffer, sync: Bool = false) {
         guard width > 0 else { return }
         snow?.times = times
         snow?.due = due
         moss?.times = times
         moss?.due = due
-        snow?.advance(dt: dt, now: now, visible: visible, renderer: renderer, into: cb)
+        snow?.advance(dt: dt, now: now, visible: visible, renderer: renderer, into: cb, sync: sync)
         if let moss {
             sinceDusted += dt
             if sinceDusted > (due == nil ? 0.5 : 0.1) {
@@ -139,7 +169,7 @@ final class SheetEffects {
             }
             // In a playback it is no later than what lies on the ink.
             moss.dust(to: dust, dt: due == nil ? dt : dt * 4)
-            moss.advance(dt: dt, now: now, renderer: renderer, into: cb)
+            moss.advance(dt: dt, now: now, renderer: renderer, into: cb, sync: sync)
         }
         butterflies?.advance(dt: dt, visible: visible, short: Float(min(width, height)), moss: moss)
         if snow?.isLive == false { snow = nil }
@@ -148,23 +178,28 @@ final class SheetEffects {
     }
 
     /// Draws it over the picture already in `target`; `rect` is where the sheet lies in it.
-    /// All active layers share a single `MTLRenderCommandEncoder` to avoid repeated full-screen tile load/store passes.
-    func encode(into cb: MTLCommandBuffer, target: MTLTexture, rect: SIMD4<Float>) {
-        guard snow != nil || moss != nil || butterflies != nil else { return }
+    /// When `clear` is true, clears `target` to transparent in the same render pass instead of
+    /// opening a separate clear pass beforehand.
+    func encode(into cb: MTLCommandBuffer, target: MTLTexture, rect: SIMD4<Float>, clear: Bool = false) {
+        let hasLayers = snow != nil || moss != nil || butterflies != nil
+        guard hasLayers || clear else { return }
         let tw = target.width, th = target.height
-        moss?.prepare(into: cb, targetWidth: tw, targetHeight: th, rect: rect)
+        if hasLayers { moss?.prepare(into: cb, targetWidth: tw, targetHeight: th, rect: rect) }
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = target
-        rp.colorAttachments[0].loadAction = .load
+        rp.colorAttachments[0].loadAction = clear ? .clear : .load
+        if clear { rp.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0) }
         rp.colorAttachments[0].storeAction = .store
         guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return }
-        if moss != nil || butterflies != nil {
-            snow?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect, lying: true, air: false)
-            moss?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect)
-            butterflies?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect, sheet: SIMD2(Float(width), Float(height)))
-            snow?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect, lying: false, air: true)
-        } else {
-            snow?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect)
+        if hasLayers {
+            if moss != nil || butterflies != nil {
+                snow?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect, lying: true, air: false)
+                moss?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect)
+                butterflies?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect, sheet: SIMD2(Float(width), Float(height)))
+                snow?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect, lying: false, air: true)
+            } else {
+                snow?.draw(into: enc, targetWidth: tw, targetHeight: th, rect: rect)
+            }
         }
         enc.endEncoding()
     }
