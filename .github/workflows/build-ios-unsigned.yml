@@ -1,0 +1,45 @@
+name: Build Hanmo Unsigned IPA
+
+on:
+  workflow_dispatch: # 支持在 Actions 页面手动触发
+
+jobs:
+  build:
+    runs-on: macos-latest # GitHub 提供的免费 macOS 虚拟机
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ./apps/ios
+        run: xcodegen generate
+
+      - name: Build app (unsigned)
+        working-directory: ./apps/ios
+        run: |
+          xcodebuild build \
+            -project Hanmo.xcodeproj \
+            -scheme Hanmo \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            -quiet
+
+      - name: Package into IPA
+        working-directory: ./apps/ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Hanmo.app Payload/
+          zip -r Hanmo-unsigned.ipa Payload
+
+      - name: Upload IPA as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hanmo-unsigned-ipa
+          path: apps/ios/Hanmo-unsigned.ipa
