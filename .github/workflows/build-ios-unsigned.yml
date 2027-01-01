@@ -22,10 +22,11 @@ jobs:
       - name: Generate Xcode project
         working-directory: ./apps/ios
         run: xcodegen generate
-        
+
+      # --- 新增：下载 Metal 工具链 ---
       - name: Download Metal Toolchain
         run: xcodebuild -downloadComponent MetalToolchain
-      
+
       - name: Build app (unsigned)
         working-directory: ./apps/ios
         run: |
@@ -35,6 +36,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
+            -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
