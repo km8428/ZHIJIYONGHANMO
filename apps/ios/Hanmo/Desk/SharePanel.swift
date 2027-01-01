@@ -40,7 +40,6 @@ struct SharePanel: View {
     @AppStorage("shareTornEdge") private var tornEdge = true
     @AppStorage("shareTray") private var showTray = false
     @AppStorage("shareTraySide") private var traySide = TraySide.bottom
-    @AppStorage("shareRatio") private var ratio = ""
     @AppStorage("deskLight") private var light = ""
     @AppStorage(DeskLight.Keys.speed) private var lightSpeed = 0.3
     @AppStorage(DeskLight.Keys.wind) private var lightWind = 0.35
@@ -53,18 +52,9 @@ struct SharePanel: View {
     /// How far along a clip is, while one is being made.
     @State private var progress: Double?
     @State private var preview: UIImage?
-    /// What the preview is a picture of, by itself, and the preview's size in the scene.
-    @State private var bare: UIImage?
-    @State private var laid: ExportScene.Layout?
+    @State private var pixels: CGSize?
+    @State private var apron: CGFloat = 0
     @State private var things: TrayThings?
-    /// The pieces the preview was last put together from, for the next change to set out from.
-    @State private var stood: ShapeChange.Side?
-    /// The sheet with its edge, as it goes over the changes: the same for all of them.
-    @State private var edged: UIImage?
-    @State private var change: ShapeChange?
-    /// The preview is without the light: a clip is chosen, and what moves in it goes over the preview.
-    @State private var lively = false
-    @Environment(\.accessibilityReduceMotion) private var still
     @State private var working = false
     @State private var failed = false
     /// The clip being made. It is stopped when the panel goes, or at a touch of the button.
@@ -92,16 +82,7 @@ struct SharePanel: View {
     private var format: ClipFormat { alive ? stored : .image }
 
     private func measure(shape: Double) -> (count: Int, side: Int, fps: Int) { quality.measure(format, seconds: seconds, shape: shape) }
-    /// The shape of the picture as the preview has it.
-    private var shape: Double {
-        preview.map { Double(min($0.size.width, $0.size.height) / max($0.size.width, $0.size.height, 1)) } ?? 1
-    }
-
-    /// The shape chosen for the picture, where felt or desk round the sheet can fill it.
-    private var shaped: Binding<ShareRatio> {
-        Binding(get: { ShareRatio.allCases.first { $0.key == ratio } ?? .automatic }, set: { ratio = $0.key })
-    }
-    private var proportion: Double? { felt || onDesk ? shaped.wrappedValue.value : nil }
+    private var proportion: Double? { felt || onDesk ? RatioSetting().current.value : nil }
 
     /// The canvas's picture of the sheet, with 水印 on it where nothing lies round the sheet to
     /// have it pressed into.
@@ -128,6 +109,7 @@ struct SharePanel: View {
     /// 托盘. Put in where there is neither desk nor felt, it brings the desk with it.
     private var trayed: Binding<Bool> {
         Binding(get: { tray != nil }, set: {
+            if $0 { prepareTray() }
             showTray = $0
             if $0, !felt, !onDesk { showDesk = true }
         })
@@ -142,7 +124,9 @@ struct SharePanel: View {
     var body: some View {
         SharePage(preview: preview, clear: hidePaper, working: working, progress: progress,
                   cancel: job.map { job in { job.cancel() } }, failed: failed,
-                  change: change, motion: motion, ratio: felt || onDesk ? shaped : nil, anchor: anchor, share: share) {
+                  scene: placed.map { PreviewScene(base: $0, desk: onDesk ? desk : nil, things: things, marked: marked,
+                                                   scheme: system ?? shown, apron: apron) },
+                  motion: motion, canShape: felt || onDesk, anchor: anchor, share: share) {
             ShareCard {
                 SquareRow {
                     ShareSwitch("网格线", icon: .guideCell, on: shows($hideGuides, there: hasGuides))
@@ -191,9 +175,7 @@ struct SharePanel: View {
         .onChanged(of: marked) { _ in refresh() }
         // Left with nothing to lie on, the tray is put away, and does not come back by itself.
         .onChanged(of: felt || onDesk) { if !$0, !hidePaper { showTray = false } }
-        .onChanged(of: tray) { _ in reshape() }
-        .onChanged(of: ratio) { _ in reshape() }
-        .onChanged(of: format != .image) { _ in refresh() }
+        .onChanged(of: tray) { if $0 != nil { prepareTray() } }
         .animation(.easeOut(duration: 0.2), value: felt || onDesk)
         .animation(.easeOut(duration: 0.2), value: tray == nil)
         .animation(.easeOut(duration: 0.2), value: format)
@@ -212,7 +194,7 @@ struct SharePanel: View {
                             low: .minus, high: .plus, step: 0.5)
             }
             if format == .gif || format == .video {
-                ClipQualityRows(format: format, side: measure(shape: shape).side)
+                ClipQualityRows(format: format, seconds: seconds, layout: placed)
             }
         }
     }
@@ -278,60 +260,34 @@ struct SharePanel: View {
         }
     }
 
-    /// The preview's picture: what does not move, and unlit. The light lies over it as over a
-    /// clip, standing still for a picture, and is so the same view whatever is shared and while
-    /// the picture changes shape: one that came and went would be made anew each time.
-    private func pictured() -> UIImage? {
-        bare.map { scene($0, light: false) }
-    }
-
     private var motion: ClipMotion? {
         guard let placed else { return nil }
+        let lively = format != .image
         return ClipMotion(light: shadow, snow: lively && snowing ? snowSize : nil, seconds: seconds,
                           fps: quality.fps(format),
                           sheet: placed.size, canvas: placed.canvas, alone: !felt && !onDesk, frozen: !lively)
     }
 
-    private func refresh() {
-        change = nil
-        stood = nil
-        edged = nil
-        lively = format != .image
+    private func prepareTray() {
         if things == nil { things = TrayThings(session: session, paper: paper) }
-        bare = drawn(maxSide: 1400)
-        preview = pictured()
-        laid = placed
     }
 
-    /// Where the preview's sheet lies in its scene.
+    /// Only the sheet and its own edge are drawn together. Neither depends on the picture's shape.
+    private func refresh() {
+        if tray != nil { prepareTray() }
+        let bare = drawn(maxSide: 1400)
+        pixels = bare.map { CGSize(width: $0.size.width * $0.scale, height: $0.size.height * $0.scale) }
+        if felt || onDesk, let bare, let placed, let edged = ExportScene.sheet(bare, placed.size, edge: edge) {
+            preview = edged
+            apron = ExportSheet.apron
+        } else {
+            preview = bare
+            apron = 0
+        }
+    }
+
     private var placed: ExportScene.Layout? {
-        bare.map {
-            ExportScene.layout(pixels: CGSize(width: $0.size.width * $0.scale, height: $0.size.height * $0.scale),
-                               felt: felt, desk: onDesk, tray: tray, ratio: proportion)
-        }
-    }
-
-    private func end(_ layout: ExportScene.Layout) -> ShapeChange.Side? {
-        ExportScene.side(layout, desk: onDesk ? desk : nil, things: things, marked: marked, scheme: system ?? shown)
-    }
-
-    /// The same picture in another shape, or with the tray elsewhere: it goes over to it from the one it has.
-    private func reshape() {
-        // What it goes from is as it was drawn: the desk or the felt changed with it, it does not.
-        guard felt || onDesk, !still, let bare, let laid, laid.felt == felt, laid.desk == onDesk, let placed, let after = pictured(),
-              let before = stood ?? end(laid), let next = end(placed) else { return refresh() }
-        let start = change.map { ($0.size(at: Date()), $0.middle(at: Date())) } ?? (laid.canvas, laid.middle)
-        if edged == nil, edge != .cut { edged = ExportScene.sheet(bare, placed.size, edge: edge) }
-        let going = ShapeChange(from: before, to: next, start: start, picture: edged ?? bare, sheet: placed.size,
-                                apron: edged == nil ? 0 : ExportSheet.apron)
-        change = going
-        stood = next
-        preview = after
-        self.laid = placed
-        Task {
-            while change?.clock === going.clock, !going.clock.over { try? await Task.sleep(for: .milliseconds(100)) }
-            if change?.clock === going.clock { change = nil }
-        }
+        pixels.map { ExportScene.layout(pixels: $0, felt: felt, desk: onDesk, tray: things == nil ? nil : tray, ratio: nil) }
     }
 
     private func share() {
@@ -436,15 +392,22 @@ struct ClipQuality: DynamicProperty {
 /// 画质 of a GIF or a video: one of three, or each thing by itself.
 struct ClipQualityRows: View {
     let format: ClipFormat
-    /// What it comes out at: a long GIF may be smaller than was asked for.
-    let side: Int
-    private var quality: ClipQuality
+    let seconds: Double
+    let layout: ExportScene.Layout?
+    var replay = false
+    var welcome = false
+    var quality = ClipQuality()
     @State private var detailed = false
 
-    init(format: ClipFormat, side: Int, quality: ClipQuality = ClipQuality()) {
-        self.format = format
-        self.side = side
-        self.quality = quality
+    /// Only a GIF's pixel budget depends on the shape. Playback rounds to even pixels.
+    private func reading(_ ratio: ShareRatio) -> Text {
+        var shape = 1.0
+        if let layout {
+            let aspect = (layout.desk || layout.felt ? ratio.value : nil) ?? layout.canvas.width / layout.canvas.height
+            shape = min(aspect, 1 / aspect)
+        }
+        let (_, side, fps) = quality.measure(format, seconds: seconds, shape: shape)
+        return Text(verbatim: "\(replay ? (side + 1) / 2 * 2 : side)p · \(fps)fps")
     }
 
     private var sides: Binding<Int> { format == .gif ? quality.$gifSide : quality.$videoSide }
@@ -464,9 +427,15 @@ struct ClipQualityRows: View {
         HStack {
             Text("画质").font(.system(size: 13))
             Spacer()
-            Text(verbatim: "\(side)p · \(rates.wrappedValue)fps")
-                .font(.system(size: 12).monospacedDigit())
-                .foregroundStyle(.secondary)
+            Group {
+                if format == .gif {
+                    WithRatio(setting: RatioSetting(welcome: welcome)) { reading($0.wrappedValue) }
+                } else {
+                    reading(.automatic)
+                }
+            }
+            .font(.system(size: 12).monospacedDigit())
+            .foregroundStyle(.secondary)
         }
         Picker("画质", selection: preset) {
             Text("小").tag(0)
@@ -582,7 +551,11 @@ struct ExportScene: View {
 
     /// What there is for the mark to be pressed into, and whether that is light.
     private var markGround: ExportMark.Ground? {
-        guard layout.felt else { return desk.map { .desk(light: $0.isLight) } }
+        Self.markGround(felt: layout.felt, desk: desk, feltID: feltID, scheme: scheme)
+    }
+
+    static func markGround(felt: Bool, desk: DeskMaterial?, feltID: String, scheme: ColorScheme) -> ExportMark.Ground? {
+        guard felt else { return desk.map { .desk(light: $0.isLight) } }
         // Camel is dark for lettering, yet light enough for a hollow in it to show as one.
         let felt = FeltColor.find(feltID, dark: scheme == .dark).rgb
         return .felt(light: (felt.r + felt.g + felt.b) / 3 > 0.4)
@@ -591,6 +564,7 @@ struct ExportScene: View {
     /// Where everything goes: the sheet's size and the whole picture's, in the scene's points, and
     /// how many pixels a point of it is.
     struct Layout {
+        let pixels: CGSize
         var size: CGSize
         var canvas: CGSize
         var scale: CGFloat
@@ -615,9 +589,8 @@ struct ExportScene: View {
             }
             return at
         }
-        /// Where the mark goes: in the lower right corner of the felt, or of the desk without any,
-        /// in the middle of the strip that shows under the sheet, and clear of the tray.
-        var mark: CGRect {
+        /// The area the sheet lies on, clear of the tray and the exposed desk round the felt.
+        var ground: CGRect {
             var room = CGRect(origin: .zero, size: canvas)
             switch tray?.side {
             case .top: room = room.divided(atDistance: band, from: .minYEdge).remainder
@@ -627,6 +600,12 @@ struct ExportScene: View {
             case nil: break
             }
             if felt, desk { room = room.insetBy(dx: ExportScene.deskPad, dy: ExportScene.deskPad) }
+            return room
+        }
+
+        /// In the lower right corner of the felt, or of the desk without any, clear of the tray.
+        var mark: CGRect {
+            let room = ground
             let pad = felt ? ExportScene.feltPad : ExportScene.deskPad
             let own = ExportMark.size(within: room.width - 2 * pad)
             return CGRect(x: room.maxX - pad - own.width, y: room.maxY - pad / 2 - own.height / 2, width: own.width, height: own.height)
@@ -663,14 +642,14 @@ struct ExportScene: View {
             }
         }
         if let tray { across = tray.upright ? CGSize(width: across.width, height: canvas.height - 2 * margin) : CGSize(width: canvas.width - 2 * margin, height: across.height) }
-        return Layout(size: size, canvas: canvas, scale: min(scale, most / max(canvas.width, canvas.height)), felt: felt, desk: desk,
+        return Layout(pixels: pixels, size: size, canvas: canvas, scale: min(scale, most / max(canvas.width, canvas.height)), felt: felt, desk: desk,
                       tray: tray.map { ($0, across) })
     }
 
     /// Wood, metal and jade are drawn by a view a moment after it is shown, which a picture of it
     /// does not wait for: drawn beforehand, they are there at once.
     @MainActor
-    private static func ready(_ material: DeskMaterial, _ size: CGSize, _ scale: CGFloat) {
+    static func ready(_ material: DeskMaterial, _ size: CGSize, _ scale: CGFloat) {
         guard material.kind >= 6 || material.picture != nil else { return }
         _ = SurfacePicture.desk(material, size: size, scale: scale)
     }
@@ -679,16 +658,6 @@ struct ExportScene: View {
     private static func readyTray(_ size: CGSize, _ scale: CGFloat, _ scheme: ColorScheme) {
         let id = UserDefaults.standard.string(forKey: "trayMaterial") ?? TrayMaterial.automaticID
         ready(TrayMaterial.find(id, dark: scheme == .dark).wood, size, scale)
-    }
-
-    /// The felt and the desk alone, as sharp as a preview needs.
-    @MainActor
-    static func ground(_ layout: Layout, felt: Bool, desk: DeskMaterial?, marked: Bool, scheme: ColorScheme) -> UIImage? {
-        if let desk { ready(desk, layout.canvas, 1.5) }
-        let renderer = ImageRenderer(content: ExportScene(sheet: nil, layout: layout, desk: desk, marked: marked).environment(\.colorScheme, scheme))
-        renderer.scale = 1.5
-        renderer.isOpaque = true
-        return renderer.uiImage
     }
 
     /// The sheet alone, with its edge and the shadow it throws.
@@ -741,28 +710,6 @@ struct ExportScene: View {
         }
         guard let white = drawn(.white), let black = drawn(.black) else { return nil }
         return EdgePair(white: white, black: black, size: size)
-    }
-
-    /// One end of a change of shape: what is round the sheet, and the tray, each by itself.
-    @MainActor
-    static func side(_ layout: Layout, desk: DeskMaterial?, things: TrayThings?, marked: Bool, scheme: ColorScheme) -> ShapeChange.Side? {
-        guard let ground = ground(layout, felt: layout.felt, desk: desk, marked: marked, scheme: scheme) else { return nil }
-        let tray = layout.tray.flatMap { side, size in
-            things.flatMap { ExportScene.tray(side, size, $0, scheme: scheme) }.map { ShapeChange.Tray(picture: $0, side: side, size: size, margin: layout.margin) }
-        }
-        return .init(ground: ground, canvas: layout.canvas, middle: layout.middle, tray: tray)
-    }
-
-    /// How far the shade round a tray reaches.
-    static let shade: CGFloat = 40
-
-    /// The tray alone, with the shade round it.
-    @MainActor
-    static func tray(_ side: TraySide, _ size: CGSize, _ things: TrayThings, scheme: ColorScheme) -> UIImage? {
-        readyTray(size, 1.5, scheme)
-        let renderer = ImageRenderer(content: ExportTray(side: side, size: size, things: things).padding(shade).environment(\.colorScheme, scheme))
-        renderer.scale = 1.5
-        return renderer.uiImage
     }
 
     /// The picture of it.

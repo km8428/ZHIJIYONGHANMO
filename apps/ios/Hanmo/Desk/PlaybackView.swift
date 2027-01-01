@@ -17,7 +17,6 @@ struct PlaybackView: View {
     @Environment(\.colorScheme) private var shown
     /// What felt set to 自动 goes by: the system's appearance, not the desk's.
     @Environment(\.systemScheme) private var system
-    @Environment(\.accessibilityReduceMotion) private var still
 
     // What is in the picture is set as for sharing one.
     @AppStorage("shareHideGuides") private var hideGuides = false
@@ -29,7 +28,6 @@ struct PlaybackView: View {
     @AppStorage("shareTornEdge") private var tornEdge = true
     @AppStorage("shareTray") private var showTray = false
     @AppStorage("shareTraySide") private var traySide = TraySide.bottom
-    @AppStorage("shareRatio") private var ratio = ""
     @AppStorage("deskLight") private var light = ""
     @AppStorage("replayFormat") private var stored = ClipFormat.video
     /// The share sheet has been up once, on the welcome's page: the way on is then what comes first.
@@ -45,11 +43,7 @@ struct PlaybackView: View {
     @State private var copybookImage: UIImage?
     /// The bare sheet, and what the picture is made up of about it.
     @State private var blank: UIImage?
-    @State private var around: UIImage?
-    @State private var laid: ExportScene.Layout?
     @State private var tools: TrayThings?
-    @State private var stood: ShapeChange.Side?
-    @State private var change: ShapeChange?
     @State private var apron: CGFloat = 0
 
     @State private var anchor = ShareAnchor.Box()
@@ -74,7 +68,6 @@ struct PlaybackView: View {
         _showTray = AppStorage(wrappedValue: true, own("shareTray"))
         _tornEdge = AppStorage(wrappedValue: true, own("shareTornEdge"))
         _traySide = AppStorage(wrappedValue: .bottom, own("shareTraySide"))
-        _ratio = AppStorage(wrappedValue: "", own("shareRatio"))
         _stored = AppStorage(wrappedValue: .live, own("replayFormat"))
     }
 
@@ -93,11 +86,9 @@ struct PlaybackView: View {
     private var tray: TraySide? { showTray && onSomething ? traySide : nil }
     private var edge: ExportSheet.Edge { !tornEdge ? .cut : diamond ? .tornDiamond : .torn }
     private var wood: DeskMaterial? { showDesk ? desk : nil }
-    private var shaped: Binding<ShareRatio> {
-        Binding(get: { ShareRatio.allCases.first { $0.key == ratio } ?? .automatic }, set: { ratio = $0.key })
-    }
     private var trayed: Binding<Bool> {
         Binding(get: { tray != nil }, set: {
+            if $0 { prepareTray() }
             showTray = $0
             // It brings the desk with it where there is nothing for it to lie on.
             if $0, !onSomething { showDesk = true }
@@ -107,11 +98,10 @@ struct PlaybackView: View {
         Binding(get: { there && !hidden.wrappedValue }, set: { hidden.wrappedValue = !$0 })
     }
 
-    /// Where the sheet lies in the picture, as it is set.
+    /// The automatic layout is independent of the dial.
     private var layout: ExportScene.Layout {
         let size = simulationSize(widthCM: artwork.widthCM, heightCM: artwork.heightCM)
-        return ExportScene.layout(pixels: CGSize(width: size.width, height: size.height), felt: showFelt, desk: showDesk, tray: tray,
-                                  ratio: onSomething ? shaped.wrappedValue.value : nil)
+        return ExportScene.layout(pixels: CGSize(width: size.width, height: size.height), felt: showFelt, desk: showDesk, tray: tools == nil ? nil : tray, ratio: nil)
     }
 
     // MARK: How long
@@ -143,8 +133,7 @@ struct PlaybackView: View {
     }
 
     /// The clip's size, for a picture of this shape.
-    private var size: (width: Int, height: Int, fps: Int) {
-        let canvas = layout.canvas
+    private func size(_ canvas: CGSize) -> (width: Int, height: Int, fps: Int) {
         let (_, side, fps) = quality.measure(format, seconds: length(format), shape: Double(min(canvas.width, canvas.height) / max(canvas.width, canvas.height)))
         let fit = CGFloat(side) / max(canvas.width, canvas.height)
         // Even sizes, which a video's encoder wants.
@@ -154,12 +143,15 @@ struct PlaybackView: View {
     // MARK: The page
 
     var body: some View {
-        SharePage(preview: around, working: job != nil, progress: progress,
+        let layout = layout
+        SharePage(preview: blank, working: job != nil, progress: progress,
                   cancel: job.map { job in { job.cancel() } }, failed: failed,
-                  change: change, motion: motion,
-                  live: laid.map { LiveSheet(player: player, layout: $0, apron: apron) },
+                  scene: PreviewScene(base: layout, desk: wood, things: tools, marked: marked, scheme: scheme, apron: apron, player: player,
+                                      effectArea: effect == nil ? nil : layout.effectArea),
+                  motion: ClipMotion(light: lit, snow: nil, seconds: 1, fps: 30, sheet: layout.size, canvas: layout.canvas,
+                                     alone: !onSomething, endless: true, sample: step != nil),
                   transport: ReplayBar(player: player, clock: player.clock),
-                  ratio: onSomething ? shaped : nil, step: step, shared: shared, anchor: anchor, share: share) {
+                  canShape: onSomething, step: step, shared: shared, anchor: anchor, share: share) {
             ShareCard {
                 PanelSlider(title: "播放速度", value: speeding, range: 0...Double(max(1, speeds(format).count - 1)), reading: Self.times(speed),
                             low: .tortoise, high: .hare, step: 1)
@@ -205,7 +197,8 @@ struct PlaybackView: View {
                             await covers.make(artwork, recording: recording, copybookImage: copybookImage, guides: !hideGuides, copybook: !hideCopybook, effect: effect)
                         }
                 } else {
-                    ClipQualityRows(format: format, side: max(size.width, size.height), quality: quality)
+                    ClipQualityRows(format: format, seconds: length(format), layout: layout, replay: true,
+                                    welcome: step != nil, quality: quality)
                 }
             }
         }
@@ -225,14 +218,12 @@ struct PlaybackView: View {
         .onChanged(of: effect) { player.set(effect: $0) }
         .onChanged(of: hideGuides) { _ in player.show(guides: !hideGuides, copybook: !hideCopybook) }
         .onChanged(of: hideCopybook) { _ in player.show(guides: !hideGuides, copybook: !hideCopybook) }
-        .onChanged(of: showFelt) { _ in refresh() }
-        .onChanged(of: showDesk) { _ in refresh() }
+        .onChanged(of: onSomething) { _ in refresh() }
         .onChanged(of: tornEdge) { _ in refresh() }
         .onChanged(of: marked) { _ in refresh() }
         // Left with nothing to lie on, the tray is put away, and does not come back by itself.
         .onChanged(of: onSomething) { if !$0 { showTray = false } }
-        .onChanged(of: tray) { _ in reshape() }
-        .onChanged(of: ratio) { _ in reshape() }
+        .onChanged(of: tray) { if $0 != nil { prepareTray() } }
         .onChanged(of: waits) { player.paused = $0 }
         .animation(.easeOut(duration: 0.2), value: onSomething)
         .animation(.easeOut(duration: 0.2), value: tray == nil)
@@ -242,11 +233,6 @@ struct PlaybackView: View {
 
     /// Nothing goes on in it while a clip is made, or before it has been come to.
     private var waits: Bool { job != nil || step?.up == false }
-
-    /// The light, going as it does on the desk.
-    private var motion: ClipMotion? {
-        laid.map { ClipMotion(light: lit, snow: nil, seconds: 1, fps: 30, sheet: $0.size, canvas: $0.canvas, alone: !onSomething, endless: true, sample: step != nil) }
-    }
 
     private func open() async {
         guard player.stage == nil else { return }
@@ -275,30 +261,21 @@ struct PlaybackView: View {
         player.set(speed: speed)
         player.set(effect: effect)
         refresh()
-        if around == nil {
-            player.close()
-            failed = true
-        }
         step?.ready()
+    }
+
+    private func prepareTray() {
+        if tools == nil { tools = things() }
     }
 
     private func refresh() {
         guard let blank else { return }
-        change = nil
-        stood = nil
-        if tray != nil, tools == nil { tools = things() }
+        if tray != nil { prepareTray() }
         let layout = layout
         let pair = onSomething ? ExportScene.edges(blank, layout.size, edge: edge, scale: 1.5) : nil
         player.set(edge: player.stage.flatMap { stage in pair?.textures(stage.renderer.device) })
         player.set(mark: mark(layout, scale: 1.5))
         apron = pair == nil ? 0 : ExportSheet.apron
-        around = pictured(layout)
-        laid = layout
-    }
-
-    /// The picture without the sheet, or the bare sheet where there is nothing else.
-    private func pictured(_ layout: ExportScene.Layout) -> UIImage? {
-        onSomething ? ExportScene.empty(layout, desk: wood, things: tools, marked: marked, scale: 1.5, scheme: scheme) : blank
     }
 
     /// 水印 for the sheet itself, which is written on under it: only where nothing lies round it.
@@ -308,25 +285,6 @@ struct PlaybackView: View {
         let (picture, at) = ExportMark.overlay(on: ExportMark.Sheet(artwork), size)
         return .init(picture: picture, place: SIMD4(Float(at.minX / size.width), Float(at.minY / size.height),
                                                     Float(at.width / size.width), Float(at.height / size.height)))
-    }
-
-    /// Goes over to another shape, or to the tray elsewhere, from the one it has.
-    private func reshape() {
-        if tray != nil, tools == nil { tools = things() }
-        let next = layout
-        guard onSomething, !still, let blank, let laid, laid.felt == next.felt, laid.desk == next.desk, let after = pictured(next),
-              let before = stood ?? ExportScene.side(laid, desk: wood, things: tools, marked: marked, scheme: scheme),
-              let end = ExportScene.side(next, desk: wood, things: tools, marked: marked, scheme: scheme) else { return refresh() }
-        let start = change.map { ($0.size(at: Date()), $0.middle(at: Date())) } ?? (laid.canvas, laid.middle)
-        let going = ShapeChange(from: before, to: end, start: start, picture: blank, sheet: next.size, apron: apron)
-        change = going
-        stood = end
-        around = after
-        self.laid = next
-        Task {
-            while change?.clock === going.clock, !going.clock.over { try? await Task.sleep(for: .milliseconds(100)) }
-            if change?.clock === going.clock { change = nil }
-        }
     }
 
     // MARK: Taking it away
@@ -341,7 +299,9 @@ struct PlaybackView: View {
         guard let blank else { return }
         failed = false
         progress = 0
-        let format = format, size = size, layout = layout, scale = CGFloat(size.width) / layout.canvas.width
+        let base = layout, choice = RatioSetting(welcome: step != nil).current
+        let layout = onSomething && choice != .automatic ? base.withRatio(choice) : base
+        let format = format, size = size(layout.canvas), scale = CGFloat(size.width) / layout.canvas.width
         job = Task {
             // Let the page show that it is working before the pieces are drawn.
             try? await Task.sleep(for: .milliseconds(30))

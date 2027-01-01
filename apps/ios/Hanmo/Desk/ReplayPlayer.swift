@@ -157,10 +157,13 @@ final class ReplayPlayer: NSObject, ObservableObject {
         wake()
     }
 
-    /// The sizes the two layers are drawn at, in pixels: the sheet's own, and the whole
-    /// picture's. `place` is where the sheet lies in that, 0…1.
-    func fit(sheet size: CGSize, picture: CGSize, place: SIMD4<Float>) {
-        guard let stage, size.width > 1, picture.width > 1, place.z > 0, place.w > 0 else { return }
+    /// The sheet's normalized position in the effect texture (place) and in the chosen
+    /// picture (inFrame). A new crop changes where particles start even when both textures fit.
+    func fit(sheet size: CGSize, picture: CGSize, place: SIMD4<Float>, inFrame: SIMD4<Float>) {
+        guard let stage, size.width > 1, picture.width > 1, place.z > 0, place.w > 0, inFrame.z > 0, inFrame.w > 0 else { return }
+        let across = SIMD2(Float(stage.renderer.width) / inFrame.z, Float(stage.renderer.height) / inFrame.w)
+        visible = (SIMD2(-inFrame.x, -inFrame.y) * across, SIMD2(1 - inFrame.x, 1 - inFrame.y) * across)
+
         let k = min(1, Self.sharpest / max(size.width, size.height))
         let w = Int((size.width * k).rounded()), h = Int((size.height * k).rounded())
         let past = scene?.edge?.apron ?? .zero
@@ -172,8 +175,6 @@ final class ReplayPlayer: NSObject, ObservableObject {
         sheet.metal.drawableSize = own
         effect.metal.drawableSize = all
         self.place = place
-        let across = SIMD2(Float(stage.renderer.width) / place.z, Float(stage.renderer.height) / place.w)
-        visible = (SIMD2(-place.x, -place.y) * across, SIMD2(1 - place.x, 1 - place.y) * across)
         redraw()
     }
 

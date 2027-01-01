@@ -77,8 +77,10 @@ struct ExportTray: View {
     /// From the tray's edge to what lies in it, and between the things.
     private static let pad: CGFloat = 22
     private static let gap: CGFloat = 16
+    private static let smallestDish: CGFloat = 56
+    private static let rest: CGFloat = 130
     /// Rounder than the tray's own corners: it lies free on the desk here, with no screen to follow.
-    private static let corner: CGFloat = 46
+    static let corner: CGFloat = 46
     /// How far the handles of the tools at rest lie past the rim, at a scale of 1.
     private static let slide: CGFloat = 46
     /// The longest brush's length in sight, at a scale of 1.
@@ -90,140 +92,201 @@ struct ExportTray: View {
     /// How wide the dishes are in a tray so long: with the least room for the tools left over.
     /// Lying flat it is a little thicker, for some of the brushes to lie one under another.
     private static func dish(_ length: CGFloat, upright: Bool) -> CGFloat {
-        max(56, min(upright ? 160 : 184, max(112, length * (upright ? 0.18 : 0.19)), (length - 2 * pad - 2 * gap - 130) / 2))
+        max(smallestDish, min(upright ? 160 : 184, max(112, length * (upright ? 0.18 : 0.19)), (length - 2 * pad - 2 * gap - rest) / 2))
     }
     /// How thick a tray so long is.
     static func thickness(_ length: CGFloat, upright: Bool) -> CGFloat { dish(length, upright: upright) + 2 * pad }
 
-    private var length: CGFloat { side.upright ? size.height : size.width }
-    private var dish: CGFloat { Self.dish(length, upright: side.upright) }
+    static var corners: RectangleCornerRadii {
+        RectangleCornerRadii(topLeading: corner, bottomLeading: corner, bottomTrailing: corner, topTrailing: corner)
+    }
+
+    enum Item: Hashable {
+        case ink, water, paper, brush(Int), rubber, seal
+    }
+
+    /// A tool's frame before the quarter turn, and its centre after it. The brush's identity
+    /// follows the brush, not its row: a shorter tray may lose brushes from either end.
+    struct Piece: Identifiable {
+        let id: Item
+        let size: CGSize
+        let center: CGPoint
+        var scale: CGFloat = 1
+        var turned = false
+
+        var rect: CGRect {
+            let w = turned ? size.height : size.width, h = turned ? size.width : size.height
+            return CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
+        }
+
+        /// The shadow is in the source image. Scale its padding along with the item, so the
+        /// unpadded dish is exactly one dish wide in even the shortest tray.
+        func padded(_ padding: CGFloat, source: CGSize) -> CGRect {
+            rect.insetBy(dx: -padding * rect.width / source.width, dy: -padding * rect.height / source.height)
+        }
+    }
+
+    /// On very narrow paper even two corners would meet. Keep the outside size and
+    /// scale the rim only as far as needed for a well to remain between them.
+    static func rimScale(_ size: CGSize) -> CGFloat {
+        min(1, min(size.width, size.height) / (smallestDish + 2 * pad))
+    }
 
     var body: some View {
-        Group {
-            if side.upright { upright } else { flat }
-        }
-        .frame(width: size.width, height: size.height)
-        .traySurface(reach: EdgeInsets(), against: .all, screen: ScreenCorners(size: size, topLeft: Self.corner, topRight: Self.corner,
-                                                                              bottomLeft: Self.corner, bottomRight: Self.corner))
-    }
-
-    @ViewBuilder
-    private var dishes: some View {
-        vessel(things.ink)
-        vessel(things.water)
-    }
-
-    @ViewBuilder
-    private func vessel(_ picture: UIImage?) -> some View {
-        if let picture {
-            Image(uiImage: picture).resizable().interpolation(.high).dishShade().frame(width: dish, height: dish)
-        }
-    }
-
-    /// Lying along the top or the foot: the dishes, the paper where there is room for it, and the
-    /// tools stood side by side at the right end, their heads up and their handles over the rim
-    /// at the foot. There is all the length for them here, and no need to pile them at one end.
-    private var flat: some View {
-        let left = size.width - 2 * Self.pad - 2 * dish - 2 * Self.gap
-        let tall = size.height - 14
-        let scale = min(1.25, max(0.55, tall / Self.longest))
-        // As many brushes as leave the dishes their room: all of them, in any tray but a short one.
-        let count = (1...BrushKind.presets.count).last { BrushDock.height(scale: scale, count: $0) <= left - Self.gap } ?? 1
-        let close = BrushDock.height(scale: scale, count: count), between = CGFloat(count + 1)
-        // Further apart than on the desk's rest, and the more so the longer the tray is, once the
-        // paper has its room; never past what there is.
-        let spare = left - close - 2 * Self.gap - dish * 1.6
-        let apart = max(0, min(max(6 * scale, min(22 * scale, spare / between)), (left - Self.gap - close) / between))
-        let tools = close + apart * between
-        // Where the tray is thicker than the longest brush, more of the handles is in sight.
-        let out = min(Self.slide * scale * 0.9, max(0, tall - Self.longest * scale))
-        let long = Self.longest * scale + Self.slide * scale
-        let paper = left - tools - 2 * Self.gap
-        return ZStack(alignment: .bottomTrailing) {
-            HStack(spacing: Self.gap) {
-                dishes
-                if paper >= 110 {
-                    // Wide sheets, put in from the foot as the tools are: the rim cuts them off there.
-                    pile.frame(width: min(paper, dish * 2.4), height: dish * 1.3 + 2 * Self.pad)
-                        .offset(y: -8)
-                        .frame(height: dish, alignment: .top)
-                        .frame(maxWidth: .infinity)
+        let k = Self.rimScale(size)
+        let span = k < 1 ? CGSize(width: size.width / k, height: size.height / k) : size
+        let plate = ZStack {
+            ForEach(pieces.filter { !$0.rect.isEmpty }) { piece in
+                if k < 1 {
+                    picture(piece).scaleEffect(1 / k).position(x: piece.center.x / k, y: piece.center.y / k)
+                } else {
+                    picture(piece).position(piece.center)
                 }
-                Spacer(minLength: 0).frame(width: tools)
             }
-            .padding(.horizontal, Self.pad)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            rest(count: count, scale: scale, out: out, apart: apart, stood: true)
-                .frame(width: long, alignment: .trailing)
-                .rotationEffect(.degrees(90))
-                .frame(width: tools, height: long)
-                .padding(.trailing, Self.pad)
+        }
+        .frame(width: span.width, height: span.height)
+        .traySurface(reach: EdgeInsets(), against: .all, screen: ScreenCorners(size: span, topLeft: Self.corner, topRight: Self.corner,
+                                                                              bottomLeft: Self.corner, bottomRight: Self.corner))
+        if k < 1 {
+            plate.scaleEffect(k).frame(width: size.width, height: size.height)
+        } else {
+            plate
         }
     }
 
-    /// Standing down a side: the dishes, the tools under them, and the paper at the foot.
-    private var upright: some View {
-        let scale = Self.scale(across: size.width - 26, room: .infinity)
-        let below = size.height - 2 * Self.pad - 2 * dish - 2 * Self.gap - 8
-        let paper = dish * 0.95
-        // The paper stays away where it would leave but a brush or two.
-        let papered = below - paper - Self.gap >= BrushDock.height(scale: scale, count: 2)
-        let room = papered ? below - paper - Self.gap : below
-        return VStack(spacing: Self.gap) {
-            dishes
-            Spacer(minLength: 0)
-            rest(count: BrushDock.count(fitting: room, scale: scale), scale: scale)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            Spacer(minLength: 0)
-            if papered { pile.frame(width: dish, height: paper) }
+    @ViewBuilder
+    func picture(_ piece: Piece) -> some View {
+        switch piece.id {
+        case .ink, .water:
+            if let image = piece.id == .ink ? things.ink : things.water {
+                Image(uiImage: image).resizable().interpolation(.high).dishShade()
+                    .frame(width: piece.size.width, height: piece.size.height)
+            }
+        case .paper:
+            PaperStack(paper: things.paper, lettering: false).frame(width: piece.size.width, height: piece.size.height)
+        default:
+            Group {
+                switch piece.id {
+                case let .brush(i):
+                    let kind = BrushKind.presets[i]
+                    BrushHead(kind: kind, ink: things.color, load: kind.id == things.brush.id ? things.load : 0, scale: piece.scale)
+                case .rubber: RubberBlock()
+                case .seal: SealStone(scale: piece.scale, paste: things.paste)
+                default: EmptyView()
+                }
+            }
+            .frame(width: piece.size.width, height: piece.size.height)
+            .rotationEffect(.degrees(piece.turned ? 90 : 0))
+            .frame(width: piece.rect.width, height: piece.rect.height)
+            .shadow(color: .black.opacity(0.6), radius: 2.5, x: 2, y: 3)
         }
-        .padding(.vertical, Self.pad)
     }
 
-    /// As large as the tools can be with the longest of them in sight, and three brushes where
-    /// that does not make them too small; one at the least.
-    private static func scale(across: CGFloat, room: CGFloat) -> CGFloat {
-        var scale = min(1.25, max(0.55, across / longest))
-        while scale > 0.8, BrushDock.height(scale: scale, count: 3) > room { scale -= 0.05 }
-        while scale > 0.55, BrushDock.height(scale: scale, count: 1) > room { scale -= 0.05 }
-        return scale
+    var pieces: [Piece] {
+        var dishes: [Item] = []
+        if things.ink != nil { dishes.append(.ink) }
+        if things.water != nil { dishes.append(.water) }
+        return Self.layout(size, upright: side.upright, dishes: dishes,
+                           current: BrushKind.presets.firstIndex { $0.id == things.brush.id } ?? 0)
     }
 
-    private var pile: some View { PaperStack(paper: things.paper, lettering: false) }
+    /// Shared by the still export and the moving preview, in points of the tray.
+    static func layout(_ size: CGSize, upright: Bool, dishes: [Item], current: Int) -> [Piece] {
+        let length = upright ? size.height : size.width
+        let minimum = 2 * pad + CGFloat(dishes.count) * (smallestDish + gap) + rest
+        guard length < minimum else {
+            return arrange(size, upright: upright, dishes: dishes, current: current)
+        }
 
-    /// The brushes with the one in use among them, the rubber and the seal, as on the desk's rest:
-    /// the tray's rim cuts their handles off.
-    /// `stood`: they are turned a quarter round after, heads up, and their shadows are thrown
-    /// for that, to fall down and to the right as all the others do.
-    private func rest(count: Int, scale: CGFloat, out: CGFloat = 0, apart: CGFloat = 0, stood: Bool = false) -> some View {
-        let fall: CGSize = stood ? CGSize(width: 3, height: -2) : CGSize(width: 2, height: 3)
-        let all = BrushKind.presets, shown = min(max(1, count), all.count)
-        let current = all.firstIndex { $0.id == things.brush.id } ?? 0
-        let start = min(max(0, current - shown / 2), all.count - shown)
+        // Fit the shortest usable arrangement along the tray, leaving the handles free to
+        // run under the rim as usual. Meet the regular layout at exactly its scale and centre.
+        let cross = smallestDish + 2 * pad
+        let source = upright ? CGSize(width: cross, height: minimum) : CGSize(width: minimum, height: cross)
+        let items = arrange(source, upright: upright, dishes: dishes, current: current)
+        let inset = (TraySurface.rim + 2) * rimScale(size)
+        let fit = min(length / minimum, (length - 2 * inset) / (minimum - 2 * pad))
+        return items.map { item in
+            let center = CGPoint(x: size.width / 2 + (item.center.x - source.width / 2) * fit,
+                                 y: size.height / 2 + (item.center.y - source.height / 2) * fit)
+            return Piece(id: item.id, size: CGSize(width: item.size.width * fit, height: item.size.height * fit),
+                         center: center, scale: item.scale * fit, turned: item.turned)
+        }
+    }
+
+    private static func arrange(_ size: CGSize, upright: Bool, dishes: [Item], current: Int) -> [Piece] {
+        let dish = Self.dish(upright ? size.height : size.width, upright: upright)
+        var pieces: [Piece] = []
+        var next = pad
+        for item in dishes {
+            let along = next + dish / 2
+            let point = upright ? CGPoint(x: size.width / 2, y: along) : CGPoint(x: along, y: size.height / 2)
+            pieces.append(Piece(id: item, size: CGSize(width: dish, height: dish), center: point))
+            next += dish + gap
+        }
+
+        let occupied = CGFloat(dishes.count)
+        let room = (upright ? size.height : size.width) - 2 * pad - occupied * dish - occupied * gap
+        let scale: CGFloat, count: Int, middle: CGFloat, apart: CGFloat, out: CGFloat
+        if upright {
+            scale = min(1.25, max(0.55, (size.width - 26) / longest))
+            let below = room - 8
+            let paper = dish * 0.95
+            let papered = below - paper - gap >= BrushDock.height(scale: scale, count: 2)
+            count = BrushDock.count(fitting: papered ? below - paper - gap : below, scale: scale)
+            let pile = CGSize(width: dish, height: papered ? paper : 0)
+            pieces.append(Piece(id: .paper, size: pile, center: CGPoint(x: size.width / 2, y: size.height - pad - pile.height / 2)))
+            middle = (next + size.height - pad - (papered ? paper + gap : 0)) / 2
+            apart = 0
+            out = 0
+        } else {
+            let left = room
+            let tall = size.height - 14
+            scale = min(1.25, max(0.55, tall / longest))
+            count = BrushDock.count(fitting: left - gap, scale: scale)
+            let close = BrushDock.height(scale: scale, count: count), between = CGFloat(count + 1)
+            let spare = left - close - 2 * gap - dish * 1.6
+            apart = max(0, min(max(6 * scale, min(22 * scale, spare / between)), (left - gap - close) / between))
+            let tools = close + apart * between
+            out = min(slide * scale * 0.9, max(0, tall - longest * scale))
+            middle = size.width - pad - tools / 2
+            let paper = left - tools - 2 * gap
+            // Even an absent pile has a position between the dishes and tools to fold into.
+            let pile = CGSize(width: paper >= 110 ? min(paper, dish * 2.4) : 0, height: dish * 1.3 + 2 * pad)
+            pieces.append(Piece(id: .paper, size: pile, center: CGPoint(x: (next + size.width - pad - tools - gap) / 2,
+                                                                       y: size.height / 2 - dish / 2 - 8 + pile.height / 2)))
+        }
+
+        let all = BrushKind.presets, start = min(max(0, current - count / 2), all.count - count)
         let slide = Self.slide * scale
-        return VStack(alignment: .trailing, spacing: 6 * scale + apart) {
-            ForEach(all[start..<start + shown]) { kind in
-                let m = BrushHead.metrics(kind, scale: scale), inUse = kind.id == things.brush.id
-                BrushHead(kind: kind, ink: things.color, load: inUse ? things.load : 0, scale: scale)
-                    .frame(width: m.length + m.ferrule + 26 * scale + slide, height: m.diameter + 8)
-                    .shadow(color: .black.opacity(0.6), radius: 2.5, x: fall.width, y: fall.height)
-                    .frame(height: max(30, m.diameter + 10))
-                    .offset(x: slide - out)
-            }
-            let r = RubberBlock.metrics(scale: scale)
-            RubberBlock()
-                .frame(width: r.bare + 66 * scale + slide, height: r.thickness + 8)
-                .shadow(color: .black.opacity(0.6), radius: 2.5, x: fall.width, y: fall.height)
-                .frame(height: max(30, r.thickness + 10))
-                .offset(x: slide - out)
-            let s = SealStone.metrics(scale: scale)
-            let stone = s.thickness * 1.24 * (SealArt.side.map { $0.size.width / max($0.size.height, 1) } ?? 2.27)
-            SealStone(scale: scale, paste: things.paste)
-                .frame(width: stone, height: s.thickness + 8)
-                .shadow(color: .black.opacity(0.6), radius: 2.5, x: fall.width, y: fall.height)
-                .frame(height: max(30, s.thickness + 10))
-                .offset(x: stone * 0.2 - min(out, stone * 0.2))
+        let shown = start..<start + count
+        var rows = all.indices.map { i -> (Item, CGSize) in
+            let m = BrushHead.metrics(all[i], scale: scale)
+            return (.brush(i), CGSize(width: m.length + m.ferrule + 26 * scale + slide, height: shown.contains(i) ? m.diameter + 8 : 0))
         }
-        .fixedSize()
+        let r = RubberBlock.metrics(scale: scale), s = SealStone.metrics(scale: scale)
+        let stone = s.thickness * 1.24 * (SealArt.side.map { $0.size.width / max($0.size.height, 1) } ?? 2.27)
+        rows.append((.rubber, CGSize(width: r.bare + 66 * scale + slide, height: r.thickness + 8)))
+        rows.append((.seal, CGSize(width: stone, height: s.thickness + 8)))
+
+        // The fixed-size rest is centred where it overflows the tray. The rotated rest
+        // reserves the longest brush even on a short tray, the upright one only visible tools.
+        let cross = upright ? size.width : size.height
+        let span = upright ? rows.reduce(CGFloat(0)) { max($0, $1.1.height == 0 ? 0 : $1.1.width) } : longest * scale + slide
+        let end = cross + max(0, span - cross) / 2
+        let spacing = 6 * scale + apart
+        func rowHeight(_ size: CGSize) -> CGFloat { size.height == 0 ? 0 : max(30, size.height + 2) }
+        let height = rows.reduce(CGFloat(0)) { $0 + rowHeight($1.1) } + CGFloat(count + 1) * spacing
+        var offset = -height / 2
+        for (item, frame) in rows {
+            // Missing brushes meet in the adjacent gap, keeping their order on a turn.
+            let row = rowHeight(frame)
+            let along = offset + (frame.height == 0 ? -spacing / 2 : row / 2)
+            let reach = (item == .seal ? max(0, stone * 0.2 - out) : slide - out) - frame.width / 2
+            let center = upright ? CGPoint(x: end + reach, y: middle + along)
+                                 : CGPoint(x: middle - along, y: end + reach)
+            pieces.append(Piece(id: item, size: frame, center: center, scale: scale, turned: !upright))
+            if frame.height > 0 { offset += row + spacing }
+        }
+        return pieces
     }
 }
