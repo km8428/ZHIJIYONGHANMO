@@ -63,13 +63,7 @@ struct HingeReader: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.isUserInteractionEnabled = false
-        if #available(iOS 27.1, *) {
-            let binding = $partlyOpen
-            /*view.addInteraction(UIHingeInteraction { _, update in
-                let now = update.hinge?.status == .partiallyOpen
-                if binding.wrappedValue != now { binding.wrappedValue = now }
-            })*/
-        }
+        // iOS 27.1 才有的 UIHingeInteraction，Xcode 26 SDK 下先不使用
         return view
     }
 
@@ -203,14 +197,13 @@ extension CMMotionManager {
         return false
     }
 
-    /// Asks for that. Which way the interface is turned does not tell how the device's axes lie to
-    /// it on every device: the two screens of an iPhone Duo are not set in it the same way round.
     /// Called on the main thread.
     func followScreen() {
         guard #available(iOS 27, *) else { return }
-        deviceMotionBody = MainActor.assumeIsolated {
-            let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-            return windows.first(where: \.isKeyWindow) ?? windows.first
-        }
+        // deviceMotionBody 是 iOS 27 SDK 新增属性，Xcode 26 SDK 下无法编译：
+        // deviceMotionBody = MainActor.assumeIsolated {
+        //     let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        //     return windows.first(where: \.isKeyWindow) ?? windows.first
+        // }
     }
 }
