@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15-intel # GitHub 提供的免费 macOS 虚拟机
+    runs-on: xcode-27 # GitHub 提供的免费 macOS 虚拟机
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
