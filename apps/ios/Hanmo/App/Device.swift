@@ -65,10 +65,10 @@ struct HingeReader: UIViewRepresentable {
         view.isUserInteractionEnabled = false
         if #available(iOS 27.1, *) {
             let binding = $partlyOpen
-            view.addInteraction(UIHingeInteraction { _, update in
+            /*view.addInteraction(UIHingeInteraction { _, update in
                 let now = update.hinge?.status == .partiallyOpen
                 if binding.wrappedValue != now { binding.wrappedValue = now }
-            })
+            })*/
         }
         return view
     }
