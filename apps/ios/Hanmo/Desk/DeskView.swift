@@ -250,9 +250,11 @@ struct DeskView: View {
             feltMat
             sheet
         }
-        // The desk runs on under the bar and over the home indicator, and under the column down
-        // the side where there is one.
-        .ignoresSafeArea(.container, edges: ownBar ? .all : [.top, .bottom])
+        // The desk runs on under the bar and over the home indicator, and under what the system
+        // keeps clear down either side: the column on the right, or the margin on the left that
+        // the left half of a Duo's split view has. A canvas that stopped there would cut the
+        // zoomed sheet off short of the edge while the felt under it ran on.
+        .ignoresSafeArea(.container, edges: .all)
         // A keyboard comes up only over a sheet (制印): the desk under it stays as it is.
         .ignoresSafeArea(.keyboard)
     }
@@ -506,17 +508,17 @@ struct DeskView: View {
     /// What covers the canvas's edges, in screen terms (leading is the left edge): the bar
     /// where it takes the top, and the dock along the bottom or down one side.
     private var sheetInsets: EdgeInsets {
-        // The canvas runs under the column down the right, but the sheet at rest keeps clear of
-        // it: only zoomed does it reach in there.
+        // The canvas runs under what is kept clear down the sides, but the sheet at rest keeps
+        // clear of it: only zoomed does it reach in there.
         // A couplet's sheets also keep clear of the switcher between them, under the bar.
         let switching = artwork.couplet.map { !$0.spec.single } ?? false
         let top = switching ? (ownBar ? Self.topButtonsBottom : bars.top) + 50 : topClearance
-        var insets = EdgeInsets(top: top, leading: 0, bottom: 0, trailing: ownBar ? bars.trailing : 0)
+        var insets = EdgeInsets(top: top, leading: bars.leading, bottom: 0, trailing: bars.trailing)
         let canvas = canvasFrame, dock = dockFrame
         guard canvas.width > 1, dock.width > 1 else { return insets }
         if dock.width < canvas.width * 0.6 {
             // Down one side.
-            if dock.midX > canvas.midX { insets.trailing = canvas.maxX - dock.minX } else { insets.leading = dock.maxX - canvas.minX }
+            if dock.midX > canvas.midX { insets.trailing = max(insets.trailing, canvas.maxX - dock.minX) } else { insets.leading = max(insets.leading, dock.maxX - canvas.minX) }
         } else {
             insets.bottom = canvas.maxY - dock.minY
         }
