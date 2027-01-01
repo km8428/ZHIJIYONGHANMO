@@ -1146,7 +1146,7 @@ struct HomeTabs: View {
     /// screen, but an iPhone Duo opened out and held upright has it in one bar with them.
     @available(iOS 18, *)
     private var newRole: TabRole {
-        if #available(iOS 27, *), Device.isPhone { return .prominent }
+        // iOS 27 才有 .prominent，Xcode 26 SDK 下先退回 .search
         return .search
     }
 
