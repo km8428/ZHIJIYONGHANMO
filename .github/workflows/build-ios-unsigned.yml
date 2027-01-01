@@ -10,13 +10,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen (prebuilt)
+        run: |
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/2.43.0/xcodegen.zip" -o xcodegen.zip
+          unzip -o xcodegen.zip -d /usr/local/bin
+          chmod +x /usr/local/bin/xcodegen
+          xcodegen --version
         
       - name: Generate Xcode project
         working-directory: ./apps/ios
         run: xcodegen generate
-
+        
+      - name: Select Xcode 26.3
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+        
       # --- 新增：下载 Metal 工具链 ---
       - name: Download Metal Toolchain
         run: xcodebuild -downloadComponent MetalToolchain
