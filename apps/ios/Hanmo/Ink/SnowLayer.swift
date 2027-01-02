@@ -1452,7 +1452,7 @@ final class SnowGrid {
         }
         // Ledges outside the box whose snow reaches into it.
         let from = max(0, y0 - Int(lap) - 3), to = min(rows, y1 + Int(depth * 1.2) + 4)
-        let cols = self.cols
+        //let cols = self.cols
         snow.withUnsafeBufferPointer { sBuf in
             mask.withUnsafeMutableBufferPointer { mBuf in
                 for x in x0..<x1 {
