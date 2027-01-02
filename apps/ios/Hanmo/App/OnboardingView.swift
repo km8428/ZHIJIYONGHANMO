@@ -321,38 +321,141 @@ struct OnboardingView: View {
     /// The page itself: the sample works in grey
     /// across the top behind a rise of the page's colour, the word, and the seal's print under the end of
     /// it. Over that, and no part of the picture, the stone while it is being set.
-    private func luminance(_ tex: MTLTexture, _ region: MTLRegion) -> [UInt8] {
-        let w: Int = region.size.width
-        let h: Int = region.size.height
-        guard w > 0, h > 0 else { return [] }
+    private func opening(size: CGSize) -> some View {
+        // The top of the rise, where it is half way to solid, and how soft its edge is.
+        let crest: CGFloat = size.height * 0.27
+        let soft: CGFloat = size.height * 0.34
+        let radius0: CGFloat = max(size.width, size.height) * 1.25
+        let seal = HeroWriting.place(HeroGlyphs.word.seal, in: size)
+        let height: CGFloat = 0.92 * seal.scale
+        let ground: Color = Self.ground
+        let night: Bool = scheme == .dark
 
-        var bytes = [UInt8](repeating: 0, count: w * h * 4)
-        tex.getBytes(&bytes, bytesPerRow: w * 4, from: region, mipmapLevel: 0)
+        var stops: [Gradient.Stop] = [.init(color: ground, location: 0)]
+        for i in 0...8 {
+            let t: CGFloat = CGFloat(i) / 8
+            let alpha: CGFloat = 1 - t * t * (3 - 2 * t)
+            let loc: CGFloat = (radius0 - soft * (1 - t)) / radius0
+            stops.append(.init(color: ground.opacity(alpha), location: loc))
+        }
+        let center = UnitPoint(
+            x: 0.5,
+            y: (crest + radius0 - soft / 2) / max(size.height, 1)
+        )
 
-        let s: Int = stride
-        let cols: Int = (w + s - 1) / s
-        let rows: Int = (h + s - 1) / s
-        var out = [UInt8](repeating: 0, count: cols * rows)
+        return ZStack {
+            openingBackdrop(
+                size: size,
+                ground: ground,
+                night: night,
+                stops: stops,
+                center: center,
+                radius0: radius0
+            )
 
-        bytes.withUnsafeBufferPointer { src in
-            out.withUnsafeMutableBufferPointer { dst in
-                for r in 0..<rows {
-                    let y: Int = r * s
-                    for c in 0..<cols {
-                        let i: Int = (y * w + c * s) * 4
-                        // BGRA.
-                        let b: Int = Int(src[i])
-                        let g: Int = Int(src[i + 1])
-                        let red: Int = Int(src[i + 2])
-                        let weighted: Int = b * 29 + g * 150 + red * 77
-                        dst[r * cols + c] = UInt8(weighted >> 8)
-                    }
-                }
+            if stamping {
+                HeroStamp(at: seal.at, height: height, near: {
+                    withAnimation(.easeOut(duration: 0.3)) { hovering = true }
+                }, struck: {
+                    printed = true
+                    UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+                }, done: {
+                    // The stone is gone: the line about the app and the way on.
+                    stamping = false
+                    withAnimation(.easeOut(duration: 0.8)) { shown = true }
+                })
             }
         }
-        return out
+        .allowsHitTesting(false)
     }
 
+    @ViewBuilder
+    private func openingBackdrop(
+        size: CGSize,
+        ground: Color,
+        night: Bool,
+        stops: [Gradient.Stop],
+        center: UnitPoint,
+        radius0: CGFloat
+    ) -> some View {
+        ZStack {
+            ground
+
+            // Come up from a little larger, its columns settling one after another.
+            SampleWall(strip: strip, settled: walled)
+                .scaleEffect(walled ? 1 : 1.14)
+                // In grey: they are a ground for the word, not something to look at.
+                // Lifted too: without their colour the red and gold sheets go dark.
+                .saturation(0)
+                .brightness(0.1)
+                // White on black by night, as the word is: their paper would glare.
+                .modifier(Inverted(on: night))
+
+            // Thinned with the page's colour: they are behind the page, not on it.
+            ground.opacity(night ? 0.6 : 0.5)
+
+            // Eased at both ends, not a straight ramp: a ramp's two corners read as lines.
+            RadialGradient(
+                stops: stops,
+                center: center,
+                startRadius: 0,
+                endRadius: radius0
+            )
+
+            // The works are shown and hidden by a cover over the lot.
+            ground.opacity(walled && !away ? 0 : 1)
+                .animation(.easeInOut(duration: 0.6), value: away)
+
+            openingHero(size: size, night: night)
+                // The first page draws back and goes out of focus as it leaves, and the second
+                // comes up into its place from just below: one handing over to the other,
+                // rather than two pages fading through each other where they stand.
+                .opacity(away ? 0 : 1)
+                .scaleEffect(away ? 0.94 : 1)
+                .blur(radius: away ? 10 : 0)
+                .offset(y: away ? -size.height * 0.05 : 0)
+        }
+        // No bigger than the screen: the columns of works run on below it.
+        .frame(width: size.width, height: size.height)
+        .clipped()
+    }
+
+    @ViewBuilder
+    private func openingHero(size: CGSize, night: Bool) -> some View {
+        let seal = HeroWriting.place(HeroGlyphs.word.seal, in: size)
+        let height: CGFloat = 0.92 * seal.scale
+
+        Group {
+            HeroWriting(size: size, still: still, night: night, left: away, early: {
+                withAnimation(.easeOut(duration: 1.5)) { walled = true }
+            }, written: {
+                // Sealed, and then the rest; or the rest at once, where there is no seal.
+                if HeroStamp.possible {
+                    stamping = true
+                } else {
+                    withAnimation(.easeOut(duration: 0.8)) { shown = true }
+                }
+            })
+
+            if let print = HeroStamp.print {
+                // What the stone throws on the page while it is held over it.
+                RoundedRectangle(cornerRadius: height * 0.08)
+                    .fill(.black.opacity(0.3))
+                    .frame(width: height * print.aspect, height: height)
+                    .scaleEffect(hovering ? 1.12 : 1.5)
+                    .blur(radius: hovering ? height * 0.12 : height * 0.3)
+                    .position(x: seal.at.x + height * 0.05, y: seal.at.y + height * 0.14)
+                    .opacity(hovering && !printed ? 1 : 0)
+
+                Image(decorative: print.image, scale: 1)
+                    .resizable()
+                    .frame(width: height * print.aspect, height: height)
+                    .position(seal.at)
+                    .opacity(printed ? 1 : 0)
+            }
+        }
+    }
+    
     private func start() {
         guard shown, !away, !leaving else { return }
         let took = turn { page = .desk }
