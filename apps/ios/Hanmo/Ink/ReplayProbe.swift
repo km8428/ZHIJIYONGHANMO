@@ -139,22 +139,32 @@ final class ReplayProbe {
             }
         }
     }
-
+    
     private func luminance(_ tex: MTLTexture, _ region: MTLRegion) -> [UInt8] {
-        let w = region.size.width, h = region.size.height
+        let w: Int = region.size.width
+        let h: Int = region.size.height
         guard w > 0, h > 0 else { return [] }
+
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         tex.getBytes(&bytes, bytesPerRow: w * 4, from: region, mipmapLevel: 0)
-        let cols = (w + stride - 1) / stride, rows = (h + stride - 1) / stride
+
+        let s: Int = stride
+        let cols: Int = (w + s - 1) / s
+        let rows: Int = (h + s - 1) / s
         var out = [UInt8](repeating: 0, count: cols * rows)
+
         bytes.withUnsafeBufferPointer { src in
             out.withUnsafeMutableBufferPointer { dst in
                 for r in 0..<rows {
-                    let y = r * stride
+                    let y: Int = r * s
                     for c in 0..<cols {
-                        let i = (y * w + c * stride) * 4
+                        let i: Int = (y * w + c * s) * 4
                         // BGRA.
-                        dst[r * cols + c] = UInt8((Int(src[i]) * 29 + Int(src[i + 1]) * 150 + Int(src[i + 2]) * 77) >> 8)
+                        let b: Int = Int(src[i])
+                        let g: Int = Int(src[i + 1])
+                        let red: Int = Int(src[i + 2])
+                        let weighted: Int = b * 29 + g * 150 + red * 77
+                        dst[r * cols + c] = UInt8(weighted >> 8)
                     }
                 }
             }
