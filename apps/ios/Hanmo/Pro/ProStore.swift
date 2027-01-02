@@ -48,11 +48,14 @@ final class ProStore: ObservableObject {
     //static var cloudWanted: Bool { remembered && UserDefaults.standard.bool(forKey: cloudKey) } 避免自签名 IPA 无 iCloud 权限时报错
     static var cloudWanted: Bool { false }
     /// Syncing is on: asked for, and paid for.
-    var cloudOn: Bool { isPro && cloudWanted }
+    //var cloudOn: Bool { isPro && cloudWanted } clould关闭
+    var cloudOn: Bool { false }
 
     init() {
-        isPro = Self.remembered
-        cloudWanted = UserDefaults.standard.bool(forKey: Self.cloudKey)
+        //isPro = Self.remembered
+        //cloudWanted = UserDefaults.standard.bool(forKey: Self.cloudKey)
+        isPro = true
+        cloudWanted = false
         guard Self.forced == nil else { return }
         // Purchases made elsewhere, refunds, and ones that finish after the app was left.
         updates = Task { [weak self] in
@@ -76,14 +79,14 @@ final class ProStore: ObservableObject {
     deinit { updates?.cancel() }
 
     /// Whether another work may be added to a library that has `count` of the user's own.
-    func canAdd(to count: Int) -> Bool { isPro || count < Self.freeWorks }
-
+    //func canAdd(to count: Int) -> Bool { isPro || count < Self.freeWorks }永远允许新增作品
+    func canAdd(to count: Int) -> Bool { true }
     /// Asks the system what has been bought. It answers from what it keeps on the device, so
     /// this works offline too.
     ///
     /// It can also come back with nothing for someone who has paid. That is no answer, not a
     /// no: Pro is only taken away on word that the purchase was refunded or revoked.
-    func refresh() async {
+    /*func refresh() async {
         guard Self.forced == nil else { return }
         for await result in Transaction.currentEntitlements {
             if case .verified(let transaction) = result,
@@ -96,11 +99,18 @@ final class ProStore: ObservableObject {
            last.revocationDate != nil {
             set(false)
         }
+    }*/
+    func refresh() async {
+        set(true)
     }
 
-    private func set(_ owned: Bool) {
+    /*private func set(_ owned: Bool) {
         UserDefaults.standard.set(owned, forKey: Self.unlockedKey)
         if isPro != owned { isPro = owned }
+    }*/
+    private func set(_ owned: Bool) {
+        UserDefaults.standard.set(true, forKey: Self.unlockedKey)
+        if !isPro { isPro = true }
     }
 
     func loadProduct() async {
