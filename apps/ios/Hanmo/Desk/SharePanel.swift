@@ -29,7 +29,8 @@ struct SharePanel: View {
     /// The sheet stands on its corner, a 斗方.
     private var diamond: Bool { sheet.diamond }
 
-    @ExportMarked private var marked
+    //@ExportMarked private var marked 下面那行是为了解除水印
+    @State private var marked = false
     @State private var anchor = ShareAnchor.Box()
     @AppStorage("shareHideGuides") private var hideGuides = false
     @AppStorage("shareHidePaper") private var hidePaper = false
