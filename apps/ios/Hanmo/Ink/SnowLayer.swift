@@ -1439,6 +1439,7 @@ final class SnowGrid {
         let lap = 0.3 * depth
         let width = x1 - x0
         if width >= 32 {
+            let cols = self.cols
             mask.withUnsafeMutableBytes { raw in
                 let base = raw.baseAddress!
                 for y in y0..<y1 { _ = memset(base + y * cols + x0, 0, width) }
