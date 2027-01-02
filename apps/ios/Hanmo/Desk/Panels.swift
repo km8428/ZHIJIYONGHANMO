@@ -233,22 +233,29 @@ struct PanelSlider: View {
                 }
             }
             GeometryReader { geo in
-                let run = max(1, geo.size.width - Self.knob - 4)
-                let x: CGFloat = 2 + CGFloat(Self.knob) / 2 + CGFloat(run) * CGFloat(part)
-                let from = 2 + Self.knob / 2 + run * ((origin ?? range.lowerBound) - range.lowerBound) / (range.upperBound - range.lowerBound)
+                let run: CGFloat = max(1, geo.size.width - Self.knob - 4)
+                let knob: CGFloat = CGFloat(Self.knob)
+                let x: CGFloat = 2 + knob / 2 + run * CGFloat(part)
+
+                let rawRatio: Double = ((origin ?? range.lowerBound) - range.lowerBound) / (range.upperBound - range.lowerBound)
+                let from: CGFloat = 2 + knob / 2 + run * CGFloat(rawRatio)
+
                 ZStack(alignment: .leading) {
                     if let colours {
                         Capsule().fill(LinearGradient(colors: colours, startPoint: .leading, endPoint: .trailing))
                         Capsule().strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
                     } else {
                         Capsule().fill(.primary.opacity(0.1))
-                        // Filled from where it starts to where it is, and on round the knob: its end
-                        // is a ring about the knob, not an edge that shows from behind it.
-                        let round = Self.knob / 2 + 2
+                        let round: CGFloat = knob / 2 + 2
+                        let diff: CGFloat = abs(x - from)
+                        let fillWidth: CGFloat = origin == nil ? diff + (x - diff + round) : diff + 2 * round
+                        let fillOffset: CGFloat = origin == nil ? 0 : (min(x, from) - round)
+
                         Capsule()
                             .fill(.primary.opacity(0.55))
-                            .frame(width: abs(x - from) + (origin == nil ? x - abs(x - from) + round : 2 * round))
-                            .offset(x: origin == nil ? 0 : min(x, from) - round)
+                            .frame(width: fillWidth)
+                            .offset(x: fillOffset)
+
                         HStack {
                             // The near end is under the fill, unless the fill starts from the middle.
                             if let low { IconView(low, size: 19, inverted: origin == nil) }
