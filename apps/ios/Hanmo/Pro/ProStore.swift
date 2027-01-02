@@ -42,11 +42,11 @@ final class ProStore: ObservableObject {
     }
 
     /// What was known at the last launch, so the app does not start as if nothing was bought.
-    private static var remembered: Bool { forced ?? UserDefaults.standard.bool(forKey: unlockedKey) }
-
+    //private static var remembered: Bool { forced ?? UserDefaults.standard.bool(forKey: unlockedKey) } 打开pro开关
+    private static var remembered: Bool { true }
     /// Whether syncing should be running, for the library to read before any view is up.
-    static var cloudWanted: Bool { remembered && UserDefaults.standard.bool(forKey: cloudKey) }
-
+    //static var cloudWanted: Bool { remembered && UserDefaults.standard.bool(forKey: cloudKey) } 避免自签名 IPA 无 iCloud 权限时报错
+    static var cloudWanted: Bool { false }
     /// Syncing is on: asked for, and paid for.
     var cloudOn: Bool { isPro && cloudWanted }
 
