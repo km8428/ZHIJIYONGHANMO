@@ -69,7 +69,9 @@ final class BrushState {
     var dye: SIMD3<Float> {
         guard metal > 0 || chalk > 0 else { return pigment }
         let show = 1 - min(1, metal + chalk)
-        return simd_max(pigment - InkColor.goldPigment * metal, SIMD3<Float>.zero) * (show * show)
+        let v = pigment - InkColor.goldPigment * metal
+        let clamped = SIMD3<Float>(max(v.x, 0), max(v.y, 0), max(v.z, 0))
+        return clamped * (show * show)
     }
 
     private func mixMetal(_ v: Float) {
