@@ -167,8 +167,8 @@ final class ArtworkStore: ObservableObject {
 
     /// How many works count towards the free plan's limit: all but the samples. A couplet's
     /// three sheets are one work.
-    var ownCount: Int { works.reduce(0) { $0 + (isSample($1) || !isLead($1) ? 0 : 1) } }
-
+    //var ownCount: Int { works.reduce(0) { $0 + (isSample($1) || !isLead($1) ? 0 : 1) } }  这个是破除作品数量限制
+    var ownCount: Int { 0 }
     // MARK: 对联
 
     /// The sheets of the couplet `work` belongs to, 上联, 下联, 横批; just the work if it is not one.
